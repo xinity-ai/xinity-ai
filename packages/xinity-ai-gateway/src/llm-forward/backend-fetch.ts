@@ -2,6 +2,7 @@ import { createOpenAICompatible, type OpenAICompatibleProvider } from "@ai-sdk/o
 import { signRequest } from "common-env";
 import { config } from "../config";
 import type { DaemonTarget } from "./forward-target";
+import { addStreamUsageOptions } from "./stream-usage-options";
 
 const customCa = config.inference.ca;
 const tlsOptions = customCa ? { ca: customCa } : undefined;
@@ -75,6 +76,7 @@ export function nodeProvider(target: DaemonTarget): OpenAICompatibleProvider {
     baseURL: backendUrl(target.host, target.installationId, "/v1", target.tls),
     includeUsage: true,
     supportsStructuredOutputs: target.driver === "vllm",
+    transformRequestBody: addStreamUsageOptions,
     fetch: ((url, init) => backendFetch(url, { ...init, authToken })) as typeof globalThis.fetch,
   });
 }
