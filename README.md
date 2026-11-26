@@ -171,6 +171,7 @@ Detailed guides for each part of the platform:
 | [Model Registry](docs/features/model-registry.md) | Infoserver API, model definition schema, registry composition, tag resolution |
 | [Reverse proxy](docs/security/reverse-proxy.md) | nginx and Caddy templates, streaming and upload requirements, rate limiting, protecting `/metrics` |
 | [Verifying releases](docs/security/release-verification.md) | Signed checksums and container images, what the CLI and install scripts check, verifying by hand with cosign |
+| [Vulnerability handling](docs/security/vulnerability-handling.md) | Triage, CRA reporting deadlines, informing users, fixes and advisories, records |
 
 ## Quick start (local development)
 
