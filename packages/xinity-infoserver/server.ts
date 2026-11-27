@@ -163,3 +163,11 @@ if (config.rateLimit.enabled) {
 }
 
 rootLogger.info({ port: server.port }, "Infoserver started");
+
+async function shutdown() {
+  await server.stop();
+  process.exit(0);
+}
+
+process.once("SIGTERM", () => void shutdown());
+process.once("SIGINT", () => void shutdown());
