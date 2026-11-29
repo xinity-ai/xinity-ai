@@ -50,6 +50,25 @@ describe("createSecretKeyring", () => {
     expect(() => createSecretKeyring({ current: B }).open(rotated.seal("hf_new"))).not.toThrow();
   });
 
+  test("opens a value sealed with a context only under that context", () => {
+    const ring = createSecretKeyring({ current: A });
+    const sealed = ring.seal("sk_abc123", "credential:1");
+
+    expect(ring.open(sealed, "credential:1")).toBe("sk_abc123");
+    expect(() => ring.open(sealed, "credential:2")).toThrow();
+    expect(() => ring.open(sealed)).toThrow();
+  });
+
+  test("refuses to open a value sealed without a context under one", () => {
+    const ring = createSecretKeyring({ current: A });
+    expect(() => ring.open(ring.seal("hf_abc123"), "credential:1")).toThrow();
+  });
+
+  test("opens a value sealed with a context through the previous key after rotation", () => {
+    const old = createSecretKeyring({ current: A }).seal("sk_abc123", "credential:1");
+    expect(createSecretKeyring({ current: B, previous: A }).open(old, "credential:1")).toBe("sk_abc123");
+  });
+
   test("digests a value the same way twice and differently per value", () => {
     const ring = createSecretKeyring({ current: A });
     expect(ring.digest("hf_abc123")).toBe(ring.digest("hf_abc123"));
