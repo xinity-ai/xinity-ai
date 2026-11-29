@@ -11,6 +11,9 @@ on:
     branches: [main]
     paths: ["models/**", "packages/xinity-infoserver/**", "bun.lock"]
 
+permissions:
+  contents: read
+
 jobs:
   catalog:
     name: Catalog loads
