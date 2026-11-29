@@ -77,7 +77,7 @@ describe("validateSearchCredential", () => {
     });
   });
 
-  const apiKeyProviders: WebSearchProviderName[] = ["bing", "brave", "serper", "tavily"];
+  const apiKeyProviders: WebSearchProviderName[] = ["bing", "brave", "serper", "tavily", "keenable"];
   for (const provider of apiKeyProviders) {
     describe(provider, () => {
       test("accepts a non-empty API key", () => {
@@ -284,6 +284,42 @@ describe("createSearchProvider", () => {
       await expect(provider.search("test", 5)).rejects.toThrow(/Tavily search failed \(HTTP 401\)/);
     });
   });
+
+  describe("keenable", () => {
+    test("maps snippet to content and sends a keyed POST", async () => {
+      const fetchSpy = mockFetch({
+        results: [
+          { title: "Example", url: "https://example.com", snippet: "A snippet", description: "" },
+        ],
+      });
+      const provider = createSearchProvider("keenable", " keenable-test-key ");
+      const results = await provider.search("test", 5);
+      expect(results).toEqual([{ title: "Example", url: "https://example.com", content: "A snippet" }]);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe("https://api.keenable.ai/v1/search");
+      expect(init.method).toBe("POST");
+      expect(init.headers).toEqual({
+        "X-API-Key": "keenable-test-key",
+        "Content-Type": "application/json",
+        "X-Keenable-Title": "Xinity AI",
+      });
+      expect(JSON.parse(String(init.body))).toEqual({ query: "test", max_results: 5 });
+    });
+
+    test("handles missing results field", async () => {
+      mockFetch({});
+      const provider = createSearchProvider("keenable", "keenable-test-key");
+      expect(await provider.search("test", 5)).toEqual([]);
+    });
+
+    test("throws on non-OK response with body detail", async () => {
+      mockFetch({ error: "Invalid API key" }, 401);
+      const provider = createSearchProvider("keenable", "keenable-test-key");
+      await expect(provider.search("test", 5)).rejects.toThrow(/Keenable search failed \(HTTP 401\)/);
+    });
+  });
+
 });
 
 // ---------------------------------------------------------------------------

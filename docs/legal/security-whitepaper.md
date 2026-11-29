@@ -75,9 +75,9 @@ When object storage is configured, images submitted in multimodal requests are u
 
 When the Responses API is used with tools enabled, the following optional capabilities may cause data to leave the customer's internal network perimeter:
 
-**Web search (`web_search` tool):** If `WEB_SEARCH_PROVIDER` and `WEB_SEARCH_CREDENTIAL` are configured, the Gateway sends search queries to the configured search backend. Supported providers include SearXNG, Google, Bing, Brave, Tavily, and Serper. Depending on the provider:
+**Web search (`web_search` tool):** If `WEB_SEARCH_PROVIDER` and `WEB_SEARCH_CREDENTIAL` are configured, the Gateway sends search queries to the configured search backend. Supported providers include SearXNG, Google, Bing, Brave, Tavily, Serper, and Keenable. Depending on the provider:
 - Self-hosted SearXNG: queries stay within the customer's network until SearXNG forwards them to external search providers, which is inherent to how web search functions.
-- Third-party providers (Google, Bing, Brave, Tavily, Serper): queries are sent to that provider's API directly.
+- Third-party providers (Google, Bing, Brave, Tavily, Serper, Keenable): queries are sent to that provider's API directly. Keenable logs search requests under its default data policy, with or without a key; only an Enterprise zero-data-retention agreement differs (https://docs.keenable.ai/data-privacy).
 
 Search queries submitted by the LLM may contain content derived from the original inference request. The customer is responsible for the configuration and data handling of their search provider.
 
