@@ -502,11 +502,6 @@ bun run inspect               # inspect schema
 
 # System tests only (requires running dependencies)
 bun run test:system
-
-# Build Docker images
-docker compose -f docker/build.compose.yaml build gateway
-docker compose -f docker/build.compose.yaml build dashboard
-docker compose -f docker/build.compose.yaml build xinity-infoserver
 ```
 
 ### Docker Compose services
