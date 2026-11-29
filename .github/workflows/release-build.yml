@@ -443,9 +443,25 @@ jobs:
         run: sha256sum -c SHASUMS256.txt
 
       - name: Attest release files
+        id: provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: release/SHASUMS256.txt
+
+      - name: Stage provenance file
+        env:
+          BUNDLE_PATH: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          mkdir -p provenance
+          cp "$BUNDLE_PATH" provenance/xinity-ai.intoto.jsonl
+
+      - name: Upload provenance file
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: release-provenance
+          path: provenance/xinity-ai.intoto.jsonl
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Upload checksums
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
