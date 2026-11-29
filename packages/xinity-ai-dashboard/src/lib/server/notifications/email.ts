@@ -27,6 +27,7 @@ export function renderEmailTemplate<Props extends Record<string, unknown>>(
   const { head, body } = render(EmailComponent, { props });
   const html = `<!doctype html><html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><head><meta charset="utf-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1">${head}</head><body style="margin:0;padding:0">${body}</body></html>`;
   // Svelte's hydration markers are dead weight in a mail client, but Outlook's conditional comments must survive.
+  // codeql[js/incomplete-multi-character-sanitization] Strips markup from our own rendered template. Not sanitization
   return html.replace(/<!--(?!\[if )[\s\S]*?-->/g, "");
 }
 
