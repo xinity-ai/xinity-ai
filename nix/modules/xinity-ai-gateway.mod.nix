@@ -96,7 +96,7 @@
         };
 
         webSearchProvider = lib.mkOption {
-          type = lib.types.enum [ "searxng" "google" "bing" "brave" "serper" "tavily" ];
+          type = lib.types.enum [ "searxng" "google" "bing" "brave" "serper" "tavily" "keenable" ];
           default = "searxng";
           description = "Web search backend the gateway queries. Only takes effect once a credential is set.";
         };

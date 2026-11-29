@@ -83,7 +83,7 @@ const webSearch = defineGroup<WebSearch>({
     provider: dynamic("WEB_SEARCH_PROVIDER", z.enum(WEB_SEARCH_PROVIDER_NAMES).optional()
       .describe("Web search backend. When unset, web search is disabled.")),
     credential: dynamic("WEB_SEARCH_CREDENTIAL", z.string().optional()
-      .describe("Provider credential: searxng=instance URL, google=apikey:cx, bing/brave/serper/tavily=API key")
+      .describe("Provider credential: searxng=instance URL, google=apikey:cx, bing/brave/serper/tavily/keenable=API key")
       .meta(secret())),
     engineUrl: env("WEB_SEARCH_ENGINE_URL", z.url({ protocol: /^https?$/ }).optional()
       .describe("@deprecated Use WEB_SEARCH_PROVIDER + WEB_SEARCH_CREDENTIAL instead. SearXNG search engine URL.")),
