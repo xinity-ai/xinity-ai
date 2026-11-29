@@ -23,7 +23,8 @@ function normalizePep440(version: string): string {
 }
 
 function isPep440PreRelease(version: string): boolean {
-  return PEP440_PRE_RELEASE.test(version.trim().replace(/\+.*$/, ""));
+  const [publicVersion = ""] = version.trim().split("+", 1);
+  return PEP440_PRE_RELEASE.test(publicVersion);
 }
 
 /**
