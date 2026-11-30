@@ -81,6 +81,15 @@ gh attestation verify oci://ghcr.io/xinity-ai/xinity-ai-gateway:<image-tag> \
   --signer-workflow xinity-ai/xinity-ai/.github/workflows/release-build.yml
 ```
 
+The provenance for the release files is also attached to each release as `xinity-ai.intoto.jsonl`. With it, the check runs without asking GitHub for the attestation:
+
+```bash
+gh attestation verify xinity-cli-linux-x64.tar.gz \
+  --bundle xinity-ai.intoto.jsonl \
+  --repo xinity-ai/xinity-ai \
+  --signer-workflow xinity-ai/xinity-ai/.github/workflows/release-build.yml
+```
+
 Repeat the image command for `xinity-ai-dashboard`, `xinity-infoserver`, and `xinity-tether`. `xinity up` and `xinity update` do not run this check. They still verify only the Cosign signature on `SHASUMS256.txt` and the checksums.
 
 Releases published before provenance was added still have signatures and checksums. `gh attestation verify` fails for those files. That is not a failed signature check.

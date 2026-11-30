@@ -50,18 +50,6 @@ New release entries are prepended to [CHANGELOG.md](CHANGELOG.md) by [git-cliff]
 bun run changelog:preview
 ```
 
-## Adding or removing workspace packages
-
-Each service Dockerfile copies every workspace `package.json` (and `patches/` when present) so that `bun install --frozen-lockfile` can resolve the lockfile. These COPY lines are auto-managed by `scripts/sync-dockerfile-manifests.ts` between `# [sync:workspace-manifests]` markers.
-
-After adding, removing, or renaming a package under `packages/`, run:
-
-```bash
-bun run sync:dockerfiles
-```
-
-CI enforces this: the `dockerfile-sync` job in `tests.yml` runs `bun scripts/sync-dockerfile-manifests.ts --check` (the same check as `bun run sync:dockerfiles:check`) and will fail if the Dockerfiles are out of date.
-
 ## Style and workflow
 
 - Use the existing code style in each package.

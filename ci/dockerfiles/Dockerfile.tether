@@ -1,19 +1,13 @@
-FROM debian:12-slim
+FROM gcr.io/distroless/base-nossl-debian13:latest@sha256:f21fdfe4ede467d9ea8a6caaec1f8381ea4502243a3e8bb1c43df80c6fbaaeae
 
 ARG TARGETARCH
 
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates \
- && rm -rf /var/lib/apt/lists/*
-
-RUN groupadd -g 1000 xinity && useradd -u 1000 -g xinity -d /app -s /sbin/nologin xinity
-
 WORKDIR /app
-COPY --chown=xinity:xinity --chmod=755 linux/${TARGETARCH}/xinity-tether /app/xinity-tether
+COPY --chown=1000:1000 --chmod=755 linux/${TARGETARCH}/xinity-tether /app/xinity-tether
 
-USER xinity
+USER 1000:1000
 
-ENV PORT=4020
+ENV HOME=/app PORT=4020
 EXPOSE 4020/tcp
 
 CMD [ "/app/xinity-tether" ]
