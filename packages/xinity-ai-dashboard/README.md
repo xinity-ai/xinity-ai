@@ -198,6 +198,15 @@ Only needed when something sits in front of this service.
 | `LOG_LEVEL` | `debug` | Log level. One of `fatal`, `error`, `warn`, `info`, `debug`, `trace`. |
 | `LOG_DIR` | (unset) | Log file directory (enables file logging). |
 
+### Egress
+
+Which destinations outside the instance requests may be sent to.
+
+| Variable | Default | Description |
+|---|---|---|
+| `EGRESS_POLICY` | `allowlist` | Where requests may leave the instance for: off (nowhere), allowlist (only the origins in EGRESS_ALLOWED_ORIGINS) or any (anywhere). One of `off`, `allowlist`, `any`. Can be set to `@dynamic` to take its value from the dashboard. |
+| `EGRESS_ALLOWED_ORIGINS` | (empty) | Comma-separated origins (scheme, host and port) requests may leave the instance for while EGRESS_POLICY is allowlist. Can be set to `@dynamic` to take its value from the dashboard. |
+
 ### Other
 
 | Variable | Default | Description |

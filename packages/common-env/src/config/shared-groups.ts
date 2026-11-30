@@ -3,7 +3,8 @@ import { expert, secret } from "../index";
 import { metricsAuthSchema } from "../metrics-auth";
 import { configInt, configList, configNumber } from "./leaf-types";
 import { isValidSecretKey } from "../secret-keyring";
-import { defineGroup, env, type ConfigField, type GroupDef } from "./group";
+import { defineGroup, dynamic, env, type ConfigField, type GroupDef } from "./group";
+import { EGRESS_MODES, type EgressMode } from "../egress-policy";
 
 export type ServerConfig = { host: string; port: number; idleTimeout: number; unixSocket?: string };
 
@@ -106,6 +107,30 @@ export function previousSecretKeyField() {
     .optional()
     .describe("The key XINITY_SECRET_KEY replaced, accepted for decryption only. Set during a rotation, removed once every value has been re-sealed")
     .meta({ ...secret(), ...expert() }));
+}
+
+export type EgressConfig = { mode: () => EgressMode; allowedOrigins: () => string[] };
+
+export function egressModeSchema() {
+  return z.enum(EGRESS_MODES).default("allowlist")
+    .describe("Where requests may leave the instance for: off (nowhere), allowlist (only the origins in EGRESS_ALLOWED_ORIGINS) or any (anywhere)");
+}
+
+export function egressAllowedOriginsSchema() {
+  return configList(z.url({ protocol: /^https?$/ })).default([])
+    .describe("Comma-separated origins (scheme, host and port) requests may leave the instance for while EGRESS_POLICY is allowlist");
+}
+
+export function egressGroup(): GroupDef<EgressConfig> {
+  return defineGroup<EgressConfig>({
+    id: "egress",
+    title: "Egress",
+    description: "Which destinations outside the instance requests may be sent to.",
+    fields: {
+      mode: dynamic("EGRESS_POLICY", egressModeSchema()),
+      allowedOrigins: dynamic("EGRESS_ALLOWED_ORIGINS", egressAllowedOriginsSchema()),
+    },
+  });
 }
 
 export type ObjectStorageConfig = {

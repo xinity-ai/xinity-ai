@@ -7,6 +7,7 @@ import {
   defineConfig,
   defineGroup,
   dynamic,
+  egressGroup,
   env,
   expert,
   metricsGroup,
@@ -18,6 +19,7 @@ import {
   tlsGroup,
   type CatalogConfig,
   type DatabaseConfig,
+  type EgressConfig,
   type MetricsConfig,
   type ObjectStorageConfig,
   type ServerConfig,
@@ -144,6 +146,7 @@ export type GatewayConfig = {
   maxMediaMb: number;
   secretKey: string;
   previousSecretKey?: string;
+  egress: EgressConfig;
 };
 
 export const gatewayConfig = defineConfig<GatewayConfig>({
@@ -163,4 +166,5 @@ export const gatewayConfig = defineConfig<GatewayConfig>({
     .meta(expert())),
   secretKey: secretKeyField(),
   previousSecretKey: previousSecretKeyField(),
+  egress: egressGroup(),
 });

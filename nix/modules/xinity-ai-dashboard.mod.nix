@@ -14,6 +14,8 @@
         "LICENSE_KEY"
         "MCP_ENABLED"
         "NOTIFICATIONS_ENABLED"
+        "EGRESS_POLICY"
+        "EGRESS_ALLOWED_ORIGINS"
       ];
       # [/sync:dynamic-keys]
 
@@ -208,6 +210,22 @@
           type = lib.types.nullOr lib.types.str;
           default = null;
           description = "URL of a Prometheus instance the dashboard queries server-side for live GPU metrics (e.g. http://127.0.0.1:9090). When set, the Compute page shows utilization rings and energy readouts. Leave null to keep the Compute page in its no-metrics mode.";
+        };
+
+        egressPolicy = lib.mkOption {
+          type = lib.types.nullOr (lib.types.enum [ "off" "allowlist" "any" ]);
+          default = null;
+          description = ''
+            Where requests may leave the instance for: off (nowhere), allowlist (only the origins in
+            egressAllowedOrigins) or any (anywhere). Null leaves it at allowlist, which allows nothing until origins are listed. Set the same value on the gateway.
+          '';
+        };
+
+        egressAllowedOrigins = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [ ];
+          example = [ "http://llm.internal:8000" ];
+          description = "Origins (scheme, host and port) requests may leave the instance for while egressPolicy is allowlist. Set the same list on the gateway.";
         };
 
         auditSinkUrl = lib.mkOption {
@@ -425,6 +443,12 @@
           }
           // lib.optionalAttrs (cfg.prometheusUrl != null) {
             PROMETHEUS_URL = cfg.prometheusUrl;
+          }
+          // lib.optionalAttrs (cfg.egressPolicy != null) {
+            EGRESS_POLICY = cfg.egressPolicy;
+          }
+          // lib.optionalAttrs (cfg.egressAllowedOrigins != [ ]) {
+            EGRESS_ALLOWED_ORIGINS = lib.concatStringsSep "," cfg.egressAllowedOrigins;
           }
           // lib.optionalAttrs (cfg.auditSinkUrl != null) {
             AUDIT_SINK_URL = cfg.auditSinkUrl;

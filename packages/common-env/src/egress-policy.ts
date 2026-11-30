@@ -1,10 +1,8 @@
 export const EGRESS_MODES = ["off", "allowlist", "any"] as const;
 export type EgressMode = (typeof EGRESS_MODES)[number];
 
-export type EgressPolicy =
-  | { mode: "off" }
-  | { mode: "allowlist"; origins: string[] }
-  | { mode: "any" };
+/** `allowedOrigins` only counts in the allowlist mode. */
+export type EgressPolicy = { mode: EgressMode; allowedOrigins: readonly string[] };
 
 function originOf(url: string): string | undefined {
   try {
@@ -14,9 +12,9 @@ function originOf(url: string): string | undefined {
   }
 }
 
-const EGRESS_CHECKS: { [M in EgressMode]: (policy: Extract<EgressPolicy, { mode: M }>, origin: string) => boolean } = {
+const EGRESS_CHECKS: Record<EgressMode, (policy: EgressPolicy, origin: string) => boolean> = {
   off: () => false,
-  allowlist: (policy, origin) => policy.origins.some((allowed) => originOf(allowed) === origin),
+  allowlist: (policy, origin) => policy.allowedOrigins.some((allowed) => originOf(allowed) === origin),
   any: () => true,
 };
 
@@ -26,5 +24,5 @@ export function egressAllowed(policy: EgressPolicy, url: string): boolean {
   if (origin === undefined || origin === "null") {
     return false;
   }
-  return (EGRESS_CHECKS[policy.mode] as (policy: EgressPolicy, origin: string) => boolean)(policy, origin);
+  return EGRESS_CHECKS[policy.mode](policy, origin);
 }

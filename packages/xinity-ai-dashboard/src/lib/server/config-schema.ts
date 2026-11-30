@@ -9,6 +9,7 @@ import {
   defineConfig,
   defineGroup,
   dynamic,
+  egressGroup,
   env,
   expert,
   metricsGroup,
@@ -20,6 +21,7 @@ import {
   tlsGroup,
   type CatalogConfig,
   type DatabaseConfig,
+  type EgressConfig,
   type MetricsConfig,
   type ObjectStorageConfig,
   type TrustingProxyConfig,
@@ -196,6 +198,7 @@ export type DashboardConfig = {
   notificationsEnabled: () => boolean;
   secretKey: string;
   previousSecretKey?: string;
+  egress: EgressConfig;
 };
 
 export const dashboardConfig = defineConfig<DashboardConfig>({
@@ -232,6 +235,7 @@ export const dashboardConfig = defineConfig<DashboardConfig>({
     .meta(expert())),
   secretKey: secretKeyField(),
   previousSecretKey: previousSecretKeyField(),
+  egress: egressGroup(),
 }, {
   violations: (config, at) => config.audit && !config.licenseKey
     ? [{
