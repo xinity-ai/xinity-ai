@@ -2,6 +2,7 @@ import { dynamicConfigT, sql } from "common-db";
 import { createSecretKeyring, SEALED_PREFIX, type SecretKeyring } from "common-env";
 import { getDB } from "$lib/server/db";
 import { config, configStore } from "$lib/server/config";
+import type { ResealOutcome } from "$lib/server/lib/instance/secret-rotation";
 import {
   DYNAMIC_GROUPS,
   DYNAMIC_SETTINGS,
@@ -155,6 +156,32 @@ export async function setGroupOverride(
 export async function clearGroupOverride(group: DynamicGroup): Promise<void> {
   const keys = group.members.map((member) => member.key);
   await getDB().delete(dynamicConfigT).where(sql`${dynamicConfigT.key} = ANY(${keys})`);
+}
+
+export async function resealDynamicConfig(ring: SecretKeyring): Promise<ResealOutcome> {
+  const rows = await getDB()
+    .select({ key: dynamicConfigT.key, value: dynamicConfigT.value, updatedAt: dynamicConfigT.updatedAt })
+    .from(dynamicConfigT);
+
+  let resealed = 0;
+  const unreadable: string[] = [];
+  for (const row of rows.filter((candidate) => ring.needsReseal(candidate.value))) {
+    let plaintext: string;
+    try {
+      plaintext = ring.open(row.value);
+    } catch {
+      unreadable.push(row.key);
+      continue;
+    }
+    // Keeps updatedAt, which records the admin's change, and skips a value an admin replaced meanwhile.
+    const updated = await getDB()
+      .update(dynamicConfigT)
+      .set({ value: ring.seal(plaintext), valueDigest: ring.digest(plaintext), updatedAt: row.updatedAt })
+      .where(sql`${dynamicConfigT.key} = ${row.key} AND ${dynamicConfigT.value} = ${row.value}`)
+      .returning({ key: dynamicConfigT.key });
+    resealed += updated.length;
+  }
+  return { resealed, unreadable };
 }
 
 /** What the audit trail may record: a secret's value is withheld there exactly as it is on read. */

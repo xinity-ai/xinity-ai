@@ -41,6 +41,8 @@ export type SecretKeyring = {
   seal: (plaintext: string, context?: string) => string;
   /** Anything not sealed passes through, so a deployment can adopt encryption without a flag day. */
   open: (value: string, context?: string) => string;
+  /** Whether the value is sealed with a key other than XINITY_SECRET_KEY. */
+  needsReseal: (value: string) => boolean;
   digest: (plaintext: string) => string;
 };
 
@@ -99,6 +101,10 @@ export function createSecretKeyring(keys: { current: string; previous?: string }
       }
       decipher.setAuthTag(Buffer.from(tag, "base64url"));
       return decipher.update(Buffer.from(body, "base64url")).toString("utf8") + decipher.final("utf8");
+    },
+
+    needsReseal(value) {
+      return isSealed(value) && value.split(SEPARATOR)[1] !== current.id;
     },
 
     digest(plaintext) {

@@ -69,6 +69,15 @@ describe("createSecretKeyring", () => {
     expect(createSecretKeyring({ current: B, previous: A }).open(old, "credential:1")).toBe("sk_abc123");
   });
 
+  test("asks for a re-seal only of values sealed with another key", () => {
+    const old = createSecretKeyring({ current: A }).seal("hf_abc123");
+    const rotated = createSecretKeyring({ current: B, previous: A });
+
+    expect(rotated.needsReseal(old)).toBe(true);
+    expect(rotated.needsReseal(rotated.seal("hf_abc123"))).toBe(false);
+    expect(rotated.needsReseal("round-robin")).toBe(false);
+  });
+
   test("digests a value the same way twice and differently per value", () => {
     const ring = createSecretKeyring({ current: A });
     expect(ring.digest("hf_abc123")).toBe(ring.digest("hf_abc123"));
