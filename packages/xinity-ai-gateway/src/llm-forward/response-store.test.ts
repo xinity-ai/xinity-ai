@@ -124,11 +124,16 @@ describe("saveResponse", () => {
   test("settles in Postgres before caching a response", async () => {
     cacheSet.mockImplementation(async () => {
       expect(sqlOf(/^\s*update/i)).toHaveLength(1);
-      return;
     });
 
     await saveResponse("org-1", RESP_A, makeResponse({ status: "completed" }));
 
+    expect(cacheSet).toHaveBeenCalled();
+  });
+
+  test("still caches a settled response when settling in Postgres fails", async () => {
+    failNextQuery = true;
+    await saveResponse("org-1", RESP_A, makeResponse({ status: "completed" }));
     expect(cacheSet).toHaveBeenCalled();
   });
 
@@ -155,6 +160,14 @@ describe("saveResponse", () => {
 });
 
 describe("getResponse", () => {
+  test("serves from the cache without reading Postgres", async () => {
+    const response = makeResponse({ status: "completed" });
+    cacheGet.mockResolvedValue(JSON.stringify(response));
+
+    expect(await getResponse("org-1", RESP_A)).toEqual(response);
+    expect(capturedQueries).toHaveLength(0);
+  });
+
   test("falls back to Postgres once the cache has expired the entry", async () => {
     selectRows = [headerRow()];
     const recovered = await getResponse("org-1", RESP_A) as ResponseObject;

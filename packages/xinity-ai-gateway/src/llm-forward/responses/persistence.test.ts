@@ -183,18 +183,19 @@ describe("createPersistedResponse", () => {
       ...OWNER,
       inputMessages: [],
     });
-    const insert = capturedQueries.find((q) => /^\s*insert/i.test(q.sql) && q.sql.includes("api_response"));
+    const [insert] = capturedQueries;
+    expect(insert?.sql).toMatch(/^\s*insert/i);
     expect(insert?.params).toContain("in_progress");
     expect(insert?.params).not.toContain("completed");
   });
 
-  test("does not record input messages when response insert returns no row", async () => {
+  test("does not reference messages when the row already existed", async () => {
     await createPersistedResponse({
       response: makeResponse(),
       ...OWNER,
       inputMessages: [{ role: "user", content: "Hi" }],
     });
-    expect(capturedQueries.some((q) => /^\s*insert/i.test(q.sql) && /api_response_message/i.test(q.sql))).toBe(false);
+    expect(capturedQueries).toHaveLength(1);
   });
 });
 
