@@ -142,9 +142,20 @@ export function classifyStreamError(e: unknown): StreamErrorInfo {
 
 export const TRUNCATED_STREAM_MESSAGE = "Backend stream ended before the response was complete";
 
+export function backendFailureMessage(reference: string): string {
+  // A backend's own error text can carry engine internals, so the user gets a reference to the logged details instead.
+  return `The model failed while generating this response. Give your administrator the reference ${reference} to look it up.`;
+}
+
 /** The official OpenAI SDKs raise an APIError on a data frame carrying `error`, which is how a client learns a stream failed midway. */
-export function enqueueStreamErrorEvent(controller: ReadableStreamDefaultController, message: string, errorType: string): void {
-  controller.enqueue(sseEncoder.encode(`data: ${JSON.stringify({ error: { message, type: errorType } })}\n\n`));
+export function enqueueStreamErrorEvent(
+  controller: ReadableStreamDefaultController,
+  message: string,
+  errorType: string,
+  param?: string | null,
+): void {
+  const error = param === undefined ? { message, type: errorType } : { message, type: errorType, param };
+  controller.enqueue(sseEncoder.encode(`data: ${JSON.stringify({ error })}\n\n`));
   controller.enqueue(sseEncoder.encode("data: [DONE]\n\n"));
 }
 
@@ -317,6 +328,12 @@ export function isAbortError(e: unknown): boolean {
   return hasErrorName(e, "AbortError");
 }
 
+export function rethrowIfAborted(e: unknown): void {
+  if (isAbortError(e)) {
+    throw e;
+  }
+}
+
 export function isTimeoutError(e: unknown): boolean {
   if (hasErrorName(e, "TimeoutError")) return true;
   if (e != null && typeof e === "object" && "cause" in e) {
@@ -349,14 +366,15 @@ export function errorResponse(message: string, statusCode = 500, headers?: Recor
   });
 }
 
-const MODEL_LOOKUP_FAILURES: Record<ModelLookupFailure, { message: string; statusCode: number }> = {
+const MODEL_LOOKUP_FAILURES: Record<ModelLookupFailure, { message: string; statusCode: number; headers?: Record<string, string> }> = {
   unknown: { message: "Model not found", statusCode: 404 },
   unavailable: { message: "Model has no ready inference node", statusCode: 503 },
+  busy: { message: "Model is at capacity, please retry", statusCode: 503, headers: { "Retry-After": "1" } },
 };
 
 export function modelLookupFailureResponse(failure: ModelLookupFailure): Response {
-  const { message, statusCode } = MODEL_LOOKUP_FAILURES[failure];
-  return errorResponse(message, statusCode);
+  const { message, statusCode, headers } = MODEL_LOOKUP_FAILURES[failure];
+  return errorResponse(message, statusCode, headers);
 }
 
 function mapBackendStatusToClient(backendStatus: number): number {
@@ -377,6 +395,7 @@ function isJsonString(text: string): boolean {
 export type BackendRoute = {
   nodeId: string | null;
   host: string;
+  installationId: string;
   specifier: string;
   authToken: string | null;
 };
@@ -386,6 +405,7 @@ export function backendRouteFields(route: BackendRoute): Record<string, unknown>
   return {
     nodeId: route.nodeId,
     host: route.host,
+    installationId: route.installationId,
     specifier: route.specifier,
     signed: route.authToken !== null,
   };
@@ -398,24 +418,29 @@ export function backendRouteFields(route: BackendRoute): Record<string, unknown>
 export async function forwardBackendError(
   backendResponse: Response,
   log: Logger,
-  route: BackendRoute & { model: string },
+  route: BackendRoute,
 ): Promise<Response> {
   const text = await backendResponse.text().catch(() => "");
   const fields = { ...backendRouteFields(route), status: backendResponse.status, body: text };
-  recordBackendError(route.model, backendResponse.status);
+  recordBackendError(route.specifier, backendResponse.status);
+  const status = mapBackendStatusToClient(backendResponse.status);
+
+  const failWithReference = (logMessage: string, clientStatus: number) => {
+    const reference = crypto.randomUUID();
+    log.error({ ...fields, reference }, logMessage);
+    return errorResponse(backendFailureMessage(reference), clientStatus);
+  };
 
   // The client's API key never reaches the daemon, so a 401 is the daemon refusing the
   // gateway itself. Passing it through would tell the user their own key is bad.
   if (backendResponse.status === 401) {
-    log.error(fields, "Daemon refused the gateway's request signature");
-    return errorResponse("Bad Gateway", 502);
+    return failWithReference("Daemon refused the gateway's request signature", 502);
+  }
+  if (backendResponse.status >= 500) {
+    return failWithReference("Backend error", status);
   }
 
   log.error(fields, "Backend error");
-  const status = mapBackendStatusToClient(backendResponse.status);
-  if (backendResponse.status >= 500) {
-    return errorResponse("Bad Gateway", status);
-  }
   if (isJsonString(text)) {
     return new Response(text, { status, headers: { "Content-Type": "application/json" } });
   }

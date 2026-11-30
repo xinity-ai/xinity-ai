@@ -4,6 +4,7 @@ import type { CallLogFields } from "../usage";
 import { getResponse, saveResponse, type ResponseCreation } from "../response-store";
 import { logChatUsage, isUpstreamError, clientFacingErrorMessage } from "../util";
 import { rootLogger } from "../../logger";
+import { createIdleTimeout } from "../backend-fetch";
 import type { CreateResponseBody, OutputItem, ResponseObject } from "./schemas";
 import { createToolTracker, type ToolCallItem, type ToolResultData } from "./tools";
 import { buildOutputItems, buildStepOutputItems, extractSearchAnnotations, type IncludeValue } from "./items";
@@ -192,32 +193,41 @@ export async function generateAndPersistCompletedResponse(args: GeneratePersistA
     ? createResearchCollector(orgId, responseId, include, deepResearch.compactionUsage)
     : createPlainCollector(responseId, include);
 
+  // A background run has no request to bound it, so each step gets the backend timeout instead.
+  const stepDeadline = background ? createIdleTimeout() : undefined;
+  const abortSignals = [genParams.abortSignal, stepDeadline?.signal].filter((signal) => signal !== undefined);
   const result = await generateText({
     ...genParams,
+    abortSignal: AbortSignal.any(abortSignals),
     stopWhen: stopConditions as Parameters<typeof generateText>[0]["stopWhen"],
-    onStepFinish: collector.onStepFinish,
-  });
+    onStepFinish: (step) => {
+      stepDeadline?.reset();
+      collector.onStepFinish(step);
+    },
+  }).finally(() => stepDeadline?.clear());
 
   if (background && await checkCancelled(orgId, responseId)) {
     return;
   }
 
+  const responseText = resolveResponseText(result.text, () => result.output, outputConfig.usesStructuredOutput);
+  // Compaction calls record their own rows, so this row holds only the run's own steps.
+  // It goes before any await, so a failed save cannot lose it.
+  logChatUsage({
+    ...logFields,
+    usage: result.totalUsage,
+    outputData: { model: originalModel, choices: [{ index: 0, message: { role: "assistant", content: responseText } }] },
+    stream: false,
+  });
+
   await collector.flush();
 
-  const responseText = resolveResponseText(result.text, () => result.output, outputConfig.usesStructuredOutput);
   const finalUsage = collector.totalUsage(result.totalUsage);
-
   const completedResponse = createResponseObject({
     responseId, createdAt, model: originalModel, status: "completed",
     output: collector.buildOutput(responseText, result.reasoning.map((part) => part.text)), usage: finalUsage, body,
   });
   await saveResponse(orgId, responseId, completedResponse);
-  logChatUsage({
-    ...logFields,
-    usage: finalUsage,
-    outputData: { model: originalModel, choices: [{ index: 0, message: { role: "assistant", content: responseText } }] },
-    stream: false,
-  });
   return completedResponse;
 }
 

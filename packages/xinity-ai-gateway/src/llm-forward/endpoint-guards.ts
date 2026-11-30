@@ -1,6 +1,6 @@
 import type { z } from "zod";
-import { resolveModel, type ResolvedModel } from "./ai-sdk";
-import { errorResponse, handleEndpointError, recordFailedRequest, validateModelType, validationError } from "./util";
+import { resolveModel, type BodyReader, type ResolvedModel } from "./ai-sdk";
+import { errorResponse, handleEndpointError, recordFailedRequest, recordUsage, validateModelType, validationError } from "./util";
 import { checkAuth, type AuthResult } from "./auth";
 import type { Logger } from "common-log";
 
@@ -56,6 +56,7 @@ export type EndpointGuardOptions<TBody> = {
   bodySchema: z.ZodType<TBody>;
   log: Logger;
   method?: "POST" | "GET";
+  readBody?: BodyReader;
   handler: (ctx: EndpointHandlerContext<TBody>) => Promise<Response>;
 };
 
@@ -74,7 +75,19 @@ export function withEndpointGuards<TBody>(
     // Once a node was selected, any error response counts against it on the
     // Compute page. 499 (client disconnect) is not a backend failure.
     const noteFailedRequest = (res: Response): Response => {
-      if (resolved && res.status >= 400 && res.status !== 499) {
+      if (!resolved) {
+        return res;
+      }
+      if (res.status === 499) {
+        recordUsage({
+          usage: undefined,
+          auth: resolved.auth,
+          modelInfo: resolved.modelInfo,
+          callStartTime,
+          logCalls: false,
+          deployment: resolved.originalModel,
+        });
+      } else if (res.status >= 400) {
         recordFailedRequest({ auth: resolved.auth, modelInfo: resolved.modelInfo, callStartTime });
       }
       return res;
@@ -85,7 +98,7 @@ export function withEndpointGuards<TBody>(
         return errorResponse("Method not allowed", 405);
       }
 
-      const resolveResult = await resolveModel(req);
+      const resolveResult = await resolveModel(req, opts.readBody);
       if (resolveResult instanceof Response) {
         return resolveResult;
       }

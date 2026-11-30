@@ -3,9 +3,9 @@
 
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { quoteShellArgv } from "common-env";
+import { maxNumSeqs, quoteShellArgv } from "common-env";
 import { ModelFileSchema } from "common-env/model-catalog";
-import { resolveVllmModel, RunModelError, type ResolvedVllmModel } from "./lib/vllm-run";
+import { chargeOnNode, resolveVllmModel, RunModelError, type ResolvedVllmModel } from "./lib/vllm-run";
 import type { VllmInstanceConfig } from "../modules/model-installation/vllm-ops";
 import type { DetectedGpu } from "../modules/hardware-detect";
 
@@ -91,35 +91,37 @@ if (state.vllmPath) process.env.VLLM_PATH = state.vllmPath;
 if (state.dockerImage) process.env.VLLM_DOCKER_IMAGE = state.dockerImage;
 
 const [
-  { buildDockerRunArgs, buildSystemdEnvFile, buildSystemdServeArgv },
-  { computeGpuUtilization, buildVllmExtraArgs, concurrencyCap },
+  { buildDockerRunArgs, buildSystemdEnvFile, buildSystemdDropIn, buildSystemdServeArgv, SINGLE_NODE },
+  { launchConfig, loadingAllowanceGb, perCardSizing },
   { buildHardwareProfile },
+  { NO_HOST_DEVICES, unpinnedDevicesFor },
 ] = await Promise.all([
   import("../modules/model-installation/vllm-ops"),
   import("../modules/model-installation/vllm"),
   import("../modules/hardware-detect"),
+  import("../modules/model-installation/gpu-devices"),
 ]);
 
-function buildVllmInstanceConfig(resolved: ResolvedVllmModel, state: State): VllmInstanceConfig {
+function buildVllmInstanceConfig(resolved: ResolvedVllmModel, state: State, loadingGb: number): VllmInstanceConfig {
   const profile = buildHardwareProfile(state.gpus as DetectedGpu[], state.systemRamMb);
-  const gpuMemoryUtilization = computeGpuUtilization(
-    { specifier: resolved.vllmProviderName, estCapacity: resolved.estCapacity },
-    profile,
+  const devices = unpinnedDevicesFor(profile.gpus, NO_HOST_DEVICES);
+  const charge = chargeOnNode(resolved, profile.gpus, { cardsPerNode: devices.tensorParallelSize, nodes: 1, node: 0 }, undefined);
+  const share = perCardSizing(
+    { specifier: resolved.vllmProviderName, estCapacity: resolved.estCapacity, kvCacheCapacity: resolved.kvCacheGb },
+    resolved.model.sizing,
+    devices.tensorParallelSize,
   );
-
-  return {
-    model: resolved.vllmProviderName,
+  return launchConfig({
+    model: resolved,
     port: state.port,
-    kvCacheBytes: `${resolved.kvCacheGb}g`,
-    trustRemoteCode: resolved.trustRemoteCode,
-    gpuMemoryUtilization,
-    extraArgs: buildVllmExtraArgs(
-      resolved.modelType,
-      resolved.hasToolsTag,
-      resolved.args,
-      concurrencyCap(resolved.model.sizing, profile.gpus, resolved.kvCacheGb),
-    ),
-  };
+    share,
+    charge,
+    maxNumSeqs: maxNumSeqs(resolved.model, profile.gpus, resolved.kvCacheGb),
+    loadingGb,
+    profile,
+    devices,
+    group: SINGLE_NODE,
+  });
 }
 
 const parsedModels = await loadYaml(values.models, ModelFileSchema, "model");
@@ -130,18 +132,18 @@ try {
   if (err instanceof RunModelError) die(err.message);
   throw err;
 }
-const config = buildVllmInstanceConfig(resolved, state);
+const config = buildVllmInstanceConfig(resolved, state, await loadingAllowanceGb(resolved.vllmProviderName));
 
 if (state.backend === "docker") {
   const argv = buildDockerRunArgs(state.id, config, "preview");
   console.log(quoteShellArgv(argv));
 } else {
-  const envContent = buildSystemdEnvFile(config);
-  const argv = buildSystemdServeArgv(config);
-
   console.log(`# /etc/vllm/${state.id}.env`);
-  process.stdout.write(envContent);
+  process.stdout.write(buildSystemdEnvFile(config));
   console.log();
-  console.log(`# Equivalent vllm serve command (synthesized from the .service template)`);
-  console.log(quoteShellArgv(argv));
+  console.log(`# vllm-driver@${state.id}.service.d/serve.conf`);
+  process.stdout.write(buildSystemdDropIn(config));
+  console.log();
+  console.log(`# Equivalent vllm serve command`);
+  console.log(quoteShellArgv(buildSystemdServeArgv(config)));
 }

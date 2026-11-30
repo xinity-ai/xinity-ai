@@ -1,14 +1,16 @@
 import { rootOs, withInstanceAdmin, auditMiddleware } from "../root";
 import { z } from "zod";
 import { getDB } from "$lib/server/db";
+import { config } from "$lib/server/config";
 import { rootLogger } from "$lib/server/logging";
-import { adminCreateUser, adminResetPassword } from "$lib/server/auth-server";
-import { userT, accountT, memberT, organizationT, auditEventT, sessionT, dashboardApiKeyT, sql, and, count } from "common-db";
+import { adminCreateUser, adminResetPassword, INTERNAL_SIGNIN_DISABLED_MESSAGE } from "$lib/server/auth-server";
+import { userT, accountT, memberT, organizationT, auditEventT, sessionT, dashboardApiKeyT, canaryOfDeployment, installationOfDeployment, sql, and, count } from "common-db";
 import { RoleSchema } from "$lib/server/roles";
 import { countLegacyCalls, postfillLegacyCalls } from "$lib/server/lib/calls/legacy-postfill";
 import { countDatabaseBackedMedia, moveMediaToS3 } from "$lib/server/lib/calls/media-migration";
 import { mediaS3Client } from "$lib/server/lib/calls/media-store";
 import { hasFeature } from "$lib/server/license";
+import { searchPattern } from "$lib/server/lib/search-pattern";
 
 const log = rootLogger.child({ name: "instance-admin.procedure" });
 const tags = ["Instance Admin"];
@@ -66,7 +68,7 @@ const listUsers = rootOs
     const db = getDB();
     const offset = (input.page - 1) * input.limit;
     const searchFilter = input.search
-      ? sql`(${userT.name} ILIKE ${`%${input.search}%`} OR ${userT.email} ILIKE ${`%${input.search}%`})`
+      ? sql`(${userT.name} ILIKE ${searchPattern(input.search)} OR ${userT.email} ILIKE ${searchPattern(input.search)})`
       : undefined;
 
     const [users, userCountRows] = await Promise.all([
@@ -126,7 +128,7 @@ const banUser = rootOs
   .input(z.object({
     userId: z.string(),
     reason: z.string().optional(),
-    expiresAt: z.string().datetime().optional(),
+    expiresAt: z.iso.datetime({ offset: true }).optional(),
   }))
   .handler(async ({ input, context, errors }) => {
     const rlog = log.child({ traceId: context.traceId });
@@ -281,14 +283,21 @@ const createUser = rootOs
     name: z.string().min(1, "Name is required"),
     email: z.email("Invalid email address"),
   }))
+  .errors({ CONFLICT: {} })
   .handler(async ({ input, context, errors }) => {
     const rlog = log.child({ traceId: context.traceId });
+    if (!config.auth.internalSigninEnabled()) {
+      throw errors.FORBIDDEN({ message: INTERNAL_SIGNIN_DISABLED_MESSAGE });
+    }
     const temporaryPassword = generateTempPassword();
-    const { userId } = await adminCreateUser(input.email, input.name, temporaryPassword)
-      .catch((err: unknown) => {
-        rlog.error({ err, email: input.email }, "Admin user creation failed");
-        throw errors.FORBIDDEN({ message: "Failed to create user. Email may already be in use." });
-      });
+    const created = await adminCreateUser(input.email, input.name, temporaryPassword);
+    if (!created.created) {
+      if (created.reason === "email_taken") {
+        throw errors.CONFLICT({ message: "A user with this email already exists." });
+      }
+      throw new Error(`Generated temporary password was rejected: ${created.reason}`);
+    }
+    const { userId } = created;
     await getDB()
       .update(userT)
       .set({ emailVerified: true, temporaryPassword: true })
@@ -305,6 +314,9 @@ const resetUserPassword = rootOs
   .input(z.object({ userId: z.string() }))
   .handler(async ({ input, context, errors }) => {
     const rlog = log.child({ traceId: context.traceId });
+    if (!config.auth.internalSigninEnabled()) {
+      throw errors.FORBIDDEN({ message: INTERNAL_SIGNIN_DISABLED_MESSAGE });
+    }
     const db = getDB();
     // Look up the user's email and verify they have a credential-based account
     const [user] = await db
@@ -350,7 +362,7 @@ const listOrganizations = rootOs
     const db = getDB();
     const offset = (input.page - 1) * input.limit;
     const searchFilter = input.search
-      ? sql`(${organizationT.name} ILIKE ${`%${input.search}%`} OR ${organizationT.slug} ILIKE ${`%${input.search}%`})`
+      ? sql`(${organizationT.name} ILIKE ${searchPattern(input.search)} OR ${organizationT.slug} ILIKE ${searchPattern(input.search)})`
       : undefined;
 
     const [orgs, orgCountRows] = await Promise.all([
@@ -363,15 +375,15 @@ const listOrganizations = rootOs
           createdAt: organizationT.createdAt,
           ssoSelfManage: organizationT.ssoSelfManage,
           memberCount: sql<number>`(SELECT count(*) FROM "member" WHERE "member"."organization_id" = "organization"."id")`.as("memberCount"),
-          deploymentCount: sql<number>`(SELECT count(*) FROM "model_deployment" WHERE "model_deployment"."organization_id" = "organization"."id" AND "model_deployment"."deleted_at" IS NULL)`.as("deploymentCount"),
+          deploymentCount: sql<number>`(SELECT count(*) FROM "deployment" WHERE "deployment"."organization_id" = "organization"."id" AND "deployment"."deleted_at" IS NULL)`.as("deploymentCount"),
           totalCapacity: sql<number>`(
             SELECT coalesce(sum("model_installation"."est_capacity"), 0)
-            FROM "model_deployment" md
-            INNER JOIN "model_installation"
-              ON "model_installation"."specifier" = md."specifier"
-              OR "model_installation"."specifier" = md."early_specifier"
-            WHERE md."organization_id" = "organization"."id"
-              AND md."deleted_at" IS NULL
+            FROM "deployment"
+            LEFT JOIN "deployment_canary" ON ${canaryOfDeployment}
+            INNER JOIN "model_installation" ON ${installationOfDeployment}
+            WHERE "deployment"."organization_id" = "organization"."id"
+              AND "deployment"."deleted_at" IS NULL
+              AND "model_installation"."deleted_at" IS NULL
           )`.as("total_capacity"),
         })
         .from(organizationT)

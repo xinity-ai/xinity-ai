@@ -35,6 +35,7 @@ export const serverStubs: Record<string, Record<string, unknown>> = {
     getGreenlitCallId: () => "",
     adminCreateUser: asyncNoop,
     adminResetPassword: asyncNoop,
+    INTERNAL_SIGNIN_DISABLED_MESSAGE: "",
   },
   "$lib/server/roles": {
     ac: { statements: {} },
@@ -49,6 +50,8 @@ export const serverStubs: Record<string, Record<string, unknown>> = {
   },
   "$lib/server/lib/deployments/orchestration": {
     assembleModelRequirementTable: asyncNoop,
+    currentClusterState: asyncNoop,
+    previewPlacement: asyncNoop,
     syncDeployedModels: asyncNoop,
     startDeploymentSyncService: asyncNoop,
   },
@@ -80,7 +83,7 @@ export const serverStubs: Record<string, Record<string, unknown>> = {
 // ── $app/* stubs ─────────────────────────────────────────────────────────
 
 export const appStubs: Record<string, Record<string, unknown>> = {
-  "$app/environment": { browser: false, dev: false, building: true },
+  "$app/env": { browser: false, dev: false, building: true },
   "$app/stores": {},
 };
 

@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import {
+  backendFailureMessage,
   enqueueStreamErrorEvent,
   errorResponse,
   forwardBackendError,
@@ -8,13 +9,16 @@ import {
   logChatUsage,
   readSSEStream,
   recordFailedRequest,
+  recordUsage,
+  rethrowIfAborted,
   TRUNCATED_STREAM_MESSAGE,
   sseEncoder,
   sseResponse,
   type BackendRoute,
 } from "./util";
-import { recordTimeToFirstToken } from "../metrics";
+import { recordBackendError, recordTimeToFirstToken } from "../metrics";
 import { BackendUsageSchema } from "./backend-schemas";
+import { createUsageTracker, observeParsedChunk } from "./usage-tracker";
 import type { CallLogFields } from "./usage";
 import type { ChatStreamData, ChatSyncData } from "../callLogger";
 import type { Logger } from "common-log";
@@ -82,6 +86,26 @@ export function isStandardStreamingChunk(json: unknown): boolean {
   return true;
 }
 
+type BackendStreamError = { code: number | undefined; message: string; param: string | null };
+
+function backendStreamError(json: unknown): BackendStreamError | undefined {
+  const error = (json as { error?: unknown } | null)?.error;
+  if (!error || typeof error !== "object") {
+    return undefined;
+  }
+  const { code, message, param } = error as { code?: unknown; message?: unknown; param?: unknown };
+  return {
+    code: typeof code === "number" ? code : undefined,
+    message: typeof message === "string" ? message : "Backend reported an error",
+    param: typeof param === "string" ? param : null,
+  };
+}
+
+// A 4xx describes the caller's own request. Anything else may carry engine internals, so it stays in the log.
+function isCausedByRequest(error: BackendStreamError): boolean {
+  return error.code !== undefined && error.code >= 400 && error.code < 500;
+}
+
 export function forwardOpenAIStream<Chunk extends StreamChunkLike, Acc>({
   backendResponse,
   originalModel,
@@ -101,10 +125,21 @@ export function forwardOpenAIStream<Chunk extends StreamChunkLike, Acc>({
   onStreamChunk?: () => void;
   onStreamEnd?: () => void;
 }): Response {
-  let collectedUsage: z.infer<typeof BackendUsageSchema> | undefined;
+  const tracker = createUsageTracker();
+  let backendError: BackendStreamError | undefined;
   let sawDone = false;
   let ttftRecorded = false;
+  // After a client cancel, an enqueue throws a TypeError, not an AbortError.
+  let clientCancelled = false;
   const accumByChoice = new Map<number, Acc>();
+
+  let recorded = false;
+  const recordOnce = (record: () => void) => {
+    if (!recorded) {
+      recorded = true;
+      record();
+    }
+  };
 
   const stream = new ReadableStream({
     async start(controller) {
@@ -125,6 +160,13 @@ export function forwardOpenAIStream<Chunk extends StreamChunkLike, Acc>({
             continue;
           }
 
+          backendError = backendStreamError(json);
+          if (backendError !== undefined) {
+            break;
+          }
+
+          observeParsedChunk(tracker, json);
+
           let chunk: Chunk;
           // Fast-path: Standard SSE chunk envelope with verified choices shape
           if (isStandardStreamingChunk(json)) {
@@ -138,7 +180,9 @@ export function forwardOpenAIStream<Chunk extends StreamChunkLike, Acc>({
               // Forward chunks we can't model instead of dropping them; they skip logging only.
               log.warn({ issues: parsed.error.issues }, "Unrecognized backend SSE chunk, forwarding unlogged");
               if (json && typeof json === "object") {
-                (json as Record<string, unknown>).model = originalModel;
+                const obj = json as Record<string, unknown>;
+                obj.model = originalModel;
+                delete obj.usage;
               }
               controller.enqueue(sseEncoder.encode(`data: ${JSON.stringify(json)}\n\n`));
               continue;
@@ -152,9 +196,6 @@ export function forwardOpenAIStream<Chunk extends StreamChunkLike, Acc>({
             recordTimeToFirstToken(logFields.publicSpecifier, logFields.callStartTime);
           }
 
-          if (chunk.usage) {
-            collectedUsage = chunk.usage;
-          }
           for (const choice of chunk.choices) {
             let acc = accumByChoice.get(choice.index);
             if (!acc) {
@@ -164,55 +205,76 @@ export function forwardOpenAIStream<Chunk extends StreamChunkLike, Acc>({
             spec.applyChoice(acc, choice);
           }
 
-          if (!includeUsage && chunk.choices.length === 0 && chunk.usage) {
+          if (chunk.choices.length === 0 && chunk.usage) {
+            if (includeUsage) {
+              controller.enqueue(sseEncoder.encode(`data: ${JSON.stringify(chunk)}\n\n`));
+            }
             continue;
           }
-          const forwarded = includeUsage ? chunk : { ...chunk, usage: undefined };
-          controller.enqueue(sseEncoder.encode(`data: ${JSON.stringify(forwarded)}\n\n`));
+          controller.enqueue(sseEncoder.encode(`data: ${JSON.stringify({ ...chunk, usage: undefined })}\n\n`));
         }
 
-        const sortedAccs = [...accumByChoice.entries()].sort(([a], [b]) => a - b);
-
-        if (sawDone) {
-          // Backfill a finish_reason the backend never sent.
-          if (spec.synthesizeFinal && lastChunk) {
-            for (const [index, acc] of sortedAccs) {
-              const extra = spec.synthesizeFinal(acc, index, lastChunk);
-              if (extra) controller.enqueue(sseEncoder.encode(`data: ${JSON.stringify(extra)}\n\n`));
-            }
+        if (backendError !== undefined) {
+          const { specifier, nodeId } = logFields.modelInfo;
+          recordBackendError(specifier, backendError.code ?? 500);
+          recordOnce(() => recordFailedRequest(logFields, tracker.total()));
+          if (isCausedByRequest(backendError)) {
+            log.warn({ model: originalModel, backendError }, "Backend rejected the request mid-stream");
+            enqueueStreamErrorEvent(controller, backendError.message, "invalid_request_error", backendError.param);
+          } else {
+            const reference = crypto.randomUUID();
+            log.error({ model: originalModel, nodeId, reference, backendError }, "Backend failed mid-stream");
+            enqueueStreamErrorEvent(controller, backendFailureMessage(reference), "server_error");
           }
-          controller.enqueue(sseEncoder.encode("data: [DONE]\n\n"));
-        } else {
-          // Upstream ended without the [DONE] sentinel: the backend died
-          // mid-stream and delivered a truncated response.
-          enqueueStreamErrorEvent(controller, TRUNCATED_STREAM_MESSAGE, "server_error");
-        }
-        controller.close();
-
-        if (!sawDone) {
-          log.error({ model: originalModel }, "Backend stream ended without [DONE]");
-          recordFailedRequest(logFields);
+          controller.close();
           return;
         }
 
-        const outputData: ChatStreamData = sortedAccs.map(([idx, acc]) => spec.toLogEntry(acc, idx, originalModel));
+        if (!sawDone) {
+          // Upstream ended without the [DONE] sentinel: the backend died
+          // mid-stream and delivered a truncated response.
+          log.error({ model: originalModel }, "Backend stream ended without [DONE]");
+          recordOnce(() => recordFailedRequest(logFields, tracker.total()));
+          enqueueStreamErrorEvent(controller, TRUNCATED_STREAM_MESSAGE, "server_error");
+          controller.close();
+          return;
+        }
 
-        logChatUsage({
+        const sortedAccs = [...accumByChoice.entries()].sort(([a], [b]) => a - b);
+        const outputData: ChatStreamData = sortedAccs.map(([idx, acc]) => spec.toLogEntry(acc, idx, originalModel));
+        recordOnce(() => logChatUsage({
           ...logFields,
-          usage: collectedUsage,
+          usage: tracker.total(),
           outputData,
           stream: true,
-        });
+        }));
+
+        // Backfill a finish_reason the backend never sent.
+        if (spec.synthesizeFinal && lastChunk) {
+          for (const [index, acc] of sortedAccs) {
+            const extra = spec.synthesizeFinal(acc, index, lastChunk);
+            if (extra) controller.enqueue(sseEncoder.encode(`data: ${JSON.stringify(extra)}\n\n`));
+          }
+        }
+        controller.enqueue(sseEncoder.encode("data: [DONE]\n\n"));
+        controller.close();
       } catch (e) {
         // The 200 header is already sent, so the endpoint guard can't see this
         // failure; record it here. Client aborts don't count against the node.
-        if (!isAbortError(e)) {
-          recordFailedRequest(logFields);
+        if (isAbortError(e) || clientCancelled) {
+          recordOnce(() => recordUsage({ ...logFields, usage: tracker.total(), logCalls: false, deployment: logFields.publicSpecifier }));
+          log.info({ err: e }, "Client disconnected during stream");
+          try { controller.close(); } catch {}
+          return;
         }
+        recordOnce(() => recordFailedRequest(logFields, tracker.total()));
         handleStreamError(e, controller, log);
       } finally {
         onStreamEnd?.();
       }
+    },
+    cancel() {
+      clientCancelled = true;
     },
   });
 
@@ -240,22 +302,25 @@ export async function forwardOpenAINonStream<Choice>({
   let raw: Record<string, unknown>;
   try {
     raw = await backendResponse.json() as Record<string, unknown>;
-  } catch {
+  } catch (e) {
+    rethrowIfAborted(e);
     return errorResponse("Backend returned an invalid response", 502);
   }
   raw.model = originalModel;
 
   const choicesResult = spec.choicesSchema.safeParse(raw.choices);
   const usageResult = BackendUsageSchema.safeParse(raw.usage);
+  const usage = usageResult.success ? usageResult.data : undefined;
   if (choicesResult.success) {
     logChatUsage({
       ...logFields,
-      usage: usageResult.success ? usageResult.data : undefined,
+      usage,
       outputData: spec.toLogOutput(choicesResult.data, originalModel),
       stream: false,
     });
   } else {
     log.warn({ issues: choicesResult.error.issues }, "Could not extract choices for logging");
+    recordUsage({ ...logFields, usage, logCalls: false, deployment: logFields.publicSpecifier });
   }
   return Response.json(raw);
 }

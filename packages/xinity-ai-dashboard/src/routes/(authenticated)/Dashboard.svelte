@@ -1,8 +1,9 @@
 <script lang="ts">
   import Chart from "$lib/components/Chart.svelte";
   import type { ChartConfiguration } from "chart.js";
-  import type { KeyMetrics, ChartsData, TablesData } from "./dashboard.types";
+  import type { KeyMetrics, ChartsData, TablesData, RecentActivity } from "./dashboard.types";
   import { humanDate, formatDurationMs } from "$lib/util";
+  import { formatTokens } from "$lib/compute/format";
 
   let { keyMetrics, charts, tables }: {
     keyMetrics: Promise<KeyMetrics>;
@@ -10,27 +11,18 @@
     tables: Promise<TablesData>;
   } = $props();
 
-  function getLast30Days(): string[] {
-    const today = new Date();
-    return Array.from({ length: 30 }, (_, i) => {
-      const date = new Date(today);
-      date.setDate(today.getDate() - (29 - i));
-      return `${date.getDate()}/${date.getMonth() + 1}`;
-    });
+  function dayLabel(dateKey: string): string {
+    const [, month, day] = dateKey.split("-").map(Number);
+    return `${day}/${month}`;
   }
 
   function formatTokenAvg(val: number | null): string {
-    if (val == null) return "-";
-    if (val >= 1000) return (val / 1000).toFixed(1) + "k";
-    return String(val);
+    return val == null ? "-" : formatTokens(val);
   }
 
-  function formatTokens(val: number): string {
-    if (val >= 1_000_000) return (val / 1_000_000).toFixed(1) + "M";
-    if (val >= 1000) return (val / 1000).toFixed(1) + "k";
-    return String(val);
+  function usageUnit(activity: RecentActivity): string {
+    return activity.modelType === "image" ? "image units" : "tokens";
   }
-
 </script>
 
 <div class="p-6 compact:p-3">
@@ -135,7 +127,7 @@
             config={{
               type: "line",
               data: {
-                labels: getLast30Days(),
+                labels: usageTrend.map(d => dayLabel(d.date)),
                 datasets: [
                   {
                     label: "Total Calls",
@@ -367,8 +359,8 @@
             <thead class="bg-gray-50">
               <tr>
                 <th scope="col" class="px-6 py-3 compact:py-1.5 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Model</th>
-                <th scope="col" class="px-6 py-3 compact:py-1.5 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Input Tokens</th>
-                <th scope="col" class="px-6 py-3 compact:py-1.5 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Output Tokens</th>
+                <th scope="col" class="px-6 py-3 compact:py-1.5 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Input</th>
+                <th scope="col" class="px-6 py-3 compact:py-1.5 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Output</th>
                 <th scope="col" class="px-6 py-3 compact:py-1.5 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Duration</th>
                 <th scope="col" class="px-6 py-3 compact:py-1.5 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Time</th>
                 <th scope="col" class="px-6 py-3 compact:py-1.5 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">Logged</th>
@@ -381,10 +373,10 @@
                     <div class="text-sm font-medium text-gray-900">{activity.model}</div>
                   </td>
                   <td class="px-6 py-4 compact:py-2 whitespace-nowrap text-right">
-                    <div class="text-sm text-gray-500">{formatTokens(activity.inputTokens)}</div>
+                    <div class="text-sm text-gray-500">{formatTokens(activity.inputTokens)} {usageUnit(activity)}</div>
                   </td>
                   <td class="px-6 py-4 compact:py-2 whitespace-nowrap text-right">
-                    <div class="text-sm text-gray-500">{formatTokens(activity.outputTokens)}</div>
+                    <div class="text-sm text-gray-500">{formatTokens(activity.outputTokens)} {usageUnit(activity)}</div>
                   </td>
                   <td class="px-6 py-4 compact:py-2 whitespace-nowrap text-right">
                     <div class="text-sm text-gray-500">{formatDurationMs(activity.duration)}</div>
@@ -418,7 +410,7 @@
                 <div class="ml-3">
                   <p class="text-sm font-medium text-gray-900">{model.name}</p>
                   <div class="flex items-center mt-1">
-                    <span class="h-2 w-2 rounded-full bg-green-500 mr-1.5"></span>
+                    <span class="h-2 w-2 rounded-full mr-1.5 {model.status === "enabled" ? "bg-green-500" : "bg-gray-400"}"></span>
                     <p class="text-xs text-gray-500 capitalize">{model.status}</p>
                   </div>
                 </div>

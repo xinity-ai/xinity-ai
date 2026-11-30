@@ -44,23 +44,11 @@ Breaking changes use `!` after the type: `feat!: remove legacy auth endpoint`.
 
 ## Changelog
 
-New release entries are prepended to [CHANGELOG.md](CHANGELOG.md) by [git-cliff](https://git-cliff.org/) during `bun run bump`. Historical entries are preserved as-is. Do not edit the file by hand. To preview unreleased changes:
+New release entries are prepended to [CHANGELOG.md](CHANGELOG.md) by [git-cliff](https://git-cliff.org/) when the Release workflow cuts a release. Historical entries are preserved as-is. Do not edit the file by hand. To preview unreleased changes:
 
 ```bash
 bun run changelog:preview
 ```
-
-## Adding or removing workspace packages
-
-Each service Dockerfile copies every workspace `package.json` so that `bun install --frozen-lockfile` can resolve the lockfile. These COPY lines are auto-managed by `scripts/sync-dockerfile-manifests.ts` between `# [sync:workspace-manifests]` markers.
-
-After adding, removing, or renaming a package under `packages/`, run:
-
-```bash
-bun run sync:dockerfiles
-```
-
-CI enforces this: the `dockerfile-sync` job in `tests.yml` runs `bun scripts/sync-dockerfile-manifests.ts --check` (the same check as `bun run sync:dockerfiles:check`) and will fail if the Dockerfiles are out of date.
 
 ## Style and workflow
 

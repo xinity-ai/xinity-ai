@@ -10,13 +10,13 @@ SvelteKit admin dashboard for Xinity AI. Built with Vite + Bun, Tailwind CSS, an
 
 ## Stack overview
 
-- SvelteKit app with Bun adapter (`packages/xinity-ai-dashboard/svelte.config.js`)
+- SvelteKit app with Bun adapter (`packages/xinity-ai-dashboard/vite.config.ts`)
 - Vite dev/build pipeline (`packages/xinity-ai-dashboard/vite.config.ts`)
 - Tailwind CSS via the Vite plugin and `src/app.css`
 - shadcn-svelte component registry configuration (`packages/xinity-ai-dashboard/components.json`)
 - ORPC client/server utilities (`src/lib/orpc`)
 - Auth helpers built on better-auth (`src/lib/auth.ts`, `src/lib/server/auth-server.ts`)
-- Email support via nodemailer + MJML (`src/lib/server/notifications/email.ts`)
+- Email support via nodemailer + Svelte templates (`src/lib/server/notifications/email.ts`)
 - Metrics via `common-env` metric primitives (`src/lib/server/metrics.ts`)
 
 ## Development
@@ -102,6 +102,7 @@ Who can sign in, and who is allowed to create an organization.
 |---|---|---|
 | `BETTER_AUTH_SECRET` | (required) | Better Auth secret key, generate with: openssl rand -base64 32. Secret. |
 | `SIGNUP_ENABLED` | `true` | Enable user signup. Can be set to `@dynamic` to take its value from the dashboard. |
+| `INTERNAL_SIGNIN_ENABLED` | `true` | Allow sign-in with an account held by this instance (email and password, or passkey). When off, users sign in through SSO only. Can be set to `@dynamic` to take its value from the dashboard. |
 | `MULTI_TENANT_MODE` | `false` | Allow any authenticated user to create organizations. |
 | `INSTANCE_ADMIN_EMAILS` | (empty) | Emails of users who get instance-wide admin privileges (can manage all orgs). |
 
@@ -153,7 +154,7 @@ Off unless `AUDIT_SINK_URL` is set.
 
 | Variable | Default | Description |
 |---|---|---|
-| `METRICS_AUTH` | (required) | Basic auth for the /metrics endpoint (format: user:pass, comma-separated for multiple). Secret. |
+| `METRICS_AUTH` | (required) | Basic auth for the /metrics endpoint and the /health detail view (format: user:pass, comma-separated for multiple). Secret. |
 
 ### Object storage
 

@@ -18,7 +18,7 @@ Enterprise single sign-on via OIDC identity providers. Providers can be configur
 
 **Domain verification** is required before users can sign in through a provider. After registering a provider, an admin must add a DNS TXT record to the provider's email domain and verify it through the dashboard. This ensures the admin controls the domain whose users will be trusted for account linking. Sign-in is always blocked while a provider's domain remains unverified.
 
-**Account linking:** when a user signs in via SSO with an email that matches an existing account, the accounts are linked automatically only if that existing account's own email is already verified, and either the SSO email's domain matches the provider's verified domain or the identity provider confirms the email as verified.
+**Account linking:** when a user signs in via SSO with an email that matches an existing account, the accounts are linked automatically only if that existing account's own email is already verified and the SSO email's domain matches the provider's verified domain. The identity provider's own `email_verified` claim is not trusted. Users who sign in through a provider with an email in its verified domain have their email marked as verified.
 
 ### Passkeys (WebAuthn/FIDO2)
 
@@ -27,6 +27,12 @@ Users can register hardware security keys or platform authenticators (Touch ID, 
 ### Two-factor authentication (TOTP)
 
 Users can enable time-based one-time passwords as a second factor for email/password sign-in. Setup is in Settings > Authentication and requires scanning a QR code with an authenticator app (Google Authenticator, Authy, 1Password, etc.). Ten single-use backup codes are generated at setup time for recovery.
+
+### SSO only
+
+Setting `INTERNAL_SIGNIN_ENABLED` to `false` turns off every sign-in method that relies on an account held by the instance: email and password, passkeys and two-factor authentication. Users then sign in through SSO only. The login page shows just the SSO providers, signup and password resets are refused, and instance admins can no longer create users with a temporary password. Existing sessions stay valid until they expire.
+
+Configure and verify an SSO provider before turning internal sign-in off. Set the variable to `@dynamic` to switch it from the dashboard's configuration page. If SSO stops working, set it back to `true` in the environment and restart the dashboard to regain access.
 
 When 2FA is enabled, the login flow prompts for a 6-digit code after entering credentials. Users can also authenticate with a backup code if the authenticator app is unavailable. Trusted device cookies are not currently configured.
 

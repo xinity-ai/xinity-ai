@@ -4,6 +4,7 @@ import { ChatCompletionBodySchema, ChatSyncChoiceSchema } from "./llm-forward/en
 import { CompletionBodySchema, CompletionSyncChoiceSchema } from "./llm-forward/endpoints/handle-completions";
 import { EmbeddingBodySchema } from "./llm-forward/endpoints/handle-embeddings";
 import { RerankBodySchema } from "./llm-forward/endpoints/handle-rerank";
+import { ImageGenerationBodySchema } from "./llm-forward/endpoints/handle-images";
 import { CreateResponseBodySchema, ResponseObjectSchema } from "./llm-forward/responses/schemas";
 
 const TAG = "OpenAI Compatible";
@@ -165,6 +166,21 @@ const TranscriptionResponseSchema = z.looseObject({
 const TranscriptTextDeltaEventSchema = z.looseObject({
   type: z.literal("transcript.text.delta"),
   delta: z.string(),
+  segment_id: z.string().optional(),
+});
+const TranscriptTextSegmentSchema = z.looseObject({
+  type: z.literal("transcript.text.segment"),
+  id: z.string(),
+  start: z.number(),
+  end: z.number(),
+  text: z.string(),
+  speaker: z.string(),
+});
+const DiarizedTranscriptionResponseSchema = z.looseObject({
+  task: z.literal("transcribe"),
+  duration: z.number(),
+  text: z.string(),
+  segments: z.array(TranscriptTextSegmentSchema),
 });
 const TranscriptTextDoneEventSchema = z.looseObject({
   type: z.literal("transcript.text.done"),
@@ -175,6 +191,13 @@ const TranscriptTextDoneEventSchema = z.looseObject({
     output_tokens: z.number().int(),
     total_tokens: z.number().int(),
   }).optional(),
+});
+
+const ImagesResponseSchema = z.looseObject({
+  created: z.number().int(),
+  data: z.array(z.looseObject({ b64_json: z.string().optional(), url: z.string().optional() })),
+  output_format: z.enum(["png", "jpeg", "webp"]),
+  size: z.string().optional(),
 });
 
 function jsonContent(schemaRef: string) {
@@ -229,8 +252,12 @@ export const openaiCompatSchemas = {
   RerankRequest: toSchema(RerankBodySchema),
   RerankResponse: toSchema(RerankResponseSchema),
   TranscriptionResponse: toSchema(TranscriptionResponseSchema),
+  DiarizedTranscriptionResponse: toSchema(DiarizedTranscriptionResponseSchema),
   TranscriptTextDeltaEvent: toSchema(TranscriptTextDeltaEventSchema),
+  TranscriptTextSegmentEvent: toSchema(TranscriptTextSegmentSchema),
   TranscriptTextDoneEvent: toSchema(TranscriptTextDoneEventSchema),
+  ImageGenerationRequest: toSchema(ImageGenerationBodySchema),
+  ImagesResponse: toSchema(ImagesResponseSchema),
   CreateResponseRequest: toSchema(CreateResponseBodySchema),
   ResponseObject: toSchema(ResponseObjectSchema),
 } as Record<string, OpenAPI.SchemaObject>;
@@ -359,6 +386,7 @@ export const openaiCompatPaths = {
         "- Only available for deployments whose model type is `transcription` (e.g. Whisper).",
         `- ${APP_HEADER_NOTE}`,
         "- `response_format` `json` (default) and `verbose_json` return JSON; `text`/`srt`/`vtt` return the raw text body.",
+        "- `diarized_json` labels who spoke when, for models that support it: segments carry a `speaker` (`A`, `B`, ...) besides their times. Streamed, each finished segment arrives as a `transcript.text.segment` event and every delta names its `segment_id`.",
       ].join("\n"),
       security: SECURITY,
       // Hand-written: a multipart binary upload can't be derived from a Zod schema.
@@ -374,7 +402,7 @@ export const openaiCompatPaths = {
                 model: { type: "string" },
                 language: { type: "string", description: "Input language as an ISO-639-1 code (optional; improves accuracy)." },
                 prompt: { type: "string", description: "Optional text to guide the model's style or continue a prior segment." },
-                response_format: { type: "string", enum: ["json", "text", "srt", "verbose_json", "vtt"], default: "json" },
+                response_format: { type: "string", enum: ["json", "text", "srt", "verbose_json", "vtt", "diarized_json"], default: "json" },
                 temperature: { type: "number" },
                 stream: { type: "boolean", default: false, description: "Stream the transcription as SSE `transcript.text.delta` then `transcript.text.done` events." },
               },
@@ -386,12 +414,20 @@ export const openaiCompatPaths = {
         "200": {
           description: "Transcription. JSON for `json`/`verbose_json`; the raw `text`/`srt`/`vtt` body; or, when `stream: true`, an SSE stream of `transcript.text.delta` events ending with `transcript.text.done`.",
           content: {
-            "application/json": { schema: { $ref: "#/components/schemas/TranscriptionResponse" } },
+            "application/json": {
+              schema: {
+                oneOf: [
+                  { $ref: "#/components/schemas/TranscriptionResponse" },
+                  { $ref: "#/components/schemas/DiarizedTranscriptionResponse" },
+                ],
+              },
+            },
             "text/plain": { schema: { type: "string" } },
             "text/event-stream": {
               schema: {
                 oneOf: [
                   { $ref: "#/components/schemas/TranscriptTextDeltaEvent" },
+                  { $ref: "#/components/schemas/TranscriptTextSegmentEvent" },
                   { $ref: "#/components/schemas/TranscriptTextDoneEvent" },
                 ],
               },
@@ -399,6 +435,131 @@ export const openaiCompatPaths = {
           },
         },
         ...errorResponses,
+      },
+    },
+  },
+  "/v1/realtime": {
+    get: {
+      tags: [TAG],
+      summary: "Realtime transcription session (WebSocket)",
+      description: [
+        "OpenAI: https://platform.openai.com/docs/guides/realtime-transcription",
+        "",
+        "A WebSocket upgrade. Events flow as JSON text frames in both directions, as in OpenAI's Realtime API.",
+        "",
+        "Xinity notes:",
+        "- Only transcription sessions are supported. `session.update` must set `session.type: \"transcription\"` and a model whose deployment is a transcription model with the `realtime` tag.",
+        "- Authenticate with the `Authorization: Bearer <key>` header on the upgrade request. The `openai-insecure-api-key` subprotocol used by browsers is not supported.",
+        `- ${APP_HEADER_NOTE}`,
+        "- Turn detection is not supported. Set `turn_detection` to null and send `input_audio_buffer.commit` to end each turn.",
+        "- Input audio is `audio/pcm` (16-bit mono little-endian) at 24 kHz, or at 16 kHz as an extension. `audio/pcmu` and `audio/pcma` are rejected.",
+        "- `prompt`, `language` and other transcription settings are accepted and ignored.",
+        "- A turn that reaches the model's maximum length is committed automatically, and the audio after it continues in a new turn.",
+        "- Client events other than `session.update` and the `input_audio_buffer` events are answered with an `error` event.",
+        "- Call content is not stored. Usage is recorded per turn.",
+      ].join("\n"),
+      security: SECURITY,
+      responses: {
+        "101": { description: "Switching to the WebSocket protocol" },
+        "426": { description: "The request was not a WebSocket upgrade", content: errorJsonContent },
+        ...errorResponses,
+      },
+    },
+  },
+  "/v1/images/generations": {
+    post: {
+      tags: [TAG],
+      summary: "Generate images from a prompt",
+      description: [
+        "OpenAI: https://platform.openai.com/docs/api-reference/images/create",
+        "",
+        "Xinity notes:",
+        "- Only available for deployments of image models that generate from a prompt alone.",
+        `- ${APP_HEADER_NOTE}`,
+        "- `response_format: \"url\"` returns a link to `/media/images/{fileId}` that serves the image without an API key for one hour.",
+        "- Streaming (`stream`, `partial_images`) is not supported.",
+        "- `output_format` accepts `png` (default), `jpeg` and `webp`. `quality`, `style` and `moderation` are accepted and ignored.",
+      ].join("\n"),
+      security: SECURITY,
+      requestBody: jsonRequest("#/components/schemas/ImageGenerationRequest"),
+      responses: {
+        "200": jsonResponse("Generated images", "#/components/schemas/ImagesResponse"),
+        ...errorResponses,
+      },
+    },
+  },
+  "/v1/images/edits": {
+    post: {
+      tags: [TAG],
+      summary: "Edit images from a prompt",
+      description: [
+        "OpenAI: https://platform.openai.com/docs/api-reference/images/createEdit",
+        "",
+        "Xinity notes:",
+        "- Only available for deployments of image models that edit images.",
+        `- ${APP_HEADER_NOTE}`,
+        "- Input images must be PNG, JPEG or WebP.",
+        "- `mask` is only accepted by models that support masks, and must be a PNG with an alpha channel.",
+        "- `response_format: \"url\"` returns a link to `/media/images/{fileId}` that serves the image without an API key for one hour.",
+        "- Streaming (`stream`, `partial_images`) is not supported.",
+        "- `output_format` accepts `png` (default), `jpeg` and `webp`. `quality` and `input_fidelity` are accepted and ignored.",
+      ].join("\n"),
+      security: SECURITY,
+      // Hand-written: a multipart binary upload can't be derived from a Zod schema.
+      requestBody: {
+        required: true,
+        content: {
+          "multipart/form-data": {
+            schema: {
+              type: "object",
+              required: ["image", "prompt", "model"],
+              properties: {
+                image: {
+                  type: "array",
+                  items: { type: "string", format: "binary" },
+                  description: "The images to edit. Repeat the field (`image` or `image[]`) for several.",
+                },
+                prompt: { type: "string" },
+                model: { type: "string" },
+                n: { type: "integer", minimum: 1, maximum: 10, default: 1 },
+                size: { type: "string", description: "`WIDTHxHEIGHT`, or `auto` for the model's default." },
+                output_format: { type: "string", enum: ["png", "jpeg", "webp"], default: "png" },
+                output_compression: { type: "integer", minimum: 0, maximum: 100 },
+                background: { type: "string", enum: ["transparent", "opaque", "auto"] },
+              },
+            },
+          },
+        },
+      },
+      responses: {
+        "200": jsonResponse("Edited images", "#/components/schemas/ImagesResponse"),
+        ...errorResponses,
+      },
+    },
+  },
+  "/media/images/{fileId}": {
+    parameters: [
+      {
+        name: "fileId",
+        in: "path",
+        required: true,
+        schema: { type: "string" },
+      },
+    ],
+    get: {
+      tags: ["Media"],
+      summary: "Download an image returned as a URL",
+      description: "Serves an image from a `response_format: \"url\"` response. The link needs no API key and expires after one hour.",
+      responses: {
+        "200": {
+          description: "The image",
+          content: {
+            "image/png": { schema: { type: "string", format: "binary" } },
+            "image/jpeg": { schema: { type: "string", format: "binary" } },
+            "image/webp": { schema: { type: "string", format: "binary" } },
+          },
+        },
+        "404": { description: "Unknown or expired image", content: errorJsonContent },
       },
     },
   },

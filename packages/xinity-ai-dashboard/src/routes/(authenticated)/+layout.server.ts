@@ -3,7 +3,6 @@ import { rootLogger } from "$lib/server/logging";
 import { config } from "$lib/server/config";
 import { isInstanceAdmin } from "$lib/server/roles";
 import { getDB } from "$lib/server/db";
-import { nodeIsLive } from "$lib/server/lib/deployments/node-liveness";
 import type { LayoutServerLoad } from "./$types";
 import { redirect, type Cookies } from "@sveltejs/kit";
 // path to root package version
@@ -11,7 +10,7 @@ import {version} from "../../../../../package.json";
 import { semver } from "bun";
 import { timeCache } from "$lib/util";
 import type { RoleName } from "$lib/roles";
-import { sql, userT, aiNodeT, defaultDisplaySettings, type DisplaySettings } from "common-db";
+import { sql, userT, aiNodeT, nodeIsLive, defaultDisplaySettings, type DisplaySettings } from "common-db";
 import { getLicenseSummary, hasFeature } from "$lib/server/license";
 
 const log = rootLogger.child({name: "+layout.root"})
@@ -35,9 +34,10 @@ export const load: LayoutServerLoad = async ({ request, url, cookies }) => {
     fetchUserSettings(session.user.id),
     fetchTotalAvailableVramGb(),
   ]);
-  const { displaySettings, temporaryPassword } = userSettings;
+  const { displaySettings } = userSettings;
+  const mustChangePassword = userSettings.temporaryPassword && config.auth.internalSigninEnabled();
 
-  if (temporaryPassword && !url.pathname.startsWith("/settings/auth")) {
+  if (mustChangePassword && !url.pathname.startsWith("/settings/auth")) {
     redirect(302, "/settings/auth/");
   }
 
@@ -51,7 +51,8 @@ export const load: LayoutServerLoad = async ({ request, url, cookies }) => {
     activeOrganizationId: session.session.activeOrganizationId,
     memberRole,
     displaySettings,
-    temporaryPassword,
+    mustChangePassword,
+    internalSigninEnabled: config.auth.internalSigninEnabled(),
     isInstanceAdmin: userIsInstanceAdmin,
     singleTenantMode: !multiTenantMode,
     canCreateOrganization: (multiTenantMode || userIsInstanceAdmin) && (hasFeature("multi-org") || !hasActiveOrg),
@@ -89,7 +90,7 @@ const fetchVersion = timeCache(VERSION_CACHE_TTL_MS, async () => {
 function redirectToLogin(currentUrl: URL): never {
   rootLogger.info({ name: "auth" }, "redirecting");
   const loginUrl = new URL("/login/", currentUrl.origin);
-  loginUrl.searchParams.set("callbackUrl", currentUrl.toString());
+  loginUrl.searchParams.set("callbackUrl", currentUrl.pathname + currentUrl.search);
   const email = currentUrl.searchParams.get("email");
   if (email) {
     loginUrl.searchParams.set("email", email);

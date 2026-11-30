@@ -1,7 +1,11 @@
 import postgres from "postgres";
 import { expectedMigrationCount } from "common-db";
-import { tetherConnectionSchema, type TetherConnection } from "common-env";
-import { getUnitStatusOn, type Host } from "../core/host.ts";
+import { z } from "zod";
+import { groupMemberHealthSchema, interconnectPortSchema, parseMetricsAuth, reachableLocalHost, tetherConnectionSchema, type DeprecationReport, type GroupMemberHealth, type InterconnectPort, type TetherConnection } from "common-env";
+import { type Component, DAEMON_DEFAULT_PORT, DASHBOARD_DEFAULT_PORT, GATEWAY_DEFAULT_PORT, INFOSERVER_DEFAULT_PORT, TETHER_DEFAULT_PORT } from "../core/component-meta.ts";
+import type { Host } from "../core/host.ts";
+import { serviceManagerOf, serviceStatusOn } from "../up/service-manager.ts";
+import { defaultPortForProtocol } from "../remote/remote-host.ts";
 
 export type CheckStatus = "pass" | "warn" | "fail" | "skip";
 
@@ -96,16 +100,32 @@ export async function checkServiceHealth(
   url: string,
   curlArgs: readonly string[] = [],
 ): Promise<CheckResult> {
-  const result = await host.run([
+  const result = await curlStatus(host, url, curlArgs);
+  return statusCodeCheck(label, parseInt(result.output.trim(), 10), result.output);
+}
+
+const PREDATES_HEALTH = `The service predates /health. Please update it.`;
+
+export async function checkHealthEndpoint(
+  host: Host,
+  label: string,
+  baseUrl: string,
+  curlArgs: readonly string[] = [],
+): Promise<CheckResult> {
+  const result = await curlStatus(host, `${baseUrl}/health`, curlArgs);
+  return statusCodeCheck(label, parseInt(result.output.trim(), 10), result.output, PREDATES_HEALTH);
+}
+
+function curlStatus(host: Host, url: string, curlArgs: readonly string[]) {
+  return host.run([
     "curl", "-s", "-o", "/dev/null", "-w", "%{http_code}",
     "--connect-timeout", "5", "--max-time", "5",
     ...curlArgs,
     url,
   ]);
-  return statusCodeCheck(label, parseInt(result.output.trim(), 10), result.output);
 }
 
-function statusCodeCheck(label: string, statusCode: number, curlOutput: string): CheckResult {
+function statusCodeCheck(label: string, statusCode: number, curlOutput: string, notFoundDetail?: string): CheckResult {
   if (isNaN(statusCode) || statusCode === 0) {
     return {
       label,
@@ -117,29 +137,108 @@ function statusCodeCheck(label: string, statusCode: number, curlOutput: string):
   if (statusCode >= 200 && statusCode < 300) {
     return { label, status: "pass", message: `Reachable (${statusCode})` };
   }
-  return { label, status: "fail", message: `Returned ${statusCode}` };
+  const failed: CheckResult = { label, status: "fail", message: `Returned ${statusCode}` };
+  return statusCode === 404 && notFoundDetail ? { ...failed, detail: notFoundDetail } : failed;
 }
 
-/** A daemon predating the tether field gets the plain health check alone. */
-export async function checkDaemonHealth(host: Host, url: string): Promise<CheckResult[]> {
-  const result = await host.run([
-    "curl", "-s", "-w", "\n%{http_code}",
-    "--connect-timeout", "5", "--max-time", "5",
-    url,
-  ]);
-  const lines = result.output.split("\n");
-  const statusCode = parseInt(lines.pop() ?? "", 10);
-  const health = statusCodeCheck("Health endpoint", statusCode, result.output);
-  if (health.status !== "pass") {
-    return [health];
+export type DaemonCoupling = { interconnect: InterconnectPort[]; groupMembers: GroupMemberHealth[] };
+
+export const NO_COUPLING: DaemonCoupling = { interconnect: [], groupMembers: [] };
+
+const LISTEN_PORTS: Record<Component, { key: string; fallback: string }> = {
+  gateway: { key: "PORT", fallback: GATEWAY_DEFAULT_PORT },
+  dashboard: { key: "HTTP_PORT", fallback: DASHBOARD_DEFAULT_PORT },
+  daemon: { key: "PORT", fallback: DAEMON_DEFAULT_PORT },
+  infoserver: { key: "PORT", fallback: INFOSERVER_DEFAULT_PORT },
+  tether: { key: "PORT", fallback: TETHER_DEFAULT_PORT },
+};
+
+/** Where the service answers on its own host, or null when it listens on a unix socket, which no tunnel reaches. */
+export function serviceBaseUrl(component: Component, values: Record<string, string>): string | null {
+  if (values.UNIX_SOCKET) {
+    return null;
   }
-  const tether = parseTetherConnection(lines.join("\n"));
-  return tether ? [health, tetherConnectionCheck(tether)] : [health];
+  const scheme = values.XINITY_TLS_CERT || values.XINITY_TLS_CERT_FILE ? "https" : "http";
+  const { key, fallback } = LISTEN_PORTS[component];
+  return `${scheme}://${reachableLocalHost(values.HOST)}:${values[key] || fallback}`;
 }
 
-function parseTetherConnection(body: string): TetherConnection | undefined {
+export type HealthDetail =
+  | { kind: "unreachable"; check: CheckResult }
+  | { kind: "answered"; status: number; body: Record<string, unknown> | undefined };
+
+// Fetched through a tunnel rather than curl on the host, so the credential never reaches a command line.
+export async function fetchHealthDetail(host: Host, baseUrl: string, metricsAuth: string | undefined): Promise<HealthDetail> {
+  const tunnel = await host.openTunnel(baseUrl);
+  if (!tunnel.ok) {
+    return { kind: "unreachable", check: { label: "Health endpoint", status: "fail", message: "Could not open tunnel", detail: tunnel.error } };
+  }
+  const [credential] = parseMetricsAuth(metricsAuth);
   try {
-    return tetherConnectionSchema.parse(JSON.parse(body)?.tether);
+    const response = await fetch(new URL("/health", tunnel.localUrl), {
+      headers: credential ? { authorization: `Basic ${btoa(`${credential.user}:${credential.pass}`)}` } : {},
+      // The service serves its own certificate, so there is nothing to verify it against.
+      tls: baseUrl.startsWith("https:") ? { rejectUnauthorized: false } : undefined,
+      signal: AbortSignal.timeout(5_000),
+    });
+    return { kind: "answered", status: response.status, body: parseJson(await response.text()) };
+  } catch (err) {
+    return { kind: "unreachable", check: { label: "Health endpoint", status: "fail", message: "Unreachable", detail: String(err) } };
+  } finally {
+    await tunnel.close();
+  }
+}
+
+const deprecationReportSchema = z.object({ id: z.string(), removedIn: z.string(), message: z.string() });
+
+export type DeprecationRead =
+  | { kind: "reported"; reports: DeprecationReport[] }
+  | { kind: "unchecked"; reason: string };
+
+export async function readServiceDeprecations(host: Host, component: Component, values: Record<string, string>): Promise<DeprecationRead> {
+  const baseUrl = serviceBaseUrl(component, values);
+  if (!baseUrl) {
+    return { kind: "unchecked", reason: "it listens on a unix socket" };
+  }
+  if (!values.METRICS_AUTH) {
+    return { kind: "unchecked", reason: "it has no METRICS_AUTH to read its details with" };
+  }
+  const detail = await fetchHealthDetail(host, baseUrl, values.METRICS_AUTH);
+  if (detail.kind === "unreachable") {
+    return { kind: "unchecked", reason: detail.check.detail ?? detail.check.message };
+  }
+  const reports = deprecationReportSchema.array().safeParse(detail.body?.deprecations).data;
+  return reports ? { kind: "reported", reports } : { kind: "unchecked", reason: "it predates deprecation reports" };
+}
+
+// Without a credential, or from a daemon that predates a field, there is no check or coupling for it.
+export async function probeDaemonHealth(
+  host: Host,
+  baseUrl: string,
+  metricsAuth: string | undefined,
+): Promise<{ checks: CheckResult[]; coupling: DaemonCoupling }> {
+  const detail = await fetchHealthDetail(host, baseUrl, metricsAuth);
+  if (detail.kind === "unreachable") {
+    return { checks: [detail.check], coupling: NO_COUPLING };
+  }
+  const health = statusCodeCheck("Health endpoint", detail.status, "", PREDATES_HEALTH);
+  if (health.status !== "pass") {
+    return { checks: [health], coupling: NO_COUPLING };
+  }
+  const body = detail.body;
+  const tether = tetherConnectionSchema.safeParse(body?.tether).data;
+  return {
+    checks: tether ? [health, tetherConnectionCheck(tether)] : [health],
+    coupling: {
+      interconnect: interconnectPortSchema.array().safeParse(body?.interconnect).data ?? [],
+      groupMembers: groupMemberHealthSchema.array().safeParse(body?.groupMembers).data ?? [],
+    },
+  };
+}
+
+function parseJson(text: string): Record<string, unknown> | undefined {
+  try {
+    return JSON.parse(text);
   } catch {
     return undefined;
   }
@@ -177,6 +276,7 @@ export async function checkSmtp(url: string, host: Host): Promise<CheckResult> {
   }
   try {
     const parsed = new URL(tunnel.localUrl);
+    const implicitTls = parsed.protocol === "smtps:";
     return await new Promise<CheckResult>((resolve) => {
       let settled = false;
       const done = (result: Omit<CheckResult, "label">) => {
@@ -190,7 +290,8 @@ export async function checkSmtp(url: string, host: Host): Promise<CheckResult> {
 
       Bun.connect({
         hostname: parsed.hostname,
-        port: parseInt(parsed.port || "587", 10),
+        port: parseInt(parsed.port || defaultPortForProtocol(parsed.protocol) || "587", 10),
+        tls: implicitTls ? { serverName: new URL(url).hostname } : false,
         socket: {
           data(socket, data) {
             const response = new TextDecoder().decode(data);
@@ -205,6 +306,13 @@ export async function checkSmtp(url: string, host: Host): Promise<CheckResult> {
           },
           connectError(_socket, error) {
             fail(error);
+          },
+          // A failed TLS handshake does not always reach error().
+          handshake(socket, success, authorizationError) {
+            if (!success) {
+              socket.end();
+              fail(authorizationError ?? "TLS handshake failed");
+            }
           },
         },
       }).catch(fail);
@@ -243,9 +351,9 @@ export async function checkInfoserverUrl(
 ): Promise<CheckResult[]> {
   const suffix = labelSuffix ? ` (${labelSuffix})` : "";
   return [
-    await checkServiceHealth(host, `Health${suffix}`, `${url}/health`),
+    await checkHealthEndpoint(host, `Health${suffix}`, url),
     await probeInfoserverVersion(host, url, `Version${suffix}`),
-    await checkServiceHealth(host, `Model catalog${suffix}`, `${url}/models/v1.json`),
+    await checkServiceHealth(host, `Model catalog${suffix}`, `${url}/models/v2.json`),
   ];
 }
 
@@ -261,13 +369,10 @@ export async function fileExistsCheck(
     : { label, status: "fail", message: missingMessage };
 }
 
-export async function serviceActiveCheck(host: Host, unit: string, hasSystemd: boolean): Promise<CheckResult> {
-  if (!hasSystemd) {
-    return { label: "Service", status: "skip", message: "systemd not available" };
+export async function serviceActiveCheck(host: Host, component: Component, hasServiceManager: boolean): Promise<CheckResult> {
+  if (!hasServiceManager) {
+    return { label: "Service", status: "skip", message: `${serviceManagerOf(host).name} not available` };
   }
-  const status = await getUnitStatusOn(host, unit);
-  if (status === "active") {
-    return { label: "Service", status: "pass", message: "active" };
-  }
-  return { label: "Service", status: "fail", message: status || "inactive" };
+  const { active, state } = await serviceStatusOn(host, component);
+  return { label: "Service", status: active ? "pass" : "fail", message: state };
 }

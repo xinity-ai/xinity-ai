@@ -83,7 +83,8 @@
                 },
                 "required": [
                   "name",
-                  "url"
+                  "url",
+                  "use"
                 ],
                 "additionalProperties": {}
               }
@@ -118,11 +119,44 @@
             "properties": {
               "weightGb": {
                 "type": "number",
-                "description": "VRAM consumed by this variant's weights, in GB"
+                "description": "Memory consumed by this variant's weights, in GB, wherever the engine keeps them"
               },
               "activeWeightGb": {
-                "description": "Weights read per token by a mixture-of-experts variant, in GB. Absent means dense, where every weight participates. Speed scales with this figure, while capacity still needs the full weight",
+                "description": "Weights read per token by a mixture-of-experts variant, in GB. Present exactly when the model is a mixture of experts, so it must be set for every one: it decides the concurrency knee and, when the model spans nodes, the extra collective communicator its experts need. Absent means dense, where every weight participates. Capacity still needs the full weight",
                 "type": "number"
+              },
+              "largestFileGb": {
+                "description": "Size of the largest weight file in the checkpoint, in GB. Loading holds copies of up to a few such files in host memory besides the installation's steady part",
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "hostWeightGb": {
+                "description": "Part of weightGb this entry's engine keeps in host memory instead of on the GPU, in GB, for example n-gram embedding tables. 0 when every weight is on the GPU. Stating it, 0 included, marks the entry as checked across nodes: without it the entry is placed on one node only, where it counts as 0",
+                "type": "number",
+                "minimum": 0
+              },
+              "nonLayerWeightGb": {
+                "description": "Part of weightGb outside the decoder layer stack, in GB: input embedding, output head, vision and audio encoders. These sit on the first or last stage when the model is split by layers",
+                "type": "number",
+                "minimum": 0
+              },
+              "layers": {
+                "description": "Decoder layers in the layer stack, num_hidden_layers in config.json, without speculative draft layers",
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "attentionLayers": {
+                "description": "Layers that cache keys and values per token, including a speculative draft layer this entry enables. kvBytesPerToken is spread over these, which the engine pages per layer",
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "stateLayers": {
+                "description": "Layers holding a fixed recurrent state per request, such as Mamba or gated deltanet layers. stateBytesPerSequence is spread over these. Absent for pure attention models",
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
               },
               "weightBits": {
                 "description": "Nominal bits per stored parameter, e.g. 16 for fp16 or 4 for AWQ. Never an exact average: every method leaves parts of the network wider than its headline width, commonly attention projections, embeddings and norms. Dividing weightGb by it yields a parameter count good enough to estimate throughput from, and good for nothing that needs the real one",
@@ -131,7 +165,7 @@
                 "maximum": 32
               },
               "minKvCacheGb": {
-                "description": "Minimum KV-cache allocation in decimal GB. Optional once kvBytesPerToken is stated, because the floor is then exact: one request at full context plus, for a hybrid model, its per-sequence state. Author it only to demand more than that floor, and expect the server to log any entry whose figure disagrees with the derived one by more than a factor of two",
+                "description": "Minimum KV-cache allocation in decimal GB. Optional once kvBytesPerToken is stated, because the floor then follows from it: one request at full context in whole 16-token blocks plus the block the engine keeps in reserve, and for a hybrid model its per-sequence state. Author it only to demand more than that floor, and expect the server to log any entry whose figure disagrees with the derived one by more than a factor of two",
                 "type": "number"
               },
               "kvBytesPerToken": {
@@ -152,11 +186,32 @@
                 "exclusiveMinimum": 0,
                 "maximum": 9007199254740991
               },
+              "audioPositionsPerSecond": {
+                "description": "Context positions one second of audio occupies in a realtime transcription stream, 12.5 for a model that steps every 80 ms. With maxContextLength it gives the longest audio one stream holds",
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
               "stateBytesPerSequence": {
                 "description": "Recurrent state one concurrent request consumes, in bytes, for hybrid architectures whose layers are not all attention, such as Mamba or gated deltanet. Unlike kvBytesPerToken this does not grow with context: it is a fixed cost per request in flight. Present only for hybrid models, and vLLM refuses to start when its per-sequence state does not fit, so a concurrency cap that ignores it can be one the engine rejects",
                 "type": "integer",
                 "exclusiveMinimum": 0,
                 "maximum": 9007199254740991
+              },
+              "attentionHeads": {
+                "description": "Attention heads per layer of the language model, num_attention_heads in config.json",
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "kvHeads": {
+                "description": "Key/value heads per layer of the language model, num_key_value_heads in config.json. Equal to attentionHeads without grouped-query attention, fewer with it",
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "mlaAttention": {
+                "description": "Whether the model uses multi-head latent attention, as DeepSeek V2 and V3 do, caching one compressed latent per token instead of keys and values per head",
+                "type": "boolean"
               }
             },
             "required": [
@@ -173,7 +228,8 @@
               "embedding",
               "chat",
               "rerank",
-              "transcription"
+              "transcription",
+              "image"
             ]
           },
           "family": {
@@ -187,16 +243,32 @@
           },
           "tags": {
             "default": [],
-            "description": "Capabilities this variant supports: tools, vision, custom_code",
+            "description": "Capabilities this variant supports: tools, vision, custom_code, diarization, realtime, image_gen, image_edit, inpaint",
             "type": "array",
             "items": {
               "type": "string",
               "enum": [
                 "tools",
                 "custom_code",
-                "vision"
+                "vision",
+                "diarization",
+                "realtime",
+                "image_gen",
+                "image_edit",
+                "inpaint"
               ]
             }
+          },
+          "defaultInferenceSteps": {
+            "description": "Denoising steps the image model is made to run, the count its publisher recommends. Stated for every image model and no other",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "defaultGuidanceScale": {
+            "description": "Guidance scale the image model is made to run at, the value its publisher recommends",
+            "type": "number",
+            "minimum": 0
           },
           "isCustom": {
             "default": false,
@@ -285,6 +357,112 @@
                 "amd",
                 "intel"
               ]
+            }
+          },
+          "placement": {
+            "default": {
+              "limits": []
+            },
+            "description": "How an installation of this entry may be placed and split",
+            "type": "object",
+            "properties": {
+              "limits": {
+                "default": [],
+                "description": "Restrictions on how an installation may be split that follow from no other field",
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "limit": {
+                          "type": "string",
+                          "const": "nodes"
+                        },
+                        "max": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "Most machines one installation may span"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "description": "Why, in a sentence shown to someone choosing where to deploy"
+                        },
+                        "engineRange": {
+                          "description": "The engine releases this limit applies to, as a version range. Absent means every release",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "limit",
+                        "max",
+                        "reason"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "limit": {
+                          "type": "string",
+                          "const": "cards"
+                        },
+                        "max": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "Most cards one installation may span, over all its machines"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "description": "Why, in a sentence shown to someone choosing where to deploy"
+                        },
+                        "engineRange": {
+                          "description": "The engine releases this limit applies to, as a version range. Absent means every release",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "limit",
+                        "max",
+                        "reason"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "limit": {
+                          "type": "string",
+                          "const": "splitSizes"
+                        },
+                        "values": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "description": "The only numbers of cards one installation may be split across"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "description": "Why, in a sentence shown to someone choosing where to deploy"
+                        },
+                        "engineRange": {
+                          "description": "The engine releases this limit applies to, as a version range. Absent means every release",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "limit",
+                        "values",
+                        "reason"
+                      ]
+                    }
+                  ]
+                }
+              }
             }
           },
           "minXinityVersion": {

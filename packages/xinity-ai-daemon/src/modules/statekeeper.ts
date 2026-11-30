@@ -1,23 +1,41 @@
 import {
+  GROUP_MEMBER_FEATURE,
   protocolFingerprint,
   signAsNode,
+  type InterconnectPort,
   type UnsignedNodeRegistration,
 } from "common-env";
-import { loadOrCreateIdentity, readNodeId, rotateIdentity, type NodeIdentity } from "./node-identity-store";
+import { loadOrCreateIdentity, rotateIdentity, type NodeIdentity } from "./node-identity-store";
 import { $ } from "bun";
 import { config } from "../config";
 import { networkInterfaces } from "node:os";
 import { detectHardwareProfile, detectNodeName, type HardwareProfile } from "./hardware-detect";
-import { normalizePep440 } from "common-env/model-catalog";
+import { createInterconnectMonitor } from "./interconnect-detect";
+import { experimentalGpuVendors, GPU_VENDOR_SUPPORT } from "common-env/model-catalog";
 import { rootLogger } from "../logger";
 import { detectVllmFeatures, resolvePythonForVllm } from "./vllm-features";
+import { runsGroupMembers } from "./model-installation/coupling-network";
+import { NO_HOST_DEVICES, unpinnedDevicesFor } from "./model-installation/gpu-devices";
 
 const log = rootLogger.child({ name: "statekeeper" });
 
 let cachedProfile: HardwareProfile | null = null;
 let cachedNodeId: string | null = null;
-let cachedIdentity: NodeIdentity | null = null;
+let identity: Promise<NodeIdentity> | null = null;
 let cachedMachineName: string | null = null;
+let ollamaVersionAtStartup: Promise<string | undefined> | null = null;
+
+const monitorInterconnect = createInterconnectMonitor();
+let lastInterconnect: InterconnectPort[] = [];
+
+export async function checkInterconnect(): Promise<InterconnectPort[]> {
+  lastInterconnect = await monitorInterconnect();
+  return lastInterconnect;
+}
+
+export function lastInterconnectCheck(): InterconnectPort[] {
+  return lastInterconnect;
+}
 const authToken = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
 
 /** Returns the auth token generated for this daemon instance. */
@@ -40,14 +58,17 @@ export async function getHardwareProfile(): Promise<HardwareProfile> {
       { gpuCount: cachedProfile.gpuCount, detectedCapacityGb: cachedProfile.detectedCapacityGb, physicalCapacityGb: cachedProfile.physicalCapacityGb, source: cachedProfile.source },
       "Hardware profile detected",
     );
+    for (const vendor of experimentalGpuVendors(cachedProfile.gpus)) {
+      log.warn({ vendor }, `${GPU_VENDOR_SUPPORT[vendor].label} GPU support is experimental and not thoroughly tested`);
+    }
   }
   return cachedProfile;
 }
 
-/** Ollama needs no configuration, so its driver is derived from a live probe rather than from env. */
+/** Ollama needs no configuration, so its driver is derived from the startup probe rather than from env. */
 export async function getNodeDrivers(): Promise<string[]> {
   const drivers: string[] = [];
-  if (await detectOllamaVersion(config.ollamaUrl)) {
+  if (await getOllamaVersionAtStartup()) {
     drivers.push("ollama");
   }
   if (config.vllm.dockerImage || config.vllm.path) {
@@ -76,7 +97,7 @@ async function detectVllmVersion(
       const output = stdout.toString();
       const version = output.match(/(\d+\.\d+\.\d+\S*)/)?.[1];
       if (version) {
-        return normalizePep440(version);
+        return version;
       }
       last = { probe: probe.label, exitCode, stdout: output, stderr: stderr.toString() };
     } catch (err) {
@@ -106,12 +127,20 @@ async function detectOllamaVersion(endpoint: string): Promise<string | undefined
   }
 }
 
+/** The registration is only sent once, so the drivers a sync works with must not drift from what it reported. */
+function getOllamaVersionAtStartup(): Promise<string | undefined> {
+  ollamaVersionAtStartup ??= detectOllamaVersion(config.ollamaUrl);
+  return ollamaVersionAtStartup;
+}
+
 async function detectConfiguredVllmVersion(): Promise<string | undefined> {
   const image = config.vllm.dockerImage;
   if (image) {
+    const { gpus } = await getHardwareProfile();
+    const deviceArgs = unpinnedDevicesFor(gpus, NO_HOST_DEVICES).dockerArgs;
     return detectVllmVersion("docker", [
       { label: "metadata", run: () => $`docker run --rm --entrypoint python3 ${image} -c ${VLLM_VERSION_FROM_METADATA}`.throws(false).quiet() },
-      { label: "cli", run: () => $`docker run --rm --gpus all --entrypoint ${config.vllm.path ?? "vllm"} ${image} --version`.throws(false).quiet() },
+      { label: "cli", run: () => $`docker run --rm ${deviceArgs} --entrypoint ${config.vllm.path ?? "vllm"} ${image} --version`.throws(false).quiet() },
     ]);
   }
   const vllmPath = config.vllm.path;
@@ -128,7 +157,7 @@ async function detectConfiguredVllmVersion(): Promise<string | undefined> {
 /** Detects driver versions from configured endpoints/binaries. Best-effort: missing = empty. */
 export async function getNodeDriverVersions(): Promise<Record<string, string>> {
   const [ollama, vllm] = await Promise.all([
-    detectOllamaVersion(config.ollamaUrl),
+    getOllamaVersionAtStartup(),
     detectConfiguredVllmVersion(),
   ]);
 
@@ -151,6 +180,9 @@ export async function getNodeDriverFeatures(): Promise<Record<string, string[]>>
         dockerImage: config.vllm.dockerImage,
         vllmPath: config.vllm.path,
       });
+      if (await runsGroupMembers(config.vllm.backend)) {
+        features["vllm"].push(GROUP_MEMBER_FEATURE);
+      }
     }
   } catch (err) {
     log.warn({ err }, "Driver feature detection failed, continuing without features");
@@ -170,16 +202,10 @@ function findHostIPv4Address(): string {
   return match?.address || '127.0.0.1';
 }
 
-export async function readNodeIdFile(): Promise<string | null> {
-  return readNodeId(config.node.stateDir);
-}
-
 /** Memoised, so a concurrent first boot cannot write two different identities. */
-async function loadIdentity(): Promise<NodeIdentity> {
-  if (!cachedIdentity) {
-    cachedIdentity = await loadOrCreateIdentity(config.node.stateDir);
-  }
-  return cachedIdentity;
+function loadIdentity(): Promise<NodeIdentity> {
+  identity ??= loadOrCreateIdentity(config.node.stateDir);
+  return identity;
 }
 
 /** The running process keeps the refused identity, so the new one takes effect on restart. */
@@ -190,10 +216,11 @@ export async function rotateNodeIdentity(): Promise<void> {
 }
 
 async function collectRegistrationData(): Promise<UnsignedNodeRegistration> {
-  const { detectedCapacityGb, gpuCount, gpus: detectedGpus } = await getHardwareProfile();
-  const [driverVersions, driverFeatures] = await Promise.all([
+  const { detectedCapacityGb, hostMemoryGb, gpuCount, gpus: detectedGpus } = await getHardwareProfile();
+  const [driverVersions, driverFeatures, interconnect] = await Promise.all([
     getNodeDriverVersions(),
     getNodeDriverFeatures(),
+    checkInterconnect(),
   ]);
   const machineName = detectNodeName(config.node.machineName);
   const host = findHostIPv4Address();
@@ -208,11 +235,13 @@ async function collectRegistrationData(): Promise<UnsignedNodeRegistration> {
     host,
     port,
     gpuCount,
-    gpus: detectedGpus.map(g => ({ vendor: g.vendor, name: g.name, vramMb: g.vramMb })),
+    gpus: detectedGpus,
+    interconnect,
     driverVersions,
     driverFeatures,
     tls: !!config.tls,
     estCapacity: detectedCapacityGb,
+    hostMemoryGb,
     machineName,
     authToken,
     protocolFingerprint: protocolFingerprint(),

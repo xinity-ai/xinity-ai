@@ -27,7 +27,7 @@ import { loggingGroup, type LoggingConfig } from "common-log";
 import { WEB_SEARCH_PROVIDER_NAMES, webSearchPairSchema } from "./llm-forward/tools/search-providers";
 
 type Cache = {
-  url: string;
+  url?: string;
   responseTtlSeconds: () => number;
   applicationTtlSeconds: () => number;
   apiKeyTtlSeconds: () => number;
@@ -41,16 +41,16 @@ const ttl = (seconds: number) => configNumber(z.number().positive()).default(sec
 const cache = defineGroup<Cache>({
   id: "cache",
   title: "Cache",
-  description: "Redis, and the lifetimes of what the gateway keeps in it.",
+  description: "Where the gateway caches, and the lifetimes of what it keeps there.",
   fields: {
-    url: env("REDIS_URL", z.url({ protocol: /^(redis|valkey)s?$/ })
-      .describe("Redis or Valkey connection URL (e.g. redis://:PASSWORD@localhost:6379). Percent-encode the password.").meta(secret())),
+    url: env("REDIS_URL", z.url({ protocol: /^(redis|valkey)s?$/ }).optional()
+      .describe("Redis or Valkey connection URL (e.g. redis://:PASSWORD@localhost:6379). Percent-encode the password. Unset keeps the cache in the gateway process, which suits a single gateway.").meta(secret())),
     responseTtlSeconds: dynamic("RESPONSE_CACHE_TTL_SECONDS", ttl(3600)
       .describe("How long an identical completion is served from cache instead of the backend")),
     applicationTtlSeconds: dynamic("CACHE_APPLICATION_TTL_SECONDS", ttl(300)
       .describe("How long an application name to id lookup is cached")),
     apiKeyTtlSeconds: dynamic("CACHE_API_KEY_TTL_SECONDS", ttl(120)
-      .describe("How long a validated API key is cached, so every request does not hit the database")),
+      .describe("How long a validated API key is cached, so every request does not hit the database. A deactivated or deleted key keeps working until its entry expires")),
     authFailureTtlSeconds: dynamic("CACHE_AUTH_FAILURE_TTL_SECONDS", ttl(10)
       .describe("How long a rejected API key is remembered. Short, so re-enabling a key takes effect promptly")),
     modelTtlSeconds: dynamic("CACHE_MODEL_TTL_SECONDS", ttl(60)
@@ -83,9 +83,9 @@ const webSearch = defineGroup<WebSearch>({
     provider: dynamic("WEB_SEARCH_PROVIDER", z.enum(WEB_SEARCH_PROVIDER_NAMES).optional()
       .describe("Web search backend. When unset, web search is disabled.")),
     credential: dynamic("WEB_SEARCH_CREDENTIAL", z.string().optional()
-      .describe("Provider credential: searxng=instance URL, google=apikey:cx, bing/brave/serper/tavily=API key")
+      .describe("Provider credential: searxng=instance URL, google=apikey:cx, bing/brave/serper/tavily/keenable=API key")
       .meta(secret())),
-    engineUrl: env("WEB_SEARCH_ENGINE_URL", z.url().optional()
+    engineUrl: env("WEB_SEARCH_ENGINE_URL", z.url({ protocol: /^https?$/ }).optional()
       .describe("@deprecated Use WEB_SEARCH_PROVIDER + WEB_SEARCH_CREDENTIAL instead. SearXNG search engine URL.")),
   },
 });
@@ -141,6 +141,7 @@ export type GatewayConfig = {
   webSearch: WebSearch;
   inference: Inference;
   deepResearch: DeepResearch;
+  maxMediaMb: number;
   secretKey: string;
   previousSecretKey?: string;
 };
@@ -157,6 +158,9 @@ export const gatewayConfig = defineConfig<GatewayConfig>({
   webSearch,
   inference,
   deepResearch,
+  maxMediaMb: env("MAX_MEDIA_SIZE_MB", configInt(z.int().positive()).default(40)
+    .describe("Largest image or audio file a request may carry, in MB")
+    .meta(expert())),
   secretKey: secretKeyField(),
   previousSecretKey: previousSecretKeyField(),
 });

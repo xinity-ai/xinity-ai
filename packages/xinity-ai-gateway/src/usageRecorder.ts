@@ -1,6 +1,8 @@
 import { getDB } from "./db";
 import { usageEventT } from "common-db";
+import type { ModelType } from "common-env/model-catalog";
 import { rootLogger } from "./logger";
+import { isRowRejection } from "./db-errors";
 
 const log = rootLogger.child({ name: "usage-recorder" });
 
@@ -16,6 +18,7 @@ type UsageRecord = {
   /** Node that served the request; null when none was selected. */
   nodeId: string | null;
   success: boolean;
+  modelType: ModelType | null;
 };
 
 const BATCH_SIZE = 50;
@@ -23,21 +26,32 @@ const FLUSH_INTERVAL_MS = 200;
 
 let queue: UsageRecord[] = [];
 let timer: ReturnType<typeof setTimeout> | null = null;
+const pendingInserts = new Set<Promise<void>>();
 
 export async function flushUsageEvents(): Promise<void> {
   if (timer) {
     clearTimeout(timer);
     timer = null;
   }
-  if (queue.length === 0) return;
+  if (queue.length > 0) {
+    const batch = queue;
+    queue = [];
+    const insert = insertBatch(batch);
+    pendingInserts.add(insert);
+    void insert.finally(() => pendingInserts.delete(insert));
+  }
+  await Promise.all(pendingInserts);
+}
 
-  const batch = queue;
-  queue = [];
-
+async function insertBatch(batch: UsageRecord[]): Promise<void> {
   try {
     await getDB().insert(usageEventT).values(batch);
   } catch (batchErr) {
-    log.warn({ err: batchErr, count: batch.length }, "Usage recording batch failed, falling back to individual inserts");
+    if (!isRowRejection(batchErr)) {
+      log.error({ err: batchErr, count: batch.length }, "Usage recording batch failed");
+      return;
+    }
+    log.warn({ err: batchErr, count: batch.length }, "Usage recording batch rejected, falling back to individual inserts");
     for (const record of batch) {
       try {
         await getDB().insert(usageEventT).values(record);

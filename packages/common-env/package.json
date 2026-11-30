@@ -1,5 +1,6 @@
 {
   "name": "common-env",
+  "license": "Apache-2.0",
   "module": "src/index.ts",
   "scripts": {
     "test": "bun test src/",
@@ -21,6 +22,22 @@
     "./model-catalog": {
       "types": "./src/model-catalog/index.ts",
       "default": "./src/model-catalog/index.ts"
+    },
+    "./deployment-settings": {
+      "types": "./src/deployment-settings.ts",
+      "default": "./src/deployment-settings.ts"
+    },
+    "./rollout-advance": {
+      "types": "./src/rollout-advance.ts",
+      "default": "./src/rollout-advance.ts"
+    },
+    "./node-coupling": {
+      "types": "./src/node-coupling.ts",
+      "default": "./src/node-coupling.ts"
+    },
+    "./deployment-types": {
+      "types": "./src/deployment-types.ts",
+      "default": "./src/deployment-types.ts"
     }
   },
   "type": "module",

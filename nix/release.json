@@ -1,20 +1,21 @@
 {
-  "tag": "v0.25.3",
-  "version": "0.25.3",
+  "tag": "v0.27.0",
+  "version": "0.27.0",
   "bundles": {
-    "xinity-ai-daemon": "sha256-Jnm0KEW/EYgqFgeLrc+EtF6yMVQItl6/9PK+FPrAlKI=",
-    "xinity-ai-gateway": "sha256-yA+JuHVuNA21VOHtl9we4siQJtgMAkVzVj2MRsAJ4bg=",
-    "xinity-infoserver": "sha256-zBJ+DfUZoFqZ1avlBy2faRPel0dfDdnK6U+wFp6nk4o=",
-    "xinity-tether": "sha256-Fqn2TvvLzvzMEyzj8WWnKWyZ8CsoBcaO2GaZ+RFR3wA="
+    "xinity-ai-daemon": "sha256-GWA3xf8RYWVQ6R3Q/4z4Y/L/QpL9C73Z89af0gGNhzc=",
+    "xinity-ai-gateway": "sha256-WsdjcYulgioM2r3AQxs2rfdpN6//dQIn50t1xvfG1nY=",
+    "xinity-infoserver": "sha256-lkbxWIjYuhbRwkdayNnheYNzUNYIQZ4NDAdS5iVcdHA=",
+    "xinity-tether": "sha256-RWH/nXBxIWDyFu9Kc5ixkpI5ZuZeiUXaSZSucbwlr6c="
   },
   "binaries": {
     "xinity-ai-dashboard": {
-      "x86_64-linux": "sha256-KK7uK9qkq1ROOK6Da5F2ckn8w+4Y/o6klXiIIo4mVjs=",
-      "aarch64-linux": "sha256-2BfHQTc4fA6yNyYroswULfORBxhgjE2kQ7qmS2VIWy4="
+      "x86_64-linux": "sha256-eBov/N+41GlC3GjYnGbX6/ou0Ys8r6x4P81Aaug52hU=",
+      "aarch64-linux": "sha256-5zVt5SZDu55oFBSrv5kNDMkRLn/P502Of1Bjv/ZOxEQ="
     },
     "xinity-cli": {
-      "x86_64-linux": "sha256-ao/X72l4A0nHe+Wi4A9X513fCDS2EVF7CLfBwuGJY0o=",
-      "aarch64-linux": "sha256-EGzZpGzLdS4PI/rrjV9shkre5v3VyjxVv9TvNhtQHrQ="
+      "x86_64-linux": "sha256-CboBEZ/Y6QWpa0FE/lOJgwLCxgiwoRBFV3JjKna7xB8=",
+      "aarch64-linux": "sha256-NpB9Ah4HpTHvdH8q3EliKKhD1M7iap4IC3s4Sh7mz18="
     }
-  }
+  },
+  "migrations": "sha256-6UGR2MCqL78ngMlbiMCdmlzjDPRpx3rY8/n7XZRTpME="
 }

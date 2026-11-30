@@ -23,7 +23,7 @@ docker compose up -d   # PostgreSQL + Mailhog (UI: localhost:8025)
 
 ## Architecture
 
-This is a **SvelteKit 2 + Svelte 5** dashboard using Bun as runtime and package manager. It lives at `packages/xinity-ai-dashboard` in a monorepo and depends on workspace packages `common-db` (database schema/utilities), `common-env` (shared runtime code) and `common-log`.
+This is a **SvelteKit 3 + Svelte 5** dashboard using Bun as runtime and package manager. It lives at `packages/xinity-ai-dashboard` in a monorepo and depends on workspace packages `common-db` (database schema/utilities), `common-env` (shared runtime code) and `common-log`.
 
 ### API Layer (oRPC)
 
@@ -49,7 +49,7 @@ Client-side permission checks use `src/lib/state/permissions.svelte.ts`.
 ### Routing
 
 - `(authenticated)/` route group, all protected pages
-- Public routes: `/login`, `/api`, `/rpc`, `/log`, `/metrics`
+- Public routes: `/login`, `/api`, `/rpc`, `/log`, `/metrics`, `/health`
 - Dynamic params use UUID matchers: `[applicationId=uuid]`
 
 ### UI
@@ -67,18 +67,15 @@ Uses Svelte 5 runes (`$state`, `$derived`, `$props`). Reactive stores in `src/li
 
 All server-only modules are in `src/lib/server/`. Its top level holds only the core capabilities. Smaller helpers live in topic folders under `src/lib/server/lib/` (auth, calls, compute, deployments, instance, models), never loose at the top level.
 - `auth-server.ts`, Better Auth configuration
-- `notifications/email.ts`, nodemailer + MJML (Svelte component templates in `src/lib/components/mailTemplates/`)
+- `notifications/email.ts`, nodemailer with Svelte component templates (in `src/lib/components/mailTemplates/`)
 - `logging.ts`, Pino logger (browser logs POST to `/log`)
 - `metrics.ts`, Prometheus via `common-env` metric primitives (exposed at `/metrics`)
 - `config.ts`, resolves `config-schema.ts`'s grouped declaration into the typed `config`
 
-### Path Aliases
+### Imports
 
-Configured in `svelte.config.js`:
-- `common-db` → `../common-db/src/`
-- `common-env` → `../common-env/src/`
-- `common-log` → `../common-log/src/`
-- `$lib` → `src/lib/` (SvelteKit default)
+- `$lib` → `src/lib/` (`paths` in `tsconfig.json` and `resolve.alias` in `vite.config.ts`)
+- `common-db`, `common-env` and `common-log` resolve through their workspace `exports`, so only the entries listed there can be imported
 
 ## Key Patterns
 
@@ -102,4 +99,4 @@ Two mechanisms exist for server-initiated Better Auth actions that need to skip 
 
 ### Temporary Passwords
 
-Admin-created users and admin-reset passwords set `userT.temporaryPassword = true`. The authenticated layout (`(authenticated)/+layout.server.ts`) checks this flag and redirects to `/settings/auth` until the user changes their password via the standard `changePassword` flow. The flag is cleared in `account.procedure.ts` after a successful password change.
+Admin-created users and admin-reset passwords set `userT.temporaryPassword = true`. Until it is cleared, the authenticated layout redirects to `/settings/auth`, oRPC refuses every procedure without `meta({ allowTemporaryPassword: true })`, and server routes and remote functions refuse through `requireSession()`. Better Auth clears it on any password change or user-initiated reset (`auth-server.ts`), but not on the admin reset that issued it.

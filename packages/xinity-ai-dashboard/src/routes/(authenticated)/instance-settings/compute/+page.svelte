@@ -8,7 +8,7 @@
   import AnimatedNumber from "./AnimatedNumber.svelte";
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import { toastState } from "$lib/state/toast.svelte";
-  import { formatTokens, formatPercent, formatEnergy } from "$lib/compute/format";
+  import { formatTokens, formatPercent, formatEnergy, interconnectOfNode } from "$lib/compute/format";
   import { Server, Cpu, ArrowRightLeft, CircleCheck, Gauge, Zap } from "@lucide/svelte";
 
   const RANGES = [
@@ -17,6 +17,7 @@
     { label: "30d", hours: 30 * 24 },
   ];
   const POLL_INTERVAL_MS = 12_000;
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   const searchParams = createUrlSearchParamsStore();
   const rangeHours = $derived(RANGES.find((r) => String(r.hours) === $searchParams.range)?.hours ?? 24);
@@ -26,28 +27,38 @@
   let liveMetrics = $state<LiveMetrics | null>(null);
   let loading = $state(true);
 
+  let latestRefresh = 0;
+
   async function refresh(hours: number) {
+    const refreshId = ++latestRefresh;
     try {
       const [overviewResult, historyResult, liveMetricsResult] = await Promise.all([
         orpc.compute.overview({ rangeHours: hours }),
-        orpc.compute.history({ rangeHours: hours }),
+        orpc.compute.history({ rangeHours: hours, timeZone }),
         orpc.compute.liveMetrics({}),
       ]);
+      if (refreshId !== latestRefresh) {
+        return;
+      }
       if (!overviewResult[0] && overviewResult[1]) overview = overviewResult[1];
       if (!historyResult[0] && historyResult[1]) history = historyResult[1];
       if (!liveMetricsResult[0] && liveMetricsResult[1]) liveMetrics = liveMetricsResult[1];
     } finally {
-      loading = false;
+      if (refreshId === latestRefresh) {
+        loading = false;
+      }
     }
   }
 
   function setRange(hours: number) {
     $searchParams.range = String(hours);
-    void refresh(hours);
   }
 
-  onMount(() => {
+  $effect(() => {
     void refresh(rangeHours);
+  });
+
+  onMount(() => {
     const timer = setInterval(() => {
       if (!document.hidden) void refresh(rangeHours);
     }, POLL_INTERVAL_MS);
@@ -222,14 +233,20 @@
 
     <!-- Activity -->
     <div class="bg-white rounded-lg shadow p-5 compact:p-3 mb-6 compact:mb-3">
-      <h2 class="text-lg font-medium mb-4 compact:mb-2">Activity <span class="text-sm font-normal text-gray-400">tokens per machine · last {rangeLabel}</span></h2>
-      <ActivityChart history={history ?? { rangeHours: 24, bucketSeconds: 3600, series: [] }} {nodeNames} />
+      <h2 class="text-lg font-medium mb-4 compact:mb-2">Activity <span class="text-sm font-normal text-gray-400">tokens per {history?.bucketUnit ?? "hour"}, by machine · last {rangeLabel}</span></h2>
+      <ActivityChart history={history ?? { rangeHours: 24, bucketUnit: "hour", bucketSeconds: 3600, buckets: [], series: [] }} {nodeNames} />
     </div>
 
     <!-- Machines -->
     <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 compact:gap-2">
       {#each sortedNodes as node (node.id)}
-        <MachineCard {node} {rangeLabel} metrics={liveByNodeId.get(node.id) ?? null} onRemove={requestRemoveNode} />
+        <MachineCard
+          {node}
+          {rangeLabel}
+          metrics={liveByNodeId.get(node.id) ?? null}
+          interconnect={interconnectOfNode(overview.interconnect, node.id, (id) => nodeNames.get(id) ?? id)}
+          onRemove={requestRemoveNode}
+        />
       {/each}
     </div>
   {/if}

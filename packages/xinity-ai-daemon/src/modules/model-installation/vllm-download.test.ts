@@ -1,5 +1,6 @@
 import { describe, test, expect, mock, beforeEach, afterEach, spyOn } from "bun:test";
 import { mockDaemonConfig } from "../../mock-config";
+import type { FileSource } from "./vllm-download";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
@@ -20,7 +21,7 @@ mock.module("../../logger", () => ({
   },
 }));
 
-const { downloadModel, hfUrl } = await import("./vllm-download");
+const { downloadModel, hfUrl, largestWeightFileBytes, streamResumed } = await import("./vllm-download");
 const { config } = await import("../../config");
 
 describe("hfUrl", () => {
@@ -177,6 +178,7 @@ describe("downloadModel resume edge cases", () => {
   async function downloadFrom(
     files: Record<string, Uint8Array>,
     respond: (file: string, attempt: number) => Response | undefined = () => undefined,
+    { stallMs, source }: { stallMs?: number; source?: FileSource } = {},
   ) {
     const gets: { file: string; headers: RequestInit["headers"] }[] = [];
     const progress: number[] = [];
@@ -205,7 +207,7 @@ describe("downloadModel resume edge cases", () => {
     try {
       await downloadModel(model, async (value) => {
         progress.push(value);
-      });
+      }, [], { stallMs, source });
     } finally {
       fetchSpy.mockRestore();
     }
@@ -246,6 +248,34 @@ describe("downloadModel resume edge cases", () => {
     expect(progress.at(-1)).toBe(1);
   });
 
+  const hangingAfter = (bytes: Uint8Array) => new Response(new ReadableStream({ start: (controller) => controller.enqueue(bytes) }));
+
+  test("resumes a download whose connection stops sending without closing", async () => {
+    const { gets, progress } = await downloadFrom(
+      { "model.safetensors": contents },
+      (_file, attempt) => (attempt === 1 ? hangingAfter(contents.subarray(0, 4)) : new Response(contents.subarray(4), { status: 206 })),
+      { stallMs: 50 },
+    );
+
+    expect(gets).toHaveLength(2);
+    expect(gets[1]?.headers).toEqual(expect.objectContaining({ Range: "bytes=4-" }));
+    expect(new Uint8Array(fs.readFileSync(blobPath("model.safetensors")))).toEqual(contents);
+    expect(progress.at(-1)).toBe(1);
+  });
+
+  test("gives up on a file that stalls without sending anything, rather than waiting forever", async () => {
+    const attempt = downloadFrom({ "model.safetensors": contents }, () => hangingAfter(new Uint8Array(0)), { stallMs: 50 });
+    await expect(attempt).rejects.toThrow("Download of model.safetensors stalled: no data for 0.05s, 5 times in a row");
+    expect(fs.existsSync(blobPath("model.safetensors"))).toBe(false);
+  });
+
+  test("counts an attempt as stalled when the stall hits before the body is read", async () => {
+    const answeredAfterStall = (_fromByte: number, signal: AbortSignal) =>
+      new Promise<Response>((resolve) => signal.addEventListener("abort", () => resolve(hangingAfter(new Uint8Array(0))), { once: true }));
+
+    expect(await streamResumed(incompletePath("model.safetensors"), 10, async () => {}, answeredAfterStall)).toBe("stalled");
+  });
+
   test("counts the bytes already on disk when a download resumes", async () => {
     fs.writeFileSync(incompletePath("model.safetensors"), contents.subarray(0, 4));
 
@@ -256,5 +286,68 @@ describe("downloadModel resume edge cases", () => {
     expect(gets[0]?.headers).toEqual(expect.objectContaining({ Range: "bytes=4-" }));
     expect(new Uint8Array(fs.readFileSync(blobPath("model.safetensors")))).toEqual(contents);
     expect(progress.at(-1)).toBe(1);
+  });
+  test("takes a file from the source tried first, without asking HuggingFace for it", async () => {
+    const source: FileSource = { name: "elsewhere", fetch: async ({ incompletePath }) => {
+      fs.writeFileSync(incompletePath, contents);
+      return true;
+    } };
+    const { gets, progress } = await downloadFrom({ "model.safetensors": contents }, undefined, { source });
+
+    expect(gets).toHaveLength(0);
+    expect(new Uint8Array(fs.readFileSync(blobPath("model.safetensors")))).toEqual(contents);
+    expect(progress.at(-1)).toBe(1);
+  });
+
+  test("downloads a file from HuggingFace when the source tried first declines it", async () => {
+    const { gets } = await downloadFrom({ "model.safetensors": contents }, undefined, { source: { name: "elsewhere", fetch: async () => false } });
+
+    expect(gets).toHaveLength(1);
+    expect(new Uint8Array(fs.readFileSync(blobPath("model.safetensors")))).toEqual(contents);
+  });
+});
+
+describe("largestWeightFileBytes", () => {
+  const model = "test/sharded";
+  const commitHash = "b".repeat(40);
+  const snapshotDir = path.join(testCacheDir, "hub", `models--${model.replace("/", "--")}`, "snapshots", commitHash);
+
+  afterEach(() => {
+    fs.rmSync(testCacheDir, { recursive: true, force: true });
+  });
+
+  test("takes the largest weight file the repository lists, whatever is cached so far", async () => {
+    fs.mkdirSync(snapshotDir, { recursive: true });
+    fs.writeFileSync(path.join(snapshotDir, "model-00001.safetensors"), new Uint8Array(10));
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (input) => {
+      const url = String(input);
+      if (url.endsWith(`/api/models/${model}`)) {
+        return Response.json({ sha: commitHash });
+      }
+      return Response.json([
+        { type: "file", path: "model-00001.safetensors", size: 10 },
+        { type: "file", path: "model-00002.safetensors", size: 0, lfs: { size: 70 } },
+        { type: "file", path: "tokenizer.json", size: 900 },
+      ]);
+    }) as typeof fetch);
+    try {
+      expect(await largestWeightFileBytes(model)).toBe(70);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  test("falls back to the cached snapshot when the repository cannot be reached", async () => {
+    fs.mkdirSync(snapshotDir, { recursive: true });
+    fs.mkdirSync(path.join(testCacheDir, "hub", `models--${model.replace("/", "--")}`, "refs"), { recursive: true });
+    fs.writeFileSync(path.join(testCacheDir, "hub", `models--${model.replace("/", "--")}`, "refs", "main"), commitHash);
+    fs.writeFileSync(path.join(snapshotDir, "model-00001.safetensors"), new Uint8Array(30));
+    fs.writeFileSync(path.join(snapshotDir, "tokenizer.json"), new Uint8Array(90));
+    const fetchSpy = spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+    try {
+      expect(await largestWeightFileBytes(model)).toBe(30);
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

@@ -10,20 +10,21 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { cancel, confirm, intro, isCancel, log, note, outro, select, spinner } from "../core/clack.ts";
 import { bold, cyan, dim } from "picocolors";
-import { attentionKeysFor, checkComponentConfig, type Component, ENV_DIR, getAutoDefaults, GATEWAY_DEFAULT_PORT, INFOSERVER_DEFAULT_PORT, TETHER_DEFAULT_PORT } from "../core/component-meta.ts";
-import { type Host, isUnitActiveOn } from "../core/host.ts";
-import { pass, fail, warn, heading } from "../core/output.ts";
+import { attentionKeysFor, checkComponentConfig, COMPONENTS_BY_OS, type Component, ENV_DIR, getAutoDefaults, GATEWAY_DEFAULT_PORT, INFOSERVER_DEFAULT_PORT, TETHER_DEFAULT_PORT } from "../core/component-meta.ts";
+import type { Host } from "../core/host.ts";
+import type { HostOs } from "../core/platform.ts";
+import { pass, fail, warn, info, heading } from "../core/output.ts";
 import { parseEnvString } from "../config/env-file.ts";
-import { unitName } from "./systemd.ts";
-import { pickReleaseAsset, resolveDirectUrl, getProjectUrl, type Release } from "./github.ts";
+import { SERVICE_MANAGERS, isServiceActiveOn, serviceManagerOf, type ServiceManager } from "./service-manager.ts";
+import { fetchRelease, pickReleaseAsset, resolveDirectUrl, getProjectUrl, type Release } from "./github.ts";
 import { assetSizeMb, buildInstallBinaryCommand } from "./install-download.ts";
-import { buildEnvWriteCommand, buildSecretsWriteCommand, buildSecretsRemoveCommand, buildUnitWriteCommand, writeEnvConfig, writeSystemdUnit, restartService } from "./service.ts";
+import { buildEnvWriteCommand, buildSecretsWriteCommand, buildSecretsRemoveCommand, buildServiceDefinitionCommand, writeEnvConfig, writeServiceDefinition, restartService } from "./service.ts";
 import { runSteps, createProgress } from "../term/step-runner.ts";
-import { resolveVersion, applyComponentAction, type VersionResult } from "./installer.ts";
+import { applyComponentAction } from "./installer.ts";
 import { componentFields, collectEnv, menuEditEnv, readExistingEnvState, diffEnv, planSecretFileRemoval, type EnvBundle, type EnvChange, type SecretFilePlan } from "../config/env-prompt.ts";
 import { discoverConnectionUrl, describeMigrationStep, migrationScriptComment, runMigrations } from "./migrator.ts";
 import { describePostgresProvision, buildPostgresProvisionCommands, applyPostgresProvision, type PostgresProvision } from "../infra/postgres-setup.ts";
-import { planRedis, applyRedisPlan, describeRedisPlan, buildRedisProvisionCommands, type RedisPlan } from "../infra/redis-setup.ts";
+import { discoverRedis, applyRedisPlan, describeRedisPlan, buildRedisProvisionCommands, type RedisPlan } from "../infra/redis-setup.ts";
 import { planOllama, describeOllama, buildOllamaCommands, applyOllama, type OllamaAction } from "../infra/ollama-setup.ts";
 
 import { readManifest } from "./manifest.ts";
@@ -46,6 +47,7 @@ export type ComponentAction = {
   secretFiles: SecretFilePlan;
   hardReset: boolean;
   serviceRunning: boolean;
+  hostOs: HostOs;
 }
 
 export type UpPlan = {
@@ -65,6 +67,56 @@ export type PlanUpOptions = {
   withInfra: boolean;
 }
 
+// ─── Version resolution ─────────────────────────────────────────────────────
+
+type VersionResult =
+  | { status: "proceed"; release: Release; isUpdate: boolean; installedVersion?: string }
+  | { status: "current"; version: string }
+  | { status: "failed" };
+
+async function resolveVersion(
+  component: Component,
+  targetVersion: string,
+  host: Host,
+): Promise<VersionResult> {
+  let release: Release;
+  try {
+    release = await fetchRelease(targetVersion);
+  } catch (err) {
+    fail("GitHub API", (err as Error).message);
+    return { status: "failed" };
+  }
+
+  const manifest = await readManifest(host);
+  const installedEntry = manifest.components[component];
+  const installedVersion = installedEntry?.version;
+  const isUpdate = !!installedVersion;
+
+  if (installedVersion === release.tagName) {
+    // Verify the installed binary is intact before deciding.
+    if (installedEntry?.binaryChecksum && installedEntry.binaryPath) {
+      const checksumSpinner = spinner();
+      checksumSpinner.start(`Verifying installed ${component} binary…`);
+      const currentHash = await host.computeSha256(installedEntry.binaryPath);
+      if (currentHash === installedEntry.binaryChecksum) {
+        checksumSpinner.stop(`${component} ${release.tagName} installed and verified`);
+        return { status: "current", version: release.tagName };
+      }
+      checksumSpinner.stop(`${component}: checksum mismatch, binary may be corrupted. Reinstalling`);
+      return { status: "proceed", release, isUpdate: true, installedVersion };
+    }
+
+    // No stored checksum (legacy install): treat as current.
+    info("Version", `${component} already installed (no checksum recorded to verify)`);
+    return { status: "current", version: release.tagName };
+  }
+
+  if (isUpdate) {
+    info("Version", `${component}: update available ${installedVersion} → ${release.tagName}`);
+  }
+  return { status: "proceed", release, isUpdate, installedVersion };
+}
+
 // ─── Collect ────────────────────────────────────────────────────────────────
 
 async function buildComponentAction(
@@ -72,6 +124,7 @@ async function buildComponentAction(
     component: Component;
     hardReset: boolean;
     serviceRunning: boolean;
+    hostOs: HostOs;
     env: EnvBundle;
     envChanges: EnvChange[];
   },
@@ -84,7 +137,7 @@ async function buildComponentAction(
     return {
       ...base,
       secretFiles,
-      kind: base.envChanges.length > 0 ? "reconfigure" : "none",
+      kind: base.envChanges.length > 0 || !base.serviceRunning ? "reconfigure" : "none",
       installedVersion: version.version,
       toVersion: version.version,
     };
@@ -92,7 +145,7 @@ async function buildComponentAction(
 
   let assetName: string;
   try {
-    assetName = pickReleaseAsset(version.release, base.component, await host.getArch());
+    assetName = pickReleaseAsset(version.release, base.component, await host.getArch(), host.os);
   } catch (err) {
     fail("Download", `${base.component}: ${(err as Error).message}`);
     return null;
@@ -117,10 +170,16 @@ export async function planComponentAction(
   host: Host,
   collect: () => Promise<{ env: EnvBundle; envChanges: EnvChange[] } | null>,
 ): Promise<ComponentAction | null> {
+  if (!COMPONENTS_BY_OS[host.os].includes(component)) {
+    fail(component, `${component} does not run on ${host.os} hosts (supported: ${COMPONENTS_BY_OS[host.os].join(", ")})`);
+    return null;
+  }
+
   const base = {
     component,
     hardReset: opts.hardReset,
-    serviceRunning: await isUnitActiveOn(host, unitName(component)),
+    serviceRunning: await isServiceActiveOn(host, component),
+    hostOs: host.os,
   };
 
   if (opts.targetVersion.startsWith("local:")) {
@@ -185,15 +244,11 @@ export async function planUp(
     resolvedKeys.add("DB_CONNECTION_URL");
 
     heading("redis");
-    const redisPlan = await planRedis(host);
+    const redisPlan = await discoverRedis(host);
     if (redisPlan) {
       shared.REDIS_URL = redisPlan.url;
       resolvedKeys.add("REDIS_URL");
       if (redisPlan.persist || redisPlan.provision) plan.redis = redisPlan;
-    } else {
-      warn("Redis", "No Redis URL configured");
-      const cont = await confirm({ message: "Continue without Redis?", initialValue: true });
-      if (isCancel(cont) || !cont) return null;
     }
 
     log.info(dim(`Model registry guide: ${getProjectUrl()}/tree/main/packages/xinity-infoserver#readme`));
@@ -280,7 +335,7 @@ function envChangeLines(changes: EnvChange[], secretFiles: SecretFilePlan): stri
 }
 
 function serviceLine(action: ComponentAction): string {
-  const unit = unitName(action.component);
+  const unit = SERVICE_MANAGERS[action.hostOs].serviceName(action.component);
   return action.serviceRunning ? `restart ${unit}` : `enable and start ${unit}`;
 }
 
@@ -298,7 +353,7 @@ export function describeComponentAction(action: ComponentAction): string[] {
       return [
         `Reconfigure ${cyan(component)} (binary ${action.toVersion} stays)`,
         ...configLines.map((l) => `  ${l}`),
-        `  update systemd unit, ${serviceLine(action)}`,
+        `  update ${SERVICE_MANAGERS[action.hostOs].definitionKind}, ${serviceLine(action)}`,
       ];
     }
     case "install":
@@ -315,7 +370,7 @@ export function describeComponentAction(action: ComponentAction): string[] {
         ...(action.kind === "update" ? ["  back up current binary and configuration"] : []),
         ...(action.hardReset && action.kind === "update" ? ["  hard reset: clean service state"] : []),
         ...configLines.map((l) => `  ${l}`),
-        `  update systemd unit, ${serviceLine(action)}`,
+        `  update ${SERVICE_MANAGERS[action.hostOs].definitionKind}, ${serviceLine(action)}`,
       ];
     }
   }
@@ -388,6 +443,7 @@ const SCRIPT_HEADER = [
 ];
 
 function scriptConfigSection(
+  manager: ServiceManager,
   component: Component,
   env: EnvBundle,
   serviceRunning: boolean,
@@ -399,8 +455,8 @@ function scriptConfigSection(
     buildEnvWriteCommand(component, env.config),
     ...(secretsCommand ? [secretsCommand] : []),
     ...(removeCommand ? [removeCommand] : []),
-    buildUnitWriteCommand(component, Object.keys(env.secrets)),
-    serviceRunning ? `systemctl restart ${unitName(component)}` : `systemctl enable --now ${unitName(component)}`,
+    buildServiceDefinitionCommand(manager, component, { config: env.config, secretKeys: Object.keys(env.secrets) }),
+    serviceRunning ? manager.restartCommand(component) : manager.startCommand(component),
   ];
 }
 
@@ -412,7 +468,7 @@ export async function scriptComponentSection(action: ComponentAction): Promise<s
     return [`# ── ${component}: ${action.toVersion} already current, nothing to do ──`];
   }
   if (action.kind === "reconfigure") {
-    return [header, ...scriptConfigSection(component, action.env, action.serviceRunning, action.secretFiles)];
+    return [header, ...scriptConfigSection(SERVICE_MANAGERS[action.hostOs], component, action.env, action.serviceRunning, action.secretFiles)];
   }
   if (action.localRepoPath) {
     return [
@@ -429,7 +485,7 @@ export async function scriptComponentSection(action: ComponentAction): Promise<s
     `mkdir -p /tmp/xinity-script-install`,
     `curl -fsSL -o '${archivePath}' '${url}'`,
     buildInstallBinaryCommand(component, archivePath),
-    ...scriptConfigSection(component, action.env, action.serviceRunning, action.secretFiles),
+    ...scriptConfigSection(SERVICE_MANAGERS[action.hostOs], component, action.env, action.serviceRunning, action.secretFiles),
   ];
 }
 
@@ -618,21 +674,23 @@ export async function configureComponentFlow(component: Component, host: Host): 
     return;
   }
 
-  const serviceRunning = await isUnitActiveOn(host, unitName(component));
+  const manager = serviceManagerOf(host);
+  const serviceName = manager.serviceName(component);
+  const serviceRunning = await isServiceActiveOn(host, component);
   const secretFiles = await planSecretFileRemoval(component, changes, host);
 
   note(
     [
       ...envChangeLines(changes, secretFiles),
       dim(serviceRunning
-        ? `update systemd unit, restart ${unitName(component)}`
-        : `update systemd unit (${unitName(component)} is not running, takes effect on next start)`),
+        ? `update ${manager.definitionKind}, restart ${serviceName}`
+        : `update ${manager.definitionKind} (${serviceName} is not running, takes effect on next start)`),
     ].join("\n"),
     bold("Planned changes"),
   );
 
   const proceed = await reviewGate(async () =>
-    [...SCRIPT_HEADER, ...scriptConfigSection(component, result, serviceRunning, secretFiles)].join("\n"),
+    [...SCRIPT_HEADER, ...scriptConfigSection(manager, component, result, serviceRunning, secretFiles)].join("\n"),
   );
   if (!proceed) return;
 
@@ -640,11 +698,15 @@ export async function configureComponentFlow(component: Component, host: Host): 
   const configResult = await writeEnvConfig(component, result.config, result.secrets, host, secretFiles.remove);
   if (configResult.success) {
     progress.update("Environment configured");
-    await writeSystemdUnit(component, Object.keys(result.secrets), host);
-    const restarted = await runSteps(restartService(component, host), progress);
-    progress.done(restarted
-      ? `${component} reconfigured, service restarted`
-      : `${component} reconfigured (service not running, takes effect on next start)`);
+    const unitResult = await writeServiceDefinition(component, { config: result.config, secretKeys: Object.keys(result.secrets) }, host);
+    if (unitResult.success) {
+      const restarted = await runSteps(restartService(component, host), progress);
+      progress.done(restarted
+        ? `${component} reconfigured, service restarted`
+        : `${component} reconfigured (service not running, takes effect on next start)`);
+    } else {
+      progress.fail("Service", `${unitResult.error || `failed to update the ${manager.definitionKind}`}. The service was not restarted.`);
+    }
   } else if (configResult.error) {
     progress.fail("Config", configResult.error);
   }

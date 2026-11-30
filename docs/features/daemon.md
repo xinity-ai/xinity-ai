@@ -16,7 +16,11 @@ On startup, the daemon detects available GPU hardware:
 
 Unified memory systems (e.g., DGX Spark) are detected when GPUs report zero VRAM, allocating 90% of system RAM as usable capacity. When no GPUs are found at all, system RAM is used as the capacity figure for CPU-only inference.
 
+On Apple Silicon Macs, memory is shared between CPU and GPU, but macOS only lets the GPU use part of it. The daemon reports that limit as the node's capacity: about 2/3 of RAM on Macs with up to 36 GB, about 3/4 above that, or the value of `iogpu.wired_limit_mb` if you raised it. On an Intel Mac, Ollama runs on the CPU and the capacity is the system RAM. A Mac node serves Ollama models only, see the [daemon README](../../packages/xinity-ai-daemon/README.md#macos).
+
 The detected hardware profile is sent to the tether at registration (which writes it to the database) and visible on the [dashboard's Compute page](dashboard.md#compute-dashboard).
+
+The daemon also detects RDMA-capable network links to other nodes, see [Node Coupling](node-coupling.md).
 
 ## Model Installation
 
@@ -26,18 +30,24 @@ The daemon receives deployment instructions from the tether via a persistent SSE
 
 Models are pulled from the Ollama registry with progress tracking (debounced to 15-second updates). Up to 2 concurrent pull/delete operations.
 
+**The daemon deletes every model in its Ollama instance that is not deployed to the node**, including models it never pulled. Ollama loads any model it holds on request, so an undeployed model could take GPU memory the scheduler has already given to deployed models. Give Xinity an Ollama instance of its own, see the [daemon README](../../packages/xinity-ai-daemon/README.md#ollama-driver).
+
 ### vLLM
 
-The installation flow: download weights from HuggingFace (resumable, with file filtering), start the server, poll health (default timeout: 1 hour), then run a warmup request. GPU memory utilization is computed automatically with overhead, capped at 90%.
+The installation flow: download weights from HuggingFace (resumable, with file filtering), start the server, poll health (default timeout: 1 hour), then run a warmup request.
+
+Each installation runs within the memory the scheduler charged it, a share of its cards and a share of host memory. The host share is a hard limit without swap, with room for the extra memory a model holds while it loads. An installation that exceeds it is stopped and reported as over its host memory budget, and one that uses more than 90% of it shows a warning in its status. Before a start, the daemon checks that the node has the memory free. If it is not free yet, for example because another installation is still loading, the installation stays installing with a status naming what it needs and what is free, and starts once that memory is free. An installation that cannot fit next to the ones already running on the node fails with that reason.
 
 **Two backends** are available:
 
 | Backend | How it works |
 |---|---|
-| `systemd` (default) | Manages `vllm-driver@{id}.service` template units. Uses `VLLM_PATH` if set, otherwise falls back to `/usr/bin/vllm`. |
-| `docker` | Runs in containers with `--gpus all` on an egress-blocked network. Requires setting `VLLM_BACKEND=docker` explicitly plus `VLLM_DOCKER_IMAGE`; it is not selected automatically just by setting `VLLM_DOCKER_IMAGE`. |
+| `docker` (default) | Runs in containers on an egress-blocked network. Requires `VLLM_DOCKER_IMAGE`, which accepts any vLLM image. For DGX Spark and other GB10 devices, `timothystewart6/vllm-gb10:v0.31.0-gb10.1` is a recommended choice. Image models need an image that includes vllm-omni, for example `vllm/vllm-omni:v0.34.0`. |
+| `systemd` | Manages `vllm-driver@{id}.service` template units. Uses `VLLM_PATH` if set, otherwise falls back to `/usr/bin/vllm`. |
 
 The Docker backend blocks all outbound internet from the inference process (IP masquerade disabled, `HF_HUB_OFFLINE=1`). Models are pre-downloaded by the daemon outside the container.
+
+NVIDIA GPUs are supported. AMD and Intel GPUs are experimental and not thoroughly tested.
 
 Failed processes are restarted up to 3 times (configurable). Fatal log patterns (GPU OOM, CUDA errors, etc.) trigger immediate failure without retries.
 

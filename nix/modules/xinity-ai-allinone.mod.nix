@@ -1,7 +1,7 @@
 { self, ... }: {
 
   # ── Caddy Reverse Proxy Module ────────────────────────────────────────
-  flake.nixosModules.caddy = { config, lib, ... }:
+  flake.nixosModules.caddy = { config, options, lib, ... }:
     let
       cfg = config.services.xinity-ai-caddy;
 
@@ -21,11 +21,33 @@
         if cfg.tetherOrigin != null then cfg.tetherOrigin
         else "localhost:${toString config.services.xinity-tether.port}";
 
-      vhost = subdomain: target: lib.optionalAttrs (subdomain != null) {
+      # HSTS stays off the operator's other subdomains, so no includeSubDomains or preload.
+      commonHeaders = [
+        ''Strict-Transport-Security "max-age=31536000"''
+        ''X-Content-Type-Options "nosniff"''
+      ];
+      dashboardHeaders = commonHeaders ++ [
+        ''X-Frame-Options "SAMEORIGIN"''
+        ''Referrer-Policy "strict-origin-when-cross-origin"''
+      ];
+      headerBlock = headers: ''
+        header {
+          ${lib.concatStringsSep "\n  " headers}
+        }
+      '';
+
+      vhostWith = preamble: subdomain: target: headers: lib.optionalAttrs (subdomain != null) {
         "${subdomain}.${cfg.domain}".extraConfig = lib.mkDefault ''
-          reverse_proxy ${target}
+          ${preamble}reverse_proxy ${target}
+          ${headerBlock headers}
         '';
       };
+      vhost = vhostWith "";
+      # /metrics is public wherever METRICS_AUTH is unset, so it is scraped over the internal network instead.
+      scrapedVhost = vhostWith ''
+        @metrics path /metrics
+        respond @metrics 403
+      '';
 
       # /health reports database reachability and /metrics belongs to the scrape path.
       tetherVhost = lib.optionalAttrs (cfg.tetherSubdomain != null) {
@@ -37,6 +59,7 @@
           handle {
             respond 404
           }
+          ${headerBlock commonHeaders}
         '';
       };
 
@@ -142,7 +165,7 @@
         };
       };
 
-      config = lib.mkIf cfg.enable {
+      config = lib.mkIf cfg.enable (lib.mkMerge [{
         assertions = map (s: {
           assertion = false;
           message = ''
@@ -159,16 +182,32 @@
             email ${cfg.acmeEmail}
           '');
           virtualHosts =
-            vhost cfg.dashboardSubdomain dashboardTarget
-            // vhost cfg.gatewaySubdomain gatewayTarget
-            // vhost cfg.infoserverSubdomain infoserverTarget
+            vhost cfg.dashboardSubdomain dashboardTarget dashboardHeaders
+            // scrapedVhost cfg.gatewaySubdomain gatewayTarget commonHeaders
+            // scrapedVhost cfg.infoserverSubdomain infoserverTarget commonHeaders
             // tetherVhost
             // lib.optionalAttrs (cfg.grafanaOrigin != null)
-              (vhost cfg.grafanaSubdomain cfg.grafanaOrigin);
+              (vhost cfg.grafanaSubdomain cfg.grafanaOrigin commonHeaders);
         };
 
         networking.firewall.allowedTCPPorts = [ 80 443 ];
-      };
+      }
+
+      # Guarded on `options` because this module can be imported without the service modules.
+      (lib.optionalAttrs (options.services ? xinity-ai-dashboard) {
+        services.xinity-ai-dashboard = lib.mkIf (cfg.dashboardSubdomain != null && cfg.dashboardOrigin == null) {
+          origin = lib.mkDefault "https://${cfg.dashboardSubdomain}.${cfg.domain}";
+          reverseProxy.ipHeader = lib.mkDefault "x-forwarded-for";
+          reverseProxy.xffDepth = lib.mkDefault 1;
+        };
+      })
+
+      (lib.optionalAttrs (options.services ? xinity-ai-monitoring) {
+        services.xinity-ai-monitoring.grafana.domain =
+          lib.mkIf (cfg.grafanaSubdomain != null && cfg.grafanaOrigin != null)
+            (lib.mkDefault "${cfg.grafanaSubdomain}.${cfg.domain}");
+      })
+    ]);
     };
 
   # ── SearXNG Search Engine Module ────────────────────────────────────
@@ -846,7 +885,7 @@
           enable = lib.mkOption {
             type = lib.types.bool;
             default = true;
-            description = "Provision the local Redis instance. Set to false to use an external Redis, and give the gateway its URL through secrets.redisUrlFile.";
+            description = "Provision a local Redis and point the gateway at it. Off, the gateway keeps its cache in process unless secrets.redisUrlFile names an external Redis. Redis pays off once several gateways share one cache.";
           };
           port = lib.mkOption {
             type = lib.types.port;
@@ -987,7 +1026,7 @@
           redisUrlFile = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
             default = null;
-            description = "Path to file containing Redis URL. Applied to gateway.";
+            description = "Path to file containing Redis URL. Applied to gateway, which keeps its cache in process without one.";
           };
           betterAuthSecretFile = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
@@ -1007,7 +1046,7 @@
           metricsAuthFile = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
             default = null;
-            description = "Path to file containing metrics auth. Applied to gateway and dashboard.";
+            description = "Path to file containing metrics auth. Applied to the gateway, dashboard, tether, daemon and infoserver.";
           };
           s3AccessKeyIdFile = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
@@ -1297,9 +1336,7 @@
             port = lib.mkDefault cfg.dashboard.port;
             mcpEnabled = lib.mkDefault cfg.dashboard.mcpEnabled;
             licenseKey = lib.mkDefault cfg.dashboard.licenseKey;
-            origin = lib.mkDefault publicDashboardUrl;
-            reverseProxy.ipHeader = lib.mkDefault "x-forwarded-for";
-            reverseProxy.xffDepth = lib.mkDefault 1;
+            origin = lib.mkIf (!cfg.caddy.enable) (lib.mkDefault publicDashboardUrl);
             infoserverUrl = lib.mkDefault infoserverUrl;        # Internal URL for server-side fetching
             gatewayUrl = lib.mkDefault publicGatewayUrl;        # Public gateway base URL (no /v1 suffix)
             nodeEnv = lib.mkDefault "production";
@@ -1336,6 +1373,7 @@
             enable = true;
             port = lib.mkDefault cfg.infoserver.port;
             modelInfoDir = lib.mkDefault cfg.infoserver.modelInfoDir;
+            metricsAuthFile = lib.mkDefault metricsAuthFile;
             environmentFiles = lib.mkDefault envFiles;
           };
 
@@ -1392,13 +1430,14 @@
             gatewayTarget = lib.mkDefault "localhost:${toString cfg.gateway.port}";
             dashboardTarget = lib.mkDefault "localhost:${toString cfg.dashboard.port}";
             tetherTarget = lib.mkDefault "localhost:${toString cfg.tether.port}";
+            infoserverTarget = lib.mkIf cfg.infoserver.enable (lib.mkDefault "localhost:${toString cfg.infoserver.port}");
             basicAuthUsername = lib.mkDefault cfg.monitoring.basicAuthUsername;
             basicAuthPasswordFile = lib.mkDefault cfg.monitoring.basicAuthPasswordFile;
             basicAuthPassword = lib.mkDefault cfg.monitoring.basicAuthPassword;
             grafana.enable = lib.mkDefault cfg.monitoring.grafana.enable;
             grafana.port = lib.mkDefault cfg.monitoring.grafana.port;
             grafana.secretKeyFile = lib.mkDefault grafanaSecretKeyFile;
-            grafana.domain = lib.mkDefault "${cfg.grafanaSubdomain}.${cfg.domain}";
+            grafana.domain = lib.mkIf (!cfg.caddy.enable) (lib.mkDefault "${cfg.grafanaSubdomain}.${cfg.domain}");
             logs.enable = lib.mkDefault cfg.monitoring.logs.enable;
           };
 

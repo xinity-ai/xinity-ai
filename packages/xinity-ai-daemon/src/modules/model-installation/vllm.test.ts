@@ -3,6 +3,7 @@ import { mockDaemonConfig } from "../../mock-config";
 import { firstValueFrom } from "rxjs";
 import type { VllmOps } from "./vllm-ops";
 import type { InstallationEntry } from "./catalog";
+import type { GroupStage } from "common-env";
 
 // ---------------------------------------------------------------------------
 // Mocks: must be set up before importing the module under test
@@ -25,7 +26,7 @@ mock.module("../../config", () => ({ config: mockDaemonConfig({
 type StateCall = [string, string, Record<string, unknown> | undefined];
 const stateWrites: StateCall[] = [];
 
-const mockLocalStates = new Map<string, { lifecycleState: string }>();
+const mockLocalStates = new Map<string, { lifecycleState: string; statusMessage?: string; groupGeneration?: number }>();
 
 const mockUpdateState = mock((id: string, state: string, opts?: Record<string, unknown>) => {
   stateWrites.push([id, state, opts]);
@@ -36,7 +37,7 @@ mock.module("./state", () => ({
   updateInstallationState: mockUpdateState,
   getLocalInstallationState: (id: string) => mockLocalStates.get(id),
   getLocalInstallationStates: (ids: string[]) => {
-    const result = new Map<string, { lifecycleState: string }>();
+    const result = new Map<string, { lifecycleState: string; statusMessage?: string; groupGeneration?: number }>();
     for (const id of ids) {
       const entry = mockLocalStates.get(id);
       if (entry) {
@@ -72,28 +73,61 @@ mock.module("./catalog", () => ({
   resolveInstallationEntry: mockResolveEntry,
 }));
 
+let mockHostMemoryGb: number | undefined;
+const couplingPort = (carrier: boolean) => ({
+  networkCard: "cx7", port: "p0", neighbours: carrier ? ["peer"] : [],
+  paths: [{ interface: "enp1s0f0np0", mac: "aa", carrier, mtu: 9000, speedMbps: 200000, linkLayer: "Ethernet", ipv4: ["192.168.100.1/24"], roceV2Ipv4: ["192.168.100.1"], addressLosses: 0 }],
+});
+let mockInterconnect = [couplingPort(true)];
+
 mock.module("../statekeeper", () => ({
   getAuthToken: () => "mock-token",
+  lastInterconnectCheck: () => mockInterconnect,
   getHardwareProfile: () => Promise.resolve({
     gpus: [{ vendor: "nvidia", name: "Test GPU", vramMb: 24576 }],
     gpuCount: 1,
     detectedCapacityGb: 24,
     physicalCapacityGb: 24,
+    systemRamMb: 131072,
+    hostMemoryGb: mockHostMemoryGb,
     source: "nvidia",
   }),
 }));
 
 const vllmDownload = await import("./vllm-download");
 const downloadModelSpy = spyOn(vllmDownload, "downloadModel").mockResolvedValue(undefined);
+const largestWeightFileSpy = spyOn(vllmDownload, "largestWeightFileBytes").mockResolvedValue(0);
 
 mock.module("./page-cache", () => ({
   dropPageCache: mock(() => Promise.resolve()),
 }));
 
-const { syncVllmInstallations$, computeGpuUtilization, buildVllmExtraArgs, concurrencyCap } = await import("./vllm");
+const mockAddressInUse = mock((_address: string) => Promise.resolve(false));
+const realCouplingNetwork = await import("./coupling-network");
+mock.module("./coupling-network", () => ({
+  ...realCouplingNetwork,
+  addressInUse: mockAddressInUse,
+  coupledPaths: () => Promise.resolve([{ subnet: "192.168.100.0/24", address: "192.168.100.1", interface: "enp1s0f0np0", rdmaDevice: "rocep1s0f0" }]),
+}));
+
+const { syncVllmInstallations$, computeGpuUtilization, fittedGpuGb, hostUseMessage, buildVllmExtraArgs, matchFatalPattern, perCardSizing } = await import("./vllm");
+
+// The health wait runs after a sync returns, so a test waits until every installation it started is ready or failed.
+async function syncSettled(installations: Parameters<typeof syncVllmInstallations$>[0], ops: VllmOps): Promise<void> {
+  await firstValueFrom(syncVllmInstallations$(installations, ops));
+  const started = () => (ops.start as ReturnType<typeof mock>).mock.calls.map(([id]) => id as string);
+  const settled = (id: string) => ["ready", "failed"].includes(stateWrites.filter(([written]) => written === id).at(-1)?.[1] ?? "");
+  const deadline = Date.now() + 3000;
+  while (!started().every(settled) && Date.now() < deadline) {
+    await Bun.sleep(10);
+  }
+}
 afterAll(() => {
   downloadModelSpy.mockRestore();
+  largestWeightFileSpy.mockRestore();
 });
+
+const nvidiaCard = (vramMb: number) => ({ vendor: "nvidia" as const, name: "Test GPU", vramMb });
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -106,9 +140,13 @@ function makeInstallation(specifier: string, id: string = crypto.randomUUID(), p
     specifier,
     estCapacity: 16,
     kvCacheCapacity: 4,
+    hostCapacity: null,
+    maxNumSeqs: null,
     port,
     driver: "vllm" as const,
     settings: { version: 1 as const },
+    gpuIds: [],
+    group: null,
   };
 }
 
@@ -122,6 +160,8 @@ function createMockOps(overrides: Partial<VllmOps> = {}): VllmOps {
     isAlive: mock(() => Promise.resolve(true)),
     getLogs: mock(() => Promise.resolve("")),
     getRestartCount: mock(() => Promise.resolve(0)),
+    memoryUse: mock(() => Promise.resolve(undefined)),
+    wasOomKilled: mock(() => Promise.resolve(false)),
     ...overrides,
   };
 }
@@ -148,7 +188,7 @@ describe("syncVllmInstallations$", () => {
 
     mockLocalStates.set(id, { lifecycleState: "ready" });
 
-    await firstValueFrom(syncVllmInstallations$([inst], ops));
+    await syncSettled([inst], ops);
 
     expect(ops.stop).not.toHaveBeenCalled();
     expect(ops.start).not.toHaveBeenCalled();
@@ -159,7 +199,7 @@ describe("syncVllmInstallations$", () => {
       listRunning: mock(() => Promise.resolve(["stale-1", "stale-2"])),
     });
 
-    await firstValueFrom(syncVllmInstallations$([], ops));
+    await syncSettled([], ops);
 
     expect(ops.stop).toHaveBeenCalledTimes(2);
   });
@@ -173,7 +213,7 @@ describe("syncVllmInstallations$", () => {
       isAlive: mock(() => Promise.resolve(true)),
     });
 
-    await firstValueFrom(syncVllmInstallations$([inst], ops));
+    await syncSettled([inst], ops);
 
     expect(ops.start).toHaveBeenCalledTimes(1);
     const startCall = (ops.start as ReturnType<typeof mock>).mock.calls[0]!;
@@ -194,7 +234,7 @@ describe("syncVllmInstallations$", () => {
       isAlive: mock(() => Promise.resolve(true)),
     });
 
-    await firstValueFrom(syncVllmInstallations$([inst], ops));
+    await syncSettled([inst], ops);
 
     const startCall = (ops.start as ReturnType<typeof mock>).mock.calls[0]!;
     expect(startCall[1].trustRemoteCode).toBe(true);
@@ -210,7 +250,7 @@ describe("syncVllmInstallations$", () => {
       isAlive: mock(() => Promise.resolve(true)),
     });
 
-    await firstValueFrom(syncVllmInstallations$([inst], ops));
+    await syncSettled([inst], ops);
 
     const startCall = (ops.start as ReturnType<typeof mock>).mock.calls[0]!;
     expect(startCall[1].extraArgs).toContain("--enable-auto-tool-choice");
@@ -225,10 +265,22 @@ describe("syncVllmInstallations$", () => {
       isAlive: mock(() => Promise.resolve(false)),
     });
 
-    await firstValueFrom(syncVllmInstallations$([inst], ops));
+    await syncSettled([inst], ops);
 
     const failedWrite = stateWrites.find(([, state]) => state === "failed");
     expect(failedWrite).toBeDefined();
+  });
+
+  test("names the host memory budget when the kernel killed it while loading", async () => {
+    const inst = makeInstallation("oom-while-loading");
+    const ops = createMockOps({
+      isAlive: mock(() => Promise.resolve(false)),
+      wasOomKilled: mock(() => Promise.resolve(true)),
+    });
+
+    await syncSettled([inst], ops);
+
+    expect(stateWrites.find(([, state]) => state === "failed")?.[2]?.errorMessage).toBe("Stopped while loading, over its host memory budget");
   });
 
   test("reconciles running container with stale failed state to installing", async () => {
@@ -242,7 +294,7 @@ describe("syncVllmInstallations$", () => {
 
     mockLocalStates.set(id, { lifecycleState: "failed" });
 
-    await firstValueFrom(syncVllmInstallations$([inst], ops));
+    await syncSettled([inst], ops);
 
     const installingWrite = stateWrites.find(([, state]) => state === "installing");
     expect(installingWrite).toBeDefined();
@@ -259,7 +311,7 @@ describe("syncVllmInstallations$", () => {
       getLogs: mock(() => Promise.resolve(sampleLogs)),
     });
 
-    await firstValueFrom(syncVllmInstallations$([inst], ops));
+    await syncSettled([inst], ops);
 
     expect(ops.getLogs).toHaveBeenCalled();
     const failedWrite = stateWrites.find(([, state]) => state === "failed");
@@ -280,12 +332,23 @@ describe("syncVllmInstallations$", () => {
 
     mockLocalStates.set(id, { lifecycleState: "installing" });
 
-    await firstValueFrom(syncVllmInstallations$([inst], ops));
+    await syncSettled([inst], ops);
 
     expect(ops.getLogs).toHaveBeenCalled();
     const failedWrite = stateWrites.find(([, state]) => state === "failed");
     expect(failedWrite).toBeDefined();
     expect(failedWrite![2]?.failureLogs).toBe(sampleLogs);
+  });
+
+  test("fails an installation assigned to a card the node does not report, before starting it", async () => {
+    const inst = { ...makeInstallation("missing-card-model", crypto.randomUUID(), 9096), gpuIds: ["GPU-gone"] };
+    const ops = createMockOps({ listRunning: mock(() => Promise.resolve([])) });
+
+    await syncSettled([inst], ops);
+
+    const failedWrite = stateWrites.find(([, state]) => state === "failed");
+    expect((failedWrite![2]?.errorMessage as string)).toBe("Assigned GPU GPU-gone is not on this node");
+    expect(ops.start).not.toHaveBeenCalled();
   });
 
   test("marks failed and stops container on crash-loop during health poll", async () => {
@@ -300,7 +363,7 @@ describe("syncVllmInstallations$", () => {
       getLogs: mock(() => Promise.resolve(sampleLogs)),
     });
 
-    await firstValueFrom(syncVllmInstallations$([inst], ops));
+    await syncSettled([inst], ops);
 
     const failedWrite = stateWrites.find(([, state]) => state === "failed");
     expect(failedWrite).toBeDefined();
@@ -321,7 +384,7 @@ describe("syncVllmInstallations$", () => {
       getLogs: mock(() => Promise.resolve(sampleLogs)),
     });
 
-    await firstValueFrom(syncVllmInstallations$([inst], ops));
+    await syncSettled([inst], ops);
 
     const failedWrite = stateWrites.find(([, state]) => state === "failed");
     expect(failedWrite).toBeDefined();
@@ -338,9 +401,35 @@ describe("syncVllmInstallations$", () => {
       isAlive: mock(() => Promise.resolve(false)),
     });
 
-    await firstValueFrom(syncVllmInstallations$([inst], ops));
+    await syncSettled([inst], ops);
 
     expect(ops.stop).toHaveBeenCalled();
+  });
+
+  test("returns from a sync while an installation is still loading, so the next sync can start another one", async () => {
+    const loading = makeInstallation("slow-loading-model");
+    const next = makeInstallation("next-model");
+    const ops = createMockOps({ checkHealth: mock(() => Promise.resolve(false)), isAlive: mock(() => Promise.resolve(true)) });
+    const startedAt = Date.now();
+    await firstValueFrom(syncVllmInstallations$([loading], ops));
+    expect(Date.now() - startedAt).toBeLessThan(400);
+
+    ops.listRunning = mock(() => Promise.resolve([loading.id]));
+    await firstValueFrom(syncVllmInstallations$([loading, next], ops));
+    expect((ops.start as ReturnType<typeof mock>).mock.calls.map(([id]) => id)).toEqual([loading.id, next.id]);
+    await firstValueFrom(syncVllmInstallations$([], ops));
+  });
+
+  test("stops watching an installation that is removed while it loads, rather than failing it", async () => {
+    const loading = makeInstallation("removed-while-loading");
+    const ops = createMockOps({ checkHealth: mock(() => Promise.resolve(false)), isAlive: mock(() => Promise.resolve(true)) });
+    await firstValueFrom(syncVllmInstallations$([loading], ops));
+
+    ops.listRunning = mock(() => Promise.resolve([loading.id]));
+    await firstValueFrom(syncVllmInstallations$([], ops));
+    await Bun.sleep(600);
+    expect(ops.stop).toHaveBeenCalledWith(loading.id);
+    expect(stateWrites.some(([id, state]) => id === loading.id && state === "failed")).toBe(false);
   });
 
   test("skips already-failed installations on sync", async () => {
@@ -352,7 +441,7 @@ describe("syncVllmInstallations$", () => {
 
     mockLocalStates.set(id, { lifecycleState: "failed" });
 
-    await firstValueFrom(syncVllmInstallations$([inst], ops));
+    await syncSettled([inst], ops);
 
     expect(ops.start).not.toHaveBeenCalled();
   });
@@ -367,7 +456,7 @@ describe("syncVllmInstallations$", () => {
       isAlive: mock(() => Promise.resolve(true)),
     });
 
-    await firstValueFrom(syncVllmInstallations$([inst], ops));
+    await syncSettled([inst], ops);
 
     const startCall = (ops.start as ReturnType<typeof mock>).mock.calls[0]!;
     expect(startCall[1].extraArgs).toContain("--runner");
@@ -384,7 +473,7 @@ describe("syncVllmInstallations$", () => {
       isAlive: mock(() => Promise.resolve(true)),
     });
 
-    await firstValueFrom(syncVllmInstallations$([inst], ops));
+    await syncSettled([inst], ops);
 
     const startCall = (ops.start as ReturnType<typeof mock>).mock.calls[0]!;
     expect(startCall[1].extraArgs).toContain("--runner");
@@ -401,7 +490,7 @@ describe("syncVllmInstallations$", () => {
       isAlive: mock(() => Promise.resolve(true)),
     });
 
-    await firstValueFrom(syncVllmInstallations$([inst], ops));
+    await syncSettled([inst], ops);
 
     const startCall = (ops.start as ReturnType<typeof mock>).mock.calls[0]!;
     expect(startCall[1].extraArgs).not.toContain("--runner");
@@ -419,9 +508,32 @@ describe("syncVllmInstallations$", () => {
         isAlive: mock(() => Promise.resolve(true)),
       });
 
-      await firstValueFrom(syncVllmInstallations$([inst], ops));
+      await syncSettled([inst], ops);
 
       expect(ops.start).toHaveBeenCalled();
+      const warmupCalls = fetchSpy.mock.calls.filter(([url]) => String(url).includes("/v1/chat/completions"));
+      expect(warmupCalls).toHaveLength(0);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  test("starts image models through vllm-omni and does not warm them up with a chat completion", async () => {
+    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+    try {
+      const id = crypto.randomUUID();
+      const inst = makeInstallation("image-model", id, 9109);
+      mockResolveEntry.mockImplementation((specifier) => Promise.resolve(catalogEntry(specifier, { type: "image" })));
+      const ops = createMockOps({
+        listRunning: mock(() => Promise.resolve([])),
+        checkHealth: mock(() => Promise.resolve(true)),
+        isAlive: mock(() => Promise.resolve(true)),
+      });
+
+      await syncSettled([inst], ops);
+
+      const startCall = (ops.start as ReturnType<typeof mock>).mock.calls[0]!;
+      expect(startCall[1].extraArgs).toContain("--omni");
       const warmupCalls = fetchSpy.mock.calls.filter(([url]) => String(url).includes("/v1/chat/completions"));
       expect(warmupCalls).toHaveLength(0);
     } finally {
@@ -440,7 +552,7 @@ describe("syncVllmInstallations$", () => {
       isAlive: mock(() => Promise.resolve(true)),
     });
 
-    await firstValueFrom(syncVllmInstallations$([inst], ops));
+    await syncSettled([inst], ops);
 
     const startCall = (ops.start as ReturnType<typeof mock>).mock.calls[0]!;
     expect(startCall[1].settings).toEqual(settings);
@@ -456,7 +568,7 @@ describe("syncVllmInstallations$", () => {
       isAlive: mock(() => Promise.resolve(true)),
     });
 
-    await firstValueFrom(syncVllmInstallations$([inst], ops));
+    await syncSettled([inst], ops);
 
     const startCall = (ops.start as ReturnType<typeof mock>).mock.calls[0]!;
     expect(startCall[1].settings).toEqual({ version: 1 });
@@ -472,7 +584,7 @@ describe("syncVllmInstallations$", () => {
       isAlive: mock(() => Promise.resolve(true)),
     });
 
-    await firstValueFrom(syncVllmInstallations$([inst], ops));
+    await syncSettled([inst], ops);
 
     const startCall = (ops.start as ReturnType<typeof mock>).mock.calls[0]!;
     expect(startCall[1].model).toBe("real-vllm-name");
@@ -488,7 +600,7 @@ describe("syncVllmInstallations$", () => {
       isAlive: mock(() => Promise.resolve(true)),
     });
 
-    await firstValueFrom(syncVllmInstallations$([inst], ops));
+    await syncSettled([inst], ops);
 
     expect(ops.start).not.toHaveBeenCalled();
   });
@@ -507,7 +619,7 @@ describe("syncVllmInstallations$", () => {
 
     mockLocalStates.set(id, { lifecycleState: "installing" });
 
-    await firstValueFrom(syncVllmInstallations$([inst], ops));
+    await syncSettled([inst], ops);
 
     const failedWrite = stateWrites.find(([, state]) => state === "failed");
     expect(failedWrite).toBeDefined();
@@ -516,7 +628,7 @@ describe("syncVllmInstallations$", () => {
     expect(ops.stop).toHaveBeenCalled();
   });
 
-  test("calculates gpuMemoryUtilization as requiredGb / physicalCapacityGb", async () => {
+  test("sizes weights, cache and overhead in GiB against the card", async () => {
     const id = crypto.randomUUID();
     const inst = makeInstallation("mem-test-model", id, 9100);
     const ops = createMockOps({
@@ -525,66 +637,65 @@ describe("syncVllmInstallations$", () => {
       isAlive: mock(() => Promise.resolve(true)),
     });
 
-    await firstValueFrom(syncVllmInstallations$([inst], ops));
+    await syncSettled([inst], ops);
 
     const startCall = (ops.start as ReturnType<typeof mock>).mock.calls[0]!;
     const util = startCall[1].gpuMemoryUtilization as number;
-    expect(util).toBeCloseTo((16 * 1.1) / 24, 4);
+    expect(util).toBeCloseTo(0.83656, 4);
   });
 
   test("caps gpuMemoryUtilization at MAX_GPU_UTILIZATION (0.90)", () => {
     const util = computeGpuUtilization(
-      { specifier: "cap-model", estCapacity: 22 },
-      { gpuCount: 1, detectedCapacityGb: 24, physicalCapacityGb: 24 },
+      { specifier: "cap-model", gpuGb: fittedGpuGb(20, 4) },
+      { gpus: [nvidiaCard(24576)], gpuCount: 1, systemRamMb: 131072, detectedCapacityGb: 24, physicalCapacityGb: 24 },
     );
     expect(util).toBe(0.90);
   });
 
   test("caps gpuMemoryUtilization at unified-memory headroom fraction", () => {
     const util = computeGpuUtilization(
-      { specifier: "large-unified-model", estCapacity: 100 },
-      { gpuCount: 1, detectedCapacityGb: 107, physicalCapacityGb: 120 },
+      { specifier: "large-unified-model", gpuGb: fittedGpuGb(96, 4) },
+      { gpus: [nvidiaCard(0)], gpuCount: 1, systemRamMb: 122880, detectedCapacityGb: 107, physicalCapacityGb: 120 },
     );
     expect(util).toBeCloseTo(107 / 120, 4);
   });
 
-  test("allocates exactly requiredGb for a small model on unified memory", () => {
+  test("sizes a small model on unified memory against the whole of system RAM", () => {
     const util = computeGpuUtilization(
-      { specifier: "small-unified-model", estCapacity: 16 },
-      { gpuCount: 1, detectedCapacityGb: 107, physicalCapacityGb: 120 },
+      { specifier: "small-unified-model", gpuGb: fittedGpuGb(12, 4) },
+      { gpus: [nvidiaCard(0)], gpuCount: 1, systemRamMb: 122880, detectedCapacityGb: 107, physicalCapacityGb: 120 },
     );
-    expect(util).toBeCloseTo((16 * 1.1) / 120, 4);
-  });
-});
-
-describe("concurrencyCap", () => {
-  const gpus = [{ vendor: "nvidia", name: "NVIDIA GeForce RTX 4090", vramMb: 24576 }];
-  const sizing = { weightGb: 14, minKvCacheGb: 4, maxContextLength: 32768, weightBits: 16, kvBytesPerToken: 131072 };
-
-  test("declines for a legacy entry, which states no sizing at all", () => {
-    expect(concurrencyCap(undefined, gpus, 8)).toBeUndefined();
+    expect(util).toBeCloseTo(0.16731, 4);
   });
 
-  test("declines when the entry states no kv cost per token, rather than guessing one", () => {
-    const { kvBytesPerToken, ...withoutPerToken } = sizing;
-    expect(concurrencyCap(withoutPerToken, gpus, 8)).toBeUndefined();
+  test("sizes against the card the installation is pinned to", () => {
+    const mixed = {
+      gpus: [{ ...nvidiaCard(49152), uuid: "GPU-big" }, { ...nvidiaCard(24576), uuid: "GPU-small" }],
+      gpuCount: 2, systemRamMb: 131072, detectedCapacityGb: 72, physicalCapacityGb: 72,
+    };
+    const sizing = { specifier: "pinned-model", gpuGb: fittedGpuGb(12, 4) };
+    expect(computeGpuUtilization({ ...sizing, gpuIds: ["GPU-small"] }, mixed)).toBeCloseTo(0.83656, 4);
+    expect(computeGpuUtilization({ ...sizing, gpuIds: [] }, mixed)).toBeCloseTo(0.83656 / 2, 4);
   });
 
-  test("stays inside what the allocated cache holds, so vllm never rejects the cap", () => {
-    const cap = concurrencyCap(sizing, gpus, 8)!;
-    const cacheHolds = Math.floor((8 * 1e9) / (131072 * 4096));
-
-    expect(cap).toBeLessThanOrEqual(cacheHolds);
-    expect(cap).toBeGreaterThan(0);
+  test("sizes against the instance's card, not the node's summed VRAM", () => {
+    const util = computeGpuUtilization(
+      { specifier: "two-card-node-model", gpuGb: fittedGpuGb(12, 4) },
+      { gpus: [nvidiaCard(24576), nvidiaCard(24576)], gpuCount: 2, systemRamMb: 131072, detectedCapacityGb: 48, physicalCapacityGb: 48 },
+    );
+    expect(util).toBeCloseTo(0.83656, 4);
   });
 
-  test("charges a hybrid model for its per-sequence state, lowering the cap", () => {
-    // Few full-attention layers, so KV per token is small and the fixed state dominates.
-    // The cache is tight on purpose: state only shows where the cache floor is what binds.
-    const attentionOnly = { ...sizing, kvBytesPerToken: 24576 };
-    const hybrid = { ...attentionOnly, stateBytesPerSequence: 20_000_000 };
-
-    expect(concurrencyCap(hybrid, gpus, 3)!).toBeLessThan(concurrencyCap(attentionOnly, gpus, 3)!);
+  test("covers the tightest measured footprint by more than run-to-run variance", () => {
+    // baidu/Unlimited-OCR on a GB10: 6.24 GiB resident weights and 3.42 GiB measured overhead,
+    // the smallest margin of twelve measured loads. Overhead varies ~0.2 GiB between identical runs.
+    const kvCacheGb = 2.02;
+    const util = computeGpuUtilization(
+      { specifier: "unlimited-ocr-vllm", gpuGb: fittedGpuGb(6.70, kvCacheGb) },
+      { gpus: [nvidiaCard(0)], gpuCount: 1, systemRamMb: 124549, detectedCapacityGb: 109, physicalCapacityGb: 121 },
+    )!;
+    const footprintGib = 6.24 + kvCacheGb / 1.073741824 + 3.42;
+    expect(util * (124549 / 1024) - footprintGib).toBeGreaterThan(0.2);
   });
 });
 
@@ -600,10 +711,347 @@ describe("buildVllmExtraArgs", () => {
   test("yields to an entry that sets the flag itself, rather than passing it twice", () => {
     expect(buildVllmExtraArgs(undefined, false, ["--max-num-seqs", "256"], 17))
       .toEqual(["--max-num-seqs", "256"]);
+    expect(buildVllmExtraArgs(undefined, false, ["--max-num-seqs=256"], 17)).toEqual(["--max-num-seqs=256"]);
   });
 
   test("keeps the runner and tool flags it already derived", () => {
     expect(buildVllmExtraArgs("embedding", true, ["--x"], 8))
       .toEqual(["--runner", "pooling", "--enable-auto-tool-choice", "--max-num-seqs", "8", "--x"]);
+  });
+});
+
+describe("matchFatalPattern", () => {
+  test("names a cache too small for one full-context request, in vllm's own wording", () => {
+    const logs = "ValueError: To serve at least one request with the model's max seq len (32768), "
+      + "(2.01 GiB KV cache is needed, which is larger than the available KV cache memory (1.50 GiB). "
+      + "Based on the available memory, the estimated maximum model length is 24448. "
+      + "Try increasing `gpu_memory_utilization` or decreasing `max_model_len` when initializing the engine.";
+    expect(matchFatalPattern(logs)).toBe("KV cache too small for one full-context request");
+  });
+
+  test("names a cache with no memory at all, in vllm's own wording", () => {
+    const logs = "ValueError: No available memory for the cache blocks. "
+      + "Try increasing `gpu_memory_utilization` when initializing the engine.";
+    expect(matchFatalPattern(logs)).toBe("No GPU memory left for the KV cache");
+  });
+
+  test("reads amd and intel failures in their runtimes' own wording", () => {
+    expect(matchFatalPattern("torch.OutOfMemoryError: HIP out of memory. Tried to allocate 2.00 GiB.")).toBe("GPU out of memory");
+    expect(matchFatalPattern("torch.OutOfMemoryError: XPU out of memory. Tried to allocate 2.00 GiB.")).toBe("GPU out of memory");
+    expect(matchFatalPattern("hipErrorNoBinaryForGpu: Unable to find code object for all current devices!")).toBe("vLLM build has no kernels for this GPU");
+    expect(matchFatalPattern("RuntimeError: HIP error: invalid device ordinal")).toBe("Invalid GPU device index");
+    expect(matchFatalPattern("RuntimeError: UR_RESULT_ERROR_DEVICE_LOST")).toBe("GPU runtime error");
+  });
+});
+
+describe("perCardSizing", () => {
+  const installation = { specifier: "qwen3.8-27b-vllm", estCapacity: 42, kvCacheCapacity: 16 };
+  const sizing = { weightGb: 26, minKvCacheGb: 16, maxContextLength: 262144, attentionHeads: 24, kvHeads: 4 };
+
+  test("leaves a single-card installation as the scheduler sized it", () => {
+    expect(perCardSizing(installation, sizing, 1)).toEqual({ weightGb: 26, kvCacheGb: 16 });
+  });
+
+  test("gives each card its share of weights and cache", () => {
+    expect(perCardSizing(installation, sizing, 2)).toEqual({ weightGb: 13, kvCacheGb: 8 });
+  });
+
+  test("keeps one kv head's worth of cache per card once the heads run out", () => {
+    const replicated = { ...installation, estCapacity: 58 };
+    expect(perCardSizing(replicated, sizing, 8)).toEqual({ weightGb: 3.25, kvCacheGb: 4 });
+  });
+
+  test("leaves the weights the engine keeps in host memory off the cards", () => {
+    expect(perCardSizing(installation, { ...sizing, hostWeightGb: 6 }, 2)).toEqual({ weightGb: 10, kvCacheGb: 8 });
+  });
+
+  test("derives the weights from the scheduler's figure for a legacy entry without sizing", () => {
+    expect(perCardSizing(installation, undefined, 1)).toEqual({ weightGb: 26, kvCacheGb: 16 });
+  });
+
+  test("refuses a split the model's heads do not allow", () => {
+    expect(() => perCardSizing(installation, sizing, 3)).toThrow("qwen3.8-27b-vllm cannot run tensor parallel across 3 cards");
+    expect(() => perCardSizing(installation, undefined, 2)).toThrow("cannot run tensor parallel across 2 cards");
+  });
+});
+
+describe("members of a group served across nodes", () => {
+  const group = (stages: (GroupStage | null)[]) => ({
+    id: "group-1", rank: 1, size: 2, parallelism: "tensor" as const, rendezvousPort: 29500, generation: 1,
+    addresses: [{ subnet: "192.168.100.0/24", address: "192.168.100.253" }],
+    masterAddress: "192.168.100.254",
+    masterHost: { machineName: "asus-7", address: null as string | null },
+    members: stages.map((stage, rank) => ({ rank, stage })),
+  });
+  const lastState = (id: string) => stateWrites.filter(([written]) => written === id).at(-1);
+
+  const splittable = { weightGb: 12, minKvCacheGb: 4, maxContextLength: 8192, attentionHeads: 24, kvHeads: 4 };
+
+  beforeEach(() => {
+    stateWrites.length = 0;
+    mockLocalStates.clear();
+    mockResolveEntry.mockImplementation((specifier) => Promise.resolve(catalogEntry(specifier, { sizing: splittable })));
+  });
+
+  test("downloads and admits a member, then holds it until the other machines are admitted too, while a single installation starts", async () => {
+    const member = { ...makeInstallation("waiting-member"), group: group([null, null]) };
+    const single = makeInstallation("single-model");
+    const ops = createMockOps({ checkHealth: mock(() => Promise.resolve(true)) });
+    await syncSettled([member, single], ops);
+    expect((ops.start as ReturnType<typeof mock>).mock.calls.map(([id]) => id)).toEqual([single.id]);
+    expect(stateWrites.find(([id]) => id === member.id)?.[2]?.groupStage).toBe("preparing");
+    expect(lastState(member.id)).toEqual([member.id, "installing", { statusMessage: "Waiting for the other machines of its group", groupStage: "admitted", groupGeneration: 1 }]);
+  });
+
+  test("copies a member's model from rank 0's machine over the coupling, and says so", async () => {
+    const member = { ...makeInstallation("copying-member"), group: { ...group([null, null]), masterHost: { machineName: "asus-7", address: "192.168.100.1" } } };
+    downloadModelSpy.mockClear();
+    await syncSettled([member], createMockOps({ checkHealth: mock(() => Promise.resolve(true)) }));
+    expect(downloadModelSpy.mock.calls[0]![3]).toEqual({ source: expect.objectContaining({ name: "asus-7" }) });
+    expect(stateWrites.find(([id, state]) => id === member.id && state === "downloading")?.[2]?.statusMessage).toBe("Copying from asus-7");
+  });
+
+  test("fails a member whose coupling address something else on its network already holds", async () => {
+    mockAddressInUse.mockImplementationOnce(() => Promise.resolve(true));
+    const member = { ...makeInstallation("crowded-member"), group: group([null, null]) };
+    const ops = createMockOps({ checkHealth: mock(() => Promise.resolve(true)) });
+    await syncSettled([member], ops);
+    expect(lastState(member.id)?.[1]).toBe("failed");
+    expect(lastState(member.id)?.[2]).toMatchObject({ errorMessage: "Coupling address 192.168.100.253 is already in use on its network", groupStage: "failed" });
+  });
+
+  test("starts a member with its group once every member is admitted or already running, and counts a headless rank up while it runs", async () => {
+    const member = { ...makeInstallation("ready-member"), group: group(["running", "admitted"]) };
+    const ops = createMockOps({ checkHealth: mock(() => Promise.resolve(false)), isAlive: mock(() => Promise.resolve(true)) });
+    await syncSettled([member], ops);
+    const [, config] = (ops.start as ReturnType<typeof mock>).mock.calls[0]!;
+    expect(config.group).toEqual({
+      kind: "member", size: 2, rank: 1, masterAddr: "192.168.100.254", masterPort: 29500,
+      paths: [{ subnet: "192.168.100.0/24", address: "192.168.100.253", interface: "enp1s0f0np0", rdmaDevice: "rocep1s0f0" }],
+    });
+    expect(config.kvCacheBytes).toBe("2g");
+    expect(lastState(member.id)?.[1]).toBe("ready");
+    expect(lastState(member.id)?.[2]?.groupStage).toBe("running");
+  });
+
+  test("stops a running member once its group moved on to the next attempt, and starts it for that attempt", async () => {
+    const member = { ...makeInstallation("restarted-member"), group: { ...group(["admitted", "admitted"]), generation: 2 } };
+    mockLocalStates.set(member.id, { lifecycleState: "ready", groupGeneration: 1 });
+    const ops = createMockOps({ listRunning: mock(() => Promise.resolve([member.id])), isAlive: mock(() => Promise.resolve(true)) });
+    await syncSettled([member], ops);
+    expect(ops.stop).toHaveBeenCalledWith(member.id);
+    expect(ops.start).toHaveBeenCalled();
+    expect(lastState(member.id)?.[2]).toMatchObject({ groupStage: "running", groupGeneration: 2 });
+  });
+
+  test("stops a running member whose group failed its current attempt, and fails it with the group", async () => {
+    const member = { ...makeInstallation("abandoned-member"), group: group(["failed", "running"]) };
+    mockLocalStates.set(member.id, { lifecycleState: "ready", groupGeneration: 1 });
+    const ops = createMockOps({ listRunning: mock(() => Promise.resolve([member.id])) });
+    await syncSettled([member], ops);
+    expect(ops.stop).toHaveBeenCalledWith(member.id);
+    expect(ops.start).not.toHaveBeenCalled();
+    expect(lastState(member.id)).toEqual([member.id, "failed", {
+      errorMessage: "Stopped, another machine of its group failed",
+      statusMessage: "Stopped, another machine of its group failed",
+      groupStage: "failed",
+      groupGeneration: 1,
+    }]);
+  });
+
+  test("stops and fails a running member as soon as its coupled port loses its link, naming the subnet", async () => {
+    const member = { ...makeInstallation("unplugged-member"), group: group(["running", "running"]) };
+    mockLocalStates.set(member.id, { lifecycleState: "ready", groupGeneration: 1 });
+    mockInterconnect = [couplingPort(false)];
+    try {
+      const ops = createMockOps({ listRunning: mock(() => Promise.resolve([member.id])) });
+      await syncSettled([member], ops);
+      expect(ops.stop).toHaveBeenCalledWith(member.id);
+      expect(ops.start).not.toHaveBeenCalled();
+      expect(lastState(member.id)).toEqual([member.id, "failed", {
+        errorMessage: "Lost the coupling on 192.168.100.0/24",
+        statusMessage: "Lost the coupling on 192.168.100.0/24",
+        groupStage: "failed",
+        groupGeneration: 1,
+      }]);
+    } finally {
+      mockInterconnect = [couplingPort(true)];
+    }
+  });
+
+  test("fails a member that exited while its group counts it running, naming the host memory budget, rather than launching it alone", async () => {
+    const member = { ...makeInstallation("exited-member"), group: group(["running", "running"]) };
+    mockLocalStates.set(member.id, { lifecycleState: "ready", groupGeneration: 1 });
+    const ops = createMockOps({ wasOomKilled: mock(() => Promise.resolve(true)) });
+    await syncSettled([member], ops);
+    expect(ops.start).not.toHaveBeenCalled();
+    expect(ops.stop).toHaveBeenCalledWith(member.id);
+    expect(lastState(member.id)?.[1]).toBe("failed");
+    expect(lastState(member.id)?.[2]).toMatchObject({ errorMessage: "Stopped, over its host memory budget", groupStage: "failed", groupGeneration: 1 });
+  });
+
+  test("tries a failed member again once its group moved on to the next attempt, but not before", async () => {
+    const failedMember = (generation: number) => ({ ...makeInstallation("failed-member"), group: { ...group(["admitted", "admitted"]), generation } });
+    const stillFailed = failedMember(1);
+    mockLocalStates.set(stillFailed.id, { lifecycleState: "failed", groupGeneration: 1 });
+    const retried = failedMember(2);
+    mockLocalStates.set(retried.id, { lifecycleState: "failed", groupGeneration: 1 });
+    const ops = createMockOps({ checkHealth: mock(() => Promise.resolve(false)), isAlive: mock(() => Promise.resolve(true)) });
+    await syncSettled([stillFailed, retried], ops);
+    expect((ops.start as ReturnType<typeof mock>).mock.calls.map(([id]) => id)).toEqual([retried.id]);
+  });
+});
+
+describe("enforcing the charge", () => {
+  const sizing = { weightGb: 12, minKvCacheGb: 4, maxContextLength: 8192 };
+  const startConfig = (ops: VllmOps) => (ops.start as ReturnType<typeof mock>).mock.calls[0]![1];
+  const starting = () => createMockOps({ checkHealth: mock(() => Promise.resolve(true)) });
+
+  beforeEach(() => {
+    stateWrites.length = 0;
+    mockLocalStates.clear();
+  });
+
+  test("opens the window the row is charged and limits host memory to its host part plus margin", async () => {
+    mockResolveEntry.mockImplementation((specifier) => Promise.resolve(catalogEntry(specifier, { sizing })));
+    const ops = starting();
+    await syncSettled([{ ...makeInstallation("charged-model"), estCapacity: 18, hostCapacity: 2 }], ops);
+    expect(startConfig(ops).gpuMemoryUtilization).toBeCloseTo(18 / (24 * 1.073741824), 4);
+    expect(startConfig(ops).hostMemoryLimitBytes).toBe(2.2e9);
+  });
+
+  test("gives the limit room for loading the largest file on disk", async () => {
+    mockResolveEntry.mockImplementation((specifier) => Promise.resolve(catalogEntry(specifier, { sizing })));
+    largestWeightFileSpy.mockResolvedValueOnce(4e8);
+    const ops = starting();
+    await syncSettled([{ ...makeInstallation("sharded-model"), estCapacity: 18, hostCapacity: 2 }], ops);
+    expect(startConfig(ops).hostMemoryLimitBytes).toBe(3.2e9);
+  });
+
+  test("reserves for loading only what the catalog charges, as the scheduler does, however large a file on disk", async () => {
+    mockResolveEntry.mockImplementation((specifier) => Promise.resolve(catalogEntry(specifier, { sizing })));
+    largestWeightFileSpy.mockResolvedValueOnce(1e12);
+    const placed = starting();
+    await syncSettled([{ ...makeInstallation("host-table-model"), hostCapacity: 2 }], placed);
+    expect(placed.start).toHaveBeenCalled();
+    expect(startConfig(placed).hostMemoryLimitBytes).toBeGreaterThan(2.5e12);
+
+    mockResolveEntry.mockImplementation((specifier) => Promise.resolve(catalogEntry(specifier, { sizing: { ...sizing, largestFileGb: 1000 } })));
+    const tooBig = starting();
+    await syncSettled([{ ...makeInstallation("huge-shard-model"), hostCapacity: 2 }], tooBig);
+    expect(tooBig.start).not.toHaveBeenCalled();
+  });
+
+  test("runs as many sequences at once as the row says", async () => {
+    mockResolveEntry.mockImplementation((specifier) => Promise.resolve(catalogEntry(specifier, { sizing })));
+    const ops = starting();
+    await syncSettled([{ ...makeInstallation("capped-model"), hostCapacity: 2, maxNumSeqs: 48 }], ops);
+    const args = startConfig(ops).extraArgs as string[];
+    expect(args.slice(args.indexOf("--max-num-seqs"), args.indexOf("--max-num-seqs") + 2)).toEqual(["--max-num-seqs", "48"]);
+  });
+
+  test("never limits host memory below 1 GiB", async () => {
+    mockResolveEntry.mockImplementation((specifier) => Promise.resolve(catalogEntry(specifier, { sizing })));
+    const ops = starting();
+    await syncSettled([{ ...makeInstallation("tiny-model"), hostCapacity: 0.1 }], ops);
+    expect(startConfig(ops).hostMemoryLimitBytes).toBe(2 ** 30);
+  });
+
+  test("falls back to the fitted window and no limit for a row the scheduler has not charged, or one of the deprecated format", async () => {
+    mockResolveEntry.mockImplementation((specifier) => Promise.resolve(catalogEntry(specifier, { sizing })));
+    const uncharged = starting();
+    await syncSettled([makeInstallation("uncharged-model")], uncharged);
+    expect(startConfig(uncharged).hostMemoryLimitBytes).toBeUndefined();
+    expect(startConfig(uncharged).gpuMemoryUtilization).toBeCloseTo(computeGpuUtilization(
+      { specifier: "uncharged-model", gpuGb: fittedGpuGb(12, 4) },
+      { gpus: [nvidiaCard(24576)], gpuCount: 1, systemRamMb: 131072, detectedCapacityGb: 24, physicalCapacityGb: 24 },
+    )!, 4);
+
+    mockResolveEntry.mockImplementation((specifier) => Promise.resolve(catalogEntry(specifier)));
+    const legacy = starting();
+    await syncSettled([{ ...makeInstallation("legacy-model"), hostCapacity: 0 }], legacy);
+    expect(startConfig(legacy).hostMemoryLimitBytes).toBeUndefined();
+  });
+
+  test("waits with the installation still installing while the node does not have its memory free", async () => {
+    mockResolveEntry.mockImplementation((specifier) => Promise.resolve(catalogEntry(specifier, { sizing })));
+    const ops = starting();
+    await syncSettled([{ ...makeInstallation("huge-model"), hostCapacity: 1e9 }], ops);
+    expect(ops.start).not.toHaveBeenCalled();
+    expect(stateWrites.some(([, state]) => state === "failed")).toBe(false);
+    const [, state, update] = stateWrites.at(-1)!;
+    expect(state).toBe("installing");
+    expect(update?.statusMessage).toStartWith("Waiting for memory: needs 1000000000.0 GB");
+  });
+
+  test("retries a waiting start on the next sync without downloading again", async () => {
+    mockResolveEntry.mockImplementation((specifier) => Promise.resolve(catalogEntry(specifier, { sizing })));
+    mockResolveEntry.mockImplementationOnce((specifier) => Promise.resolve(catalogEntry(specifier, { sizing: { ...sizing, largestFileGb: 1000 } })));
+    const installation = { ...makeInstallation("queued-model"), hostCapacity: 2 };
+    downloadModelSpy.mockClear();
+    const waiting = starting();
+    await syncSettled([installation], waiting);
+    expect(waiting.start).not.toHaveBeenCalled();
+
+    const ops = starting();
+    await syncSettled([installation], ops);
+    expect(ops.start).toHaveBeenCalled();
+    expect(downloadModelSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test("fails a start that cannot fit next to the installations already running on the node", async () => {
+    mockResolveEntry.mockImplementation((specifier) => Promise.resolve(catalogEntry(specifier, { sizing })));
+    mockHostMemoryGb = 100;
+    const neighbour = { ...makeInstallation("neighbour-model"), hostCapacity: 90 };
+    mockLocalStates.set(neighbour.id, { lifecycleState: "ready" });
+    const ops = createMockOps({ listRunning: mock(() => Promise.resolve([neighbour.id])) });
+    try {
+      await syncSettled([neighbour, { ...makeInstallation("crowded-model"), hostCapacity: 20 }], ops);
+    } finally {
+      mockHostMemoryGb = undefined;
+    }
+    expect(ops.start).not.toHaveBeenCalled();
+    expect(stateWrites.find(([, state]) => state === "failed")?.[2]?.errorMessage).toBe(
+      "Does not fit next to the installations running here: needs 20.0 GB, at most 10.0 GB can be free",
+    );
+  });
+
+  test("names going over the host memory budget as the reason an installation stopped", async () => {
+    const id = crypto.randomUUID();
+    const ops = createMockOps({
+      listRunning: mock(() => Promise.resolve([id])),
+      isAlive: mock(() => Promise.resolve(false)),
+      wasOomKilled: mock(() => Promise.resolve(true)),
+    });
+    mockLocalStates.set(id, { lifecycleState: "installing" });
+    await syncSettled([makeInstallation("oom-model", id)], ops);
+    const failedWrite = stateWrites.find(([, state]) => state === "failed");
+    expect(failedWrite![2]?.errorMessage).toBe("Stopped, over its host memory budget");
+  });
+
+  test("warns from 90% of the limit, and not without one", () => {
+    expect(hostUseMessage({ usedBytes: 9.1e9, limitBytes: 10e9 })).toBe("Using 9.1 of its 10.0 GB host memory budget");
+    expect(hostUseMessage({ usedBytes: 8.9e9, limitBytes: 10e9 })).toBeUndefined();
+    expect(hostUseMessage({ usedBytes: 9.1e9 })).toBeUndefined();
+  });
+
+  test("reports a running installation close to its budget, and clears the warning once it is not", async () => {
+    const id = crypto.randomUUID();
+    const near = createMockOps({
+      listRunning: mock(() => Promise.resolve([id])),
+      memoryUse: mock(() => Promise.resolve({ usedBytes: 9.5e9, limitBytes: 10e9 })),
+    });
+    mockLocalStates.set(id, { lifecycleState: "ready" });
+    await syncSettled([makeInstallation("busy-model", id)], near);
+    expect(stateWrites.find(([, state]) => state === "ready")?.[2]?.statusMessage).toBe("Using 9.5 of its 10.0 GB host memory budget");
+
+    stateWrites.length = 0;
+    mockLocalStates.set(id, { lifecycleState: "ready", statusMessage: "Using 9.5 of its 10.0 GB host memory budget" });
+    const calm = createMockOps({
+      listRunning: mock(() => Promise.resolve([id])),
+      memoryUse: mock(() => Promise.resolve({ usedBytes: 5e9, limitBytes: 10e9 })),
+    });
+    await syncSettled([makeInstallation("busy-model", id)], calm);
+    expect(stateWrites.find(([, state]) => state === "ready")?.[2]?.statusMessage).toBe("vLLM server healthy");
   });
 });

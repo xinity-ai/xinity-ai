@@ -37,7 +37,7 @@ export function createMediaStore(s3: GatewayConfig["s3"]): MediaStore | null {
 
 type ResolvedImage = { mimeType: string; bytes: Uint8Array<ArrayBuffer> };
 
-const MAX_MEDIA_BYTES = 40 * 1024 * 1024;
+const MAX_MEDIA_BYTES = config.maxMediaMb * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 10_000;
 
 const MEDIA_TOO_LARGE = "media_too_large";
@@ -175,11 +175,32 @@ function parseDataUri(url: string): ResolvedImage | null {
   // data:[<mediatype>][;base64],<data>
   const [, mimeType, data] = url.match(/^data:([^;,]+)(?:;base64)?,(.+)$/s) ?? [];
   if (!mimeType || !data) return null;
-  const bytes = new Uint8Array(Buffer.from(data, "base64"));
-  if (bytes.byteLength > MAX_MEDIA_BYTES) {
-    throw mediaTooLargeError("Image", bytes.byteLength);
+  return { mimeType, bytes: decodeBase64Media("Image", data) };
+}
+
+function decodeBase64Media(kind: "Image" | "Audio", data: string): Uint8Array<ArrayBuffer> {
+  const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+  const decodedSize = Math.floor((data.length * 3) / 4) - padding;
+  if (decodedSize > MAX_MEDIA_BYTES) {
+    throw mediaTooLargeError(kind, decodedSize);
   }
-  return { mimeType, bytes };
+  return new Uint8Array(Buffer.from(data, "base64"));
+}
+
+async function readImageBody(res: Response): Promise<Uint8Array<ArrayBuffer>> {
+  if (!res.body) {
+    return new Uint8Array();
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of res.body) {
+    size += chunk.byteLength;
+    if (size > MAX_MEDIA_BYTES) {
+      throw mediaTooLargeError("Image", size);
+    }
+    chunks.push(chunk);
+  }
+  return new Uint8Array(Buffer.concat(chunks, size));
 }
 
 /** Fetch an external URL and return its bytes and mime type. */
@@ -196,12 +217,7 @@ async function fetchExternalImage(url: string): Promise<ResolvedImage | null> {
       throw mediaTooLargeError("Image", declaredSize);
     }
 
-    const buffer = await res.arrayBuffer();
-    if (buffer.byteLength > MAX_MEDIA_BYTES) {
-      throw mediaTooLargeError("Image", buffer.byteLength);
-    }
-
-    return { mimeType, bytes: new Uint8Array(buffer) };
+    return { mimeType, bytes: await readImageBody(res) };
   } catch (err) {
     if (isMediaTooLarge(err)) {
       throw err;
@@ -240,7 +256,7 @@ async function processImage(
 
   const originalUrl = isDataUri ? null : imageUrl;
   const dbUrl = await storeMedia(bytes, mimeType, originalUrl, orgId, mediaStore);
-  return { dataUri, dbUrl: dbUrl ?? originalUrl };
+  return { dataUri, dbUrl: dbUrl ?? originalUrl ?? unstoredMediaRef(bytes) };
 }
 
 async function processAudio(
@@ -255,10 +271,7 @@ async function processAudio(
       `Audio format ${declaredFormat || "unknown"} is not supported. Supported: ${Object.keys(STORABLE_AUDIO_TYPES).join(", ")}`,
     );
   }
-  const bytes = new Uint8Array(Buffer.from(data, "base64"));
-  if (bytes.byteLength > MAX_MEDIA_BYTES) {
-    throw mediaTooLargeError("Audio", bytes.byteLength);
-  }
+  const bytes = decodeBase64Media("Audio", data);
   if (sniffAudioFormat(bytes) !== declaredFormat) {
     throw mediaPartInvalidError(`Audio data is not valid ${declaredFormat}`);
   }
@@ -266,10 +279,14 @@ async function processAudio(
     return null;
   }
   const mimeType: StorableAudioType = STORABLE_AUDIO_TYPES[declaredFormat];
-  return storeMedia(bytes, mimeType, null, orgId, mediaStore);
+  return await storeMedia(bytes, mimeType, null, orgId, mediaStore) ?? unstoredMediaRef(bytes);
 }
 
-async function storeMedia(
+function unstoredMediaRef(bytes: Uint8Array): string {
+  return formatMediaRef(bytesDigest(bytes));
+}
+
+export async function storeMedia(
   bytes: Uint8Array<ArrayBuffer>,
   mimeType: string,
   originalUrl: string | null,

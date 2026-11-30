@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { invalidateAll } from "$app/navigation";
+  import { refreshAll } from "$app/navigation";
   import { organization } from "$lib/auth";
   import type { PageData } from "./$types";
   import InviteSection from "./InviteSection.svelte";
+  import UnverifiedEmailNotice from "./UnverifiedEmailNotice.svelte";
 
   // shadcn components
   import { Button } from "$lib/components/ui/button";
@@ -19,7 +20,7 @@
   async function switchOrganization(orgId: string) {
     const result = await organization.setActive({ organizationId: orgId });
     if (result.data) {
-      invalidateAll();
+      refreshAll();
     }
   }
 </script>
@@ -53,6 +54,10 @@
       </Tooltip.Root>
     </Tooltip.Provider>
   </div>
+
+  {#if !data.user.emailVerified}
+    <UnverifiedEmailNotice email={data.user.email} mailConfigured={data.mailConfigured} isInstanceAdmin={data.isInstanceAdmin} />
+  {/if}
 
   {#if data.organizations && data.organizations.length > 0}
     <div class="grid gap-6 compact:gap-3 md:grid-cols-2 lg:grid-cols-3">

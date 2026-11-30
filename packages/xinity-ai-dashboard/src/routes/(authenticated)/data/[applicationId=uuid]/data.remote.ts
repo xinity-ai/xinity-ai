@@ -1,7 +1,9 @@
 import { command, getRequestEvent, query } from '$app/server';
-import { auth } from '$lib/server/auth-server';
+import { requireSession } from '$lib/server/lib/auth/session';
 import { getDB } from '$lib/server/db';
-import { callMatchesSearch, legacyMatchesSearch, resolveCallMessages, searchPattern } from "$lib/server/lib/calls/call-messages";
+import { callMatchesSearch, legacyMatchesSearch, resolveCallMessages } from "$lib/server/lib/calls/call-messages";
+import { resolveCallImages, type CallImages } from "$lib/server/lib/calls/call-images";
+import { searchPattern } from "$lib/server/lib/search-pattern";
 import { resolveReactionSummaries, resolveUserRatings } from "$lib/server/lib/calls/call-ratings";
 import { apiCallRouter } from '$lib/server/orpc/procedures/api-call.procedure';
 import { assertOrgPermission, type PermissionSpec } from '$lib/server/lib/auth/permissions';
@@ -11,13 +13,8 @@ import { error } from '@sveltejs/kit';
 import { apiCallT, aiApiKeyT, inferenceCallT, inferenceCallRatingT, sql, unionAll, type ApiCallInputMessage, type AiApiKey, type PgColumn, and, inArray } from 'common-db';
 import z from 'zod';
 
-async function getSession() {
-  const { locals, } = getRequestEvent();
-  const session = await auth.api.getSession({ headers: locals.request.headers });
-  if (!session) {
-    throw error(401, "Not logged in")
-  }
-  return session;
+function getSession() {
+  return requireSession(getRequestEvent().locals.request.headers);
 }
 
 async function assertPermission(organizationId: string, permissions: PermissionSpec) {
@@ -151,6 +148,7 @@ export type DataViewCall = {
   metadata: Record<string, unknown> | null;
   inputMessages: ApiCallInputMessage[];
   outputMessage: ApiCallInputMessage | null;
+  image: CallImages | null;
 };
 
 export const getApiCalls = query(apiCallFilters, async ({ applicationId, apiKeyId, sortOption, metadataKey, metadataValue, searchQuery, limit = 50, offset = 0 }) => {
@@ -218,7 +216,7 @@ function unionOrderBy(sortOption: ApiCallSortOption) {
   return sql`created_at DESC`;
 }
 
-type PagedCall = Omit<DataViewCall, "inputMessages" | "outputMessage">;
+type PagedCall = Omit<DataViewCall, "inputMessages" | "outputMessage" | "image">;
 
 /** Two lookups for the page rather than one per row: legacy rows carry their messages inline,
  * inference rows reference them. */
@@ -226,7 +224,7 @@ async function attachMessages(page: PagedCall[]): Promise<DataViewCall[]> {
   const legacyIds = page.filter((call) => call.source === "legacy").map((call) => call.id);
   const inferenceIds = page.filter((call) => call.source === "inference").map((call) => call.id);
 
-  const [legacyRows, resolved] = await Promise.all([
+  const [legacyRows, resolved, images] = await Promise.all([
     legacyIds.length === 0
       ? []
       : getDB()
@@ -234,6 +232,7 @@ async function attachMessages(page: PagedCall[]): Promise<DataViewCall[]> {
         .from(apiCallT)
         .where(inArray(apiCallT.id, legacyIds)),
     resolveCallMessages(inferenceIds),
+    resolveCallImages(inferenceIds),
   ]);
 
   const legacyMessages = new Map(legacyRows.map((row) => [row.id, row]));
@@ -242,10 +241,12 @@ async function attachMessages(page: PagedCall[]): Promise<DataViewCall[]> {
     const own = call.source === "legacy"
       ? legacyMessages.get(call.id)
       : resolved.get(call.id);
+    const image = images.get(call.id) ?? null;
     return {
       ...call,
       inputMessages: own?.inputMessages ?? [],
-      outputMessage: own?.outputMessage ?? { role: "assistant", content: "" },
+      outputMessage: own?.outputMessage ?? (image ? null : { role: "assistant", content: "" }),
+      image,
     } as DataViewCall;
   });
 }
@@ -323,6 +324,7 @@ export const upsertApiCallResponse = command(z.object({
     excludedMessages: z.number().int().array().optional(),
     inputExclusions: z.object({
       messageIndex: z.number().int(),
+      partIndex: z.number().int().optional(),
       start: z.number().int(),
       end: z.number().int(),
     }).array().optional(),
@@ -335,7 +337,7 @@ export const upsertApiCallResponse = command(z.object({
   await assertPermission(session.activeOrganizationId, { callRating: ["create", "update"] });
 
   if (!await callIsWritable(apiCallId, session.activeOrganizationId)) {
-    error(404, { message: "The call was not found" });
+    error(404, "The call was not found");
   }
 
   const { response, ...rest } = payload;
@@ -362,7 +364,7 @@ export const deleteApiCall = command(z.object({ apiCallId: z.uuid() }), async ({
       throw err;
     });
   if (deleted === 0) {
-    error(404, { message: "The call was not found" });
+    error(404, "The call was not found");
   }
 
   return { success: true };

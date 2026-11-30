@@ -1,0 +1,267 @@
+# yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
+#
+# Qwen3's retrieval line: three embedding sizes and a reranker, all Qwen3 decoders run
+# as pooling models. Unlike the BERT-class encoders they keep a real KV cost per token
+# and a 32K window.
+
+models:
+  qwen3-embedding-0.6b-vllm: &qwen3-emb
+    name: Qwen3 Embedding 0.6B
+    description: |
+      The small Qwen3 embedding model: cheap to run, fast enough for bulk ingest, and
+      good enough for everyday retrieval and semantic search.
+
+      Its 32K window means whole documents can be embedded without chunking in many
+      pipelines, which is unusual at this size. Step up to the 4B or 8B entry when
+      retrieval quality matters more than throughput.
+
+      Queries take an instruction, documents do not. Qwen's format is
+      `Instruct: {task description}\nQuery:{query}`, for example
+      `Instruct: Given a web search query, retrieve relevant passages that answer the
+      query\nQuery:...`. Embed documents as plain text. The instruction is what adapts
+      the model to a task, so keep it identical between indexing runs and queries.
+    url: https://huggingface.co/Qwen/Qwen3-Embedding-0.6B
+    license: apache-2.0
+    createdAt: 2025-06-03
+    registeredAt: 2026-08-18
+    engine: vllm
+    engineSpecifier: Qwen/Qwen3-Embedding-0.6B
+    sizing:
+      # 28 layers, 8 kv heads, head_dim 128 -> 2 * 28 * 8 * 128 * 2
+      kvBytesPerToken: 114688
+      attentionHeads: 16
+      kvHeads: 8
+      maxContextLength: 32768
+      weightGb: 1.20  # measured resident, 1.12 GiB
+      layers: 28
+      attentionLayers: 28
+      nonLayerWeightGb: 0.31
+      weightBits: 16
+    type: embedding
+    family: Qwen3 Embedding
+    tags: []
+    engineVersions:
+      min: "0.19.2"
+
+  qwen3-embedding-4b-vllm:
+    <<: *qwen3-emb
+    name: Qwen3 Embedding 4B
+    description: |
+      The middle Qwen3 embedding model. Clearly better retrieval than the 0.6B at a
+      fraction of the 8B's footprint, which makes it the reasonable default for a
+      general pipeline.
+    url: https://huggingface.co/Qwen/Qwen3-Embedding-4B
+    engineSpecifier: Qwen/Qwen3-Embedding-4B
+    sizing: &qwen3-emb-large-kv
+      # 36 layers, 8 kv heads, head_dim 128 -> 2 * 36 * 8 * 128 * 2
+      kvBytesPerToken: 147456
+      attentionHeads: 32
+      kvHeads: 8
+      maxContextLength: 32768
+      weightGb: 8.12  # measured resident, 7.56 GiB
+      layers: 36
+      attentionLayers: 36
+      nonLayerWeightGb: 0.78
+      weightBits: 16
+    engineArgs: &qwen3-emb-cap
+      # config.json allows 40960 but Qwen document 32K, and left alone vLLM sizes its
+      # cache for the larger figure and then refuses to start against the smaller floor
+      # this entry declares.
+      - --max-model-len
+      - "32768"
+
+  qwen3-embedding-8b-vllm:
+    <<: *qwen3-emb
+    name: Qwen3 Embedding 8B
+    description: |
+      The largest Qwen3 embedding model and the best retrieval quality in the family.
+      Worth it where a missed document costs more than the extra memory and latency;
+      otherwise the 4B is the better trade.
+    url: https://huggingface.co/Qwen/Qwen3-Embedding-8B
+    engineSpecifier: Qwen/Qwen3-Embedding-8B
+    engineArgs: *qwen3-emb-cap
+    sizing:
+      <<: *qwen3-emb-large-kv
+      weightGb: 15.15  # measured resident, 14.11 GiB
+      nonLayerWeightGb: 1.24
+
+  qwen3-reranker-0.6b-vllm:
+    <<: *qwen3-emb
+    name: Qwen3 Reranker 0.6B
+    description: |
+      The reranker for this family. It reads a query and a candidate document together
+      and scores the match, which is the second stage after an embedding search has
+      narrowed the field.
+
+      Multilingual, and cheap enough to rerank a healthy candidate list per query.
+
+      Like the embedding models it is instruction-conditioned: it judges relevance
+      against a stated task rather than in the abstract, and scores bunch together
+      without one. Supply the task description with the query when the pipeline allows
+      it, and keep it the same one used at retrieval time.
+    url: https://huggingface.co/Qwen/Qwen3-Reranker-0.6B
+    engineSpecifier: Qwen/Qwen3-Reranker-0.6B
+    type: rerank
+    engineArgs: *qwen3-emb-cap
+    sizing:
+      # Same geometry as the 0.6B embedding model.
+      kvBytesPerToken: 114688
+      attentionHeads: 16
+      kvHeads: 8
+      maxContextLength: 32768
+      weightGb: 1.20  # measured resident, 1.12 GiB
+      layers: 28
+      attentionLayers: 28
+      nonLayerWeightGb: 0.31
+      weightBits: 16
+
+  qwen3-embedding-0.6b-ollama: &q3e-06b-ollama
+    name: Qwen3 Embedding 0.6B (Ollama)
+    description: |
+      The same Qwen3 Embedding 0.6B as the vLLM entry, served by Ollama from the library
+      GGUF. 1024-dimension vectors over a 32K window, which is unusually long for an
+      embedder and means most documents need no chunking at all.
+
+      This entry is the 8-bit build that Ollama serves by default. The fp16 entry is the
+      same model at full precision for about twice the memory.
+    url: https://ollama.com/library/qwen3-embedding
+    license: apache-2.0
+    createdAt: 2025-06-03
+    registeredAt: 2026-09-26
+    engine: ollama
+    engineSpecifier: qwen3-embedding:0.6b
+    variantOf: qwen3-embedding-0.6b-vllm
+    sizing: &q3e-06b-ollama-kv
+      # 28 layers, 8 kv heads, head_dim 128 -> 2 * 28 * 8 * 128 * 2.
+      kvBytesPerToken: 114688
+      maxContextLength: 32768
+      weightGb: 0.64
+      weightBits: 8
+    type: embedding
+    family: Qwen3 Embedding
+    tags: []
+    engineVersions:
+      min: "0.33.1"
+
+  qwen3-embedding-0.6b-fp16-ollama:
+    <<: *q3e-06b-ollama
+    name: Qwen3 Embedding 0.6B FP16 (Ollama)
+    description: |
+      Qwen3 Embedding 0.6B at full precision under Ollama, about twice the memory of the
+      default 8-bit entry for the same 1024-dimension vectors and 32K window.
+
+      Take this when an index has to match the vLLM entry's vectors as closely as
+      possible. Take the 8-bit entry when footprint matters more.
+    engineSpecifier: qwen3-embedding:0.6b-fp16
+    sizing:
+      <<: *q3e-06b-ollama-kv
+      weightGb: 1.2
+      weightBits: 16
+
+  qwen3-embedding-4b-ollama: &q3e-4b-ollama
+    name: Qwen3 Embedding 4B (Ollama)
+    description: |
+      The same Qwen3 Embedding 4B as the vLLM entry, served by Ollama from the library
+      GGUF. 2560-dimension vectors over a 32K window, a real step up in retrieval quality
+      from the 0.6B at several times the memory.
+
+      This entry is the 4-bit build Ollama serves by default. The q8 entry roughly doubles
+      the footprint and the fp16 entry doubles it again, matching the vLLM entry's
+      precision.
+    url: https://ollama.com/library/qwen3-embedding
+    license: apache-2.0
+    createdAt: 2025-06-03
+    registeredAt: 2026-09-26
+    engine: ollama
+    engineSpecifier: qwen3-embedding:4b
+    variantOf: qwen3-embedding-4b-vllm
+    sizing: &q3e-4b-ollama-kv
+      # 36 layers, 8 kv heads, head_dim 128 -> 2 * 36 * 8 * 128 * 2.
+      # The GGUF advertises 40960; held to the 32K Qwen document and the vLLM entry serves.
+      kvBytesPerToken: 147456
+      maxContextLength: 32768
+      weightGb: 2.5
+      weightBits: 4
+    type: embedding
+    family: Qwen3 Embedding
+    tags: []
+    engineVersions:
+      min: "0.33.1"
+
+  qwen3-embedding-4b-q8-ollama:
+    <<: *q3e-4b-ollama
+    name: Qwen3 Embedding 4B Q8 (Ollama)
+    description: |
+      Qwen3 Embedding 4B in an 8-bit build, between the default 4-bit entry and fp16 on
+      both footprint and fidelity, with the same 2560-dimension vectors and 32K window.
+    engineSpecifier: qwen3-embedding:4b-q8_0
+    sizing:
+      <<: *q3e-4b-ollama-kv
+      weightGb: 4.28
+      weightBits: 8
+
+  qwen3-embedding-4b-fp16-ollama:
+    <<: *q3e-4b-ollama
+    name: Qwen3 Embedding 4B FP16 (Ollama)
+    description: |
+      Qwen3 Embedding 4B at full precision under Ollama, the closest match to the vLLM
+      entry's vectors and the one to pick when an index has to stay comparable across
+      engines.
+    engineSpecifier: qwen3-embedding:4b-fp16
+    sizing:
+      <<: *q3e-4b-ollama-kv
+      weightGb: 8.05
+      weightBits: 16
+
+  qwen3-embedding-8b-ollama: &q3e-8b-ollama
+    name: Qwen3 Embedding 8B (Ollama)
+    description: |
+      The largest Qwen3 embedder under Ollama, with 4096-dimension vectors over a 32K
+      window. Pick it when retrieval quality is the binding constraint and the index can
+      carry the wider vectors.
+
+      This entry is the 4-bit build Ollama serves by default. The q8 and fp16 entries
+      trade memory for fidelity, and fp16 matches the vLLM entry.
+    url: https://ollama.com/library/qwen3-embedding
+    license: apache-2.0
+    createdAt: 2025-06-03
+    registeredAt: 2026-09-26
+    engine: ollama
+    engineSpecifier: qwen3-embedding:8b
+    variantOf: qwen3-embedding-8b-vllm
+    sizing: &q3e-8b-ollama-kv
+      # 36 layers, 8 kv heads, head_dim 128 -> 2 * 36 * 8 * 128 * 2.
+      # The GGUF advertises 40960; held to the 32K Qwen document and the vLLM entry serves.
+      kvBytesPerToken: 147456
+      maxContextLength: 32768
+      weightGb: 4.68
+      weightBits: 4
+    type: embedding
+    family: Qwen3 Embedding
+    tags: []
+    engineVersions:
+      min: "0.33.1"
+
+  qwen3-embedding-8b-q8-ollama:
+    <<: *q3e-8b-ollama
+    name: Qwen3 Embedding 8B Q8 (Ollama)
+    description: |
+      Qwen3 Embedding 8B in an 8-bit build, half the memory of fp16 for the same
+      4096-dimension vectors and 32K window.
+    engineSpecifier: qwen3-embedding:8b-q8_0
+    sizing:
+      <<: *q3e-8b-ollama-kv
+      weightGb: 8.05
+      weightBits: 8
+
+  qwen3-embedding-8b-fp16-ollama:
+    <<: *q3e-8b-ollama
+    name: Qwen3 Embedding 8B FP16 (Ollama)
+    description: |
+      Qwen3 Embedding 8B at full precision under Ollama, matching the vLLM entry's weights
+      and the closest this family gets to reference-quality vectors.
+    engineSpecifier: qwen3-embedding:8b-fp16
+    sizing:
+      <<: *q3e-8b-ollama-kv
+      weightGb: 15.14
+      weightBits: 16

@@ -4,6 +4,7 @@
  */
 import { type LegacyModel, type Provider, ProviderEnum } from "./definitions/model-definition";
 import type { RequestParamType } from "./definitions/model-primitives";
+import { requiredFeaturesForEngine } from "./node-compat";
 
 // ---------------------------------------------------------------------------
 // Provider resolution
@@ -19,11 +20,6 @@ export function resolveDefaultProvider(model: LegacyModel): { driver: Provider; 
     if (providerModel) return { driver, providerModel };
   }
   return undefined;
-}
-
-/** Returns the provider-specific model name for a given driver, or undefined. */
-export function resolveProvider(model: LegacyModel, driver: Provider): string | undefined {
-  return model.providers[driver];
 }
 
 // ---------------------------------------------------------------------------
@@ -53,11 +49,6 @@ export function resolveAllTags(model: LegacyModel): string[] {
   return [...tagSet];
 }
 
-/** Checks whether a specific driver has a given tag. */
-export function driverHasTag(model: LegacyModel, driver: Provider, tag: string): boolean {
-  return resolveTagsForDriver(model, driver).includes(tag);
-}
-
 // ---------------------------------------------------------------------------
 // Version requirements
 // ---------------------------------------------------------------------------
@@ -78,8 +69,7 @@ export function resolveRequiredPlatformsForDriver(model: LegacyModel, driver: Pr
 
 /** Returns driver features required by the model's type, or empty array. */
 export function resolveRequiredFeaturesForDriver(model: LegacyModel, driver: Provider): string[] {
-  if (driver === "vllm" && model.type === "transcription") return ["audio"];
-  return [];
+  return requiredFeaturesForEngine(driver, model.type);
 }
 
 // ---------------------------------------------------------------------------

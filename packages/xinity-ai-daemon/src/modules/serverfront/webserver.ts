@@ -1,46 +1,48 @@
 import type { Server } from "bun";
-import { withoutConnectionTimeout } from "common-env";
-import { OpenAPIHandler } from "@orpc/openapi/fetch";
+import { createHealthHandler, parseMetricsAuth, withoutConnectionTimeout } from "common-env";
 
-import { router } from "../../rpc/router";
 import { config } from "../../config";
 import { rootLogger } from "../../logger";
-import { createOpenapiSpec, createScalarPage } from "./openai";
-import { handleProxyRequest } from "./proxy";
+import { createProxySocketHandler, handleProxyRequest, handleProxyUpgrade, type ProxySocketData } from "./proxy";
 import { handleDaemonMetrics, httpMetrics } from "./metrics";
+import { tetherConnection } from "../tether-client";
+import { lastInterconnectCheck } from "../statekeeper";
+import { groupMembersHealth } from "../model-installation/vllm";
 
-export async function startServer() {
-  const handler = new OpenAPIHandler(router, {
-    plugins: [],
-  });
+// No readiness checks intentionally: a broken tether must not make a serving node look down.
+const handleHealth = createHealthHandler({
+  readiness: {},
+  details: () => ({ tether: tetherConnection(), interconnect: lastInterconnectCheck(), groupMembers: groupMembersHealth() }),
+  credentials: parseMetricsAuth(config.metrics.auth),
+});
 
-  const spec = await createOpenapiSpec();
-
+export function startServer() {
   const tls = config.tls && { cert: config.tls.cert, key: config.tls.key };
   const serveOptions = {
     tls,
     idleTimeout: config.server.idleTimeout,
     routes: {
-      "/": httpMetrics.route("/", () => createScalarPage()),
-      "/openapi.json": httpMetrics.route("/openapi.json", () => Response.json(spec)),
+      "/health": httpMetrics.route("/health", handleHealth),
     },
-    async fetch(req: Request, server: Server<unknown>) {
-      const url = new URL(req.url);
+    websocket: createProxySocketHandler(),
+    async fetch(req: Request, server: Server<ProxySocketData>) {
+      // Without a Host header Bun leaves req.url relative.
+      const url = URL.parse(req.url);
+      if (!url) {
+        return new Response("Bad Request", { status: 400 });
+      }
       if (url.pathname === "/metrics") {
         return handleDaemonMetrics(req);
+      }
+      if (url.pathname.startsWith("/proxy/") && req.headers.get("upgrade")?.toLowerCase() === "websocket") {
+        return handleProxyUpgrade(req, url, server);
       }
       // The proxy path carries a model name, so it is labelled by pattern.
       if (url.pathname.startsWith("/proxy/")) {
         return withoutConnectionTimeout(httpMetrics.route("/proxy/*", (r) => handleProxyRequest(r, url)))(req, server);
       }
 
-      return httpMetrics.route("/rpc", async (r) => {
-        const { matched, response } = await handler.handle(r, {
-          prefix: "/",
-          context: { headers: r.headers },
-        });
-        return matched ? response : new Response("Not found", { status: 404 });
-      })(req);
+      return httpMetrics.route("<unmatched>", () => new Response("Not found", { status: 404 }))(req);
     },
   } as const;
 

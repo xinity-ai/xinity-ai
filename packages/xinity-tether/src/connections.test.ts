@@ -1,13 +1,18 @@
 import { describe, test, expect, mock, beforeEach } from "bun:test";
 
 let dbShouldFail = false;
+let heldWrite: Promise<void> | null = null;
+const writtenAvailability: boolean[] = [];
 const mockUpdate = mock(() => ({
-  set: mock(() => ({
-    where: mock(() => {
-      if (dbShouldFail) {
-        return Promise.reject(new Error("DB connection lost"));
+  set: mock((values: { available: boolean }) => ({
+    where: mock(async () => {
+      if (heldWrite) {
+        await heldWrite;
       }
-      return Promise.resolve();
+      if (dbShouldFail) {
+        throw new Error("DB connection lost");
+      }
+      writtenAvailability.push(values.available);
     }),
   })),
 }));
@@ -48,6 +53,7 @@ const {
   getConnectedNodeIds,
   sendShutdownToAll,
   runKeepaliveLoop,
+  markSeen,
 } = await import("./connections");
 
 function makeController(): { controller: ReadableStreamDefaultController; chunks: Uint8Array[]; stream: ReadableStream } {
@@ -192,6 +198,28 @@ describe("connections", () => {
     expect(isConnected("node-b")).toBe(true);
   });
 
+  test("a slow write from a closed connection cannot undo the connection replacing it", async () => {
+    const first = makeController();
+    const firstConnId = await addConnection("node-race", first.controller, "pub-key");
+    await Bun.sleep(0);
+
+    let releaseWrite!: () => void;
+    heldWrite = new Promise((resolve) => {
+      releaseWrite = resolve;
+    });
+    writtenAvailability.length = 0;
+
+    const removal = removeConnection("node-race", "cancel", firstConnId);
+    await addConnection("node-race", makeController().controller, "pub-key");
+    heldWrite = null;
+    releaseWrite();
+    await removal;
+    await Bun.sleep(0);
+
+    expect(isConnected("node-race")).toBe(true);
+    expect(writtenAvailability.at(-1)).toBe(true);
+  });
+
   test("removeConnection succeeds even when DB write fails", async () => {
     const { controller } = makeController();
     await addConnection("node-dbfail2", controller, "pub-key");
@@ -228,5 +256,42 @@ describe("keepalive loop", () => {
     clearInterval(timer);
 
     expect(isConnected("node-timeout")).toBe(false);
+  });
+
+  // Keepalive writes into a half-open socket keep succeeding, so they must not count as a sign of life.
+  test("removes a silent daemon although keepalive writes succeed", async () => {
+    const { controller, chunks } = makeController();
+    await addConnection("node-silent", controller, "pub-key");
+
+    const timer = runKeepaliveLoop(20, () => 60);
+    await Bun.sleep(130);
+    clearInterval(timer);
+
+    expect(decodeChunks(chunks)).toContain(": keepalive");
+    expect(isConnected("node-silent")).toBe(false);
+  });
+
+  test("keeps a daemon that keeps reporting", async () => {
+    await addConnection("node-heard", makeController().controller, "pub-key");
+
+    const timer = runKeepaliveLoop(20, () => 60);
+    for (let i = 0; i < 13; i++) {
+      markSeen("node-heard");
+      await Bun.sleep(10);
+    }
+    clearInterval(timer);
+
+    expect(isConnected("node-heard")).toBe(true);
+  });
+
+  test("restarts liveness timers instead of expiring nodes after the tether itself stalled", async () => {
+    await addConnection("node-stall", makeController().controller, "pub-key");
+
+    const timer = runKeepaliveLoop(20, () => 60);
+    Bun.sleepSync(150);
+    await Bun.sleep(30);
+    clearInterval(timer);
+
+    expect(isConnected("node-stall")).toBe(true);
   });
 });

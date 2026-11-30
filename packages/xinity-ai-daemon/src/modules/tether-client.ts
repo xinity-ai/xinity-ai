@@ -1,7 +1,11 @@
 import {
+  canonicalHeartbeatReport,
+  canonicalInterconnectReport,
   canonicalRegistration,
   canonicalStateReport,
   desiredStateSchema,
+  HEARTBEAT_PATH,
+  INTERCONNECT_PATH,
   KEEPALIVE_INTERVAL_HEADER,
   serviceUrl,
   signRequest,
@@ -13,8 +17,9 @@ import {
   type TetherRefusal,
   type TetherRefusalReason,
   type NodeRegistration,
-  type InstallationStateReport,
+  type UnsignedHeartbeatReport,
   type UnsignedInstallationStateReport,
+  type UnsignedInterconnectReport,
   type UnsignedNodeRegistration,
 } from "common-env";
 import { rotateNodeIdentity, signPayloadAsNode } from "./statekeeper";
@@ -79,16 +84,16 @@ function jsonHeaders(authorization: string): Record<string, string> {
   return { Authorization: authorization, "Content-Type": "application/json" };
 }
 
-function silenceLimitMs(res: Response): number | null {
+function announcedKeepaliveMs(res: Response): number | null {
   const intervalMs = Number(res.headers.get(KEEPALIVE_INTERVAL_HEADER));
-  return intervalMs > 0 ? intervalMs * MISSED_KEEPALIVES_BEFORE_RECONNECT : null;
+  return intervalMs > 0 ? intervalMs : null;
 }
 
 async function pause(ms: number, signal: AbortSignal): Promise<void> {
   await delay(ms, undefined, { signal }).catch(() => {});
 }
 
-export async function* connectSSE(registration: UnsignedNodeRegistration, signal: AbortSignal): AsyncGenerator<DesiredState> {
+export async function* connectSSE(currentRegistration: () => Promise<UnsignedNodeRegistration>, signal: AbortSignal): AsyncGenerator<DesiredState> {
   let backoffMs = 1000;
   let warnedUnannouncedKeepalive = false;
   transition("connecting");
@@ -96,11 +101,13 @@ export async function* connectSSE(registration: UnsignedNodeRegistration, signal
   while (!signal.aborted) {
     const abort = new AbortController();
     let established = false;
+    let heartbeatTimer: Timer | undefined;
     let silenceTimer: Timer | undefined = setTimeout(() => {
       log.warn({ timeoutMs: HANDSHAKE_TIMEOUT_MS }, "Tether did not answer, reconnecting");
       abort.abort();
     }, HANDSHAKE_TIMEOUT_MS);
     try {
+      const registration = await currentRegistration();
       const authorization = authorizePost(STREAM_PATH);
       const signed: NodeRegistration = {
         ...registration,
@@ -133,7 +140,11 @@ export async function* connectSSE(registration: UnsignedNodeRegistration, signal
       transition("connected");
       log.info("SSE connection established");
 
-      const limitMs = silenceLimitMs(res);
+      const keepaliveMs = announcedKeepaliveMs(res);
+      const limitMs = keepaliveMs === null ? null : keepaliveMs * MISSED_KEEPALIVES_BEFORE_RECONNECT;
+      if (keepaliveMs !== null) {
+        heartbeatTimer = setInterval(() => void reportHeartbeat({ nodeId: registration.nodeId }), keepaliveMs);
+      }
       if (limitMs === null && !warnedUnannouncedKeepalive) {
         warnedUnannouncedKeepalive = true;
         log.warn("Tether does not announce its keepalive interval, a silently dropped stream will not be detected");
@@ -209,6 +220,7 @@ export async function* connectSSE(registration: UnsignedNodeRegistration, signal
       }
     } finally {
       clearTimeout(silenceTimer);
+      clearInterval(heartbeatTimer);
     }
     transition(established ? "connecting" : "unreachable");
 
@@ -218,23 +230,34 @@ export async function* connectSSE(registration: UnsignedNodeRegistration, signal
   }
 }
 
-export async function reportInstallationStates(report: UnsignedInstallationStateReport): Promise<void> {
+async function postSigned<T>(path: string, report: T, canonical: (report: T, authorization: string) => string, name: string): Promise<boolean> {
   try {
-    const authorization = authorizePost(STATUS_PATH);
-    const signed: InstallationStateReport = {
-      ...report,
-      signature: await signPayloadAsNode(canonicalStateReport(report, authorization)),
-    };
-    const res = await fetch(serviceUrl(config.tether.url, STATUS_PATH), {
+    const authorization = authorizePost(path);
+    const res = await fetch(serviceUrl(config.tether.url, path), {
       method: "POST",
       headers: jsonHeaders(authorization),
-      body: JSON.stringify(signed),
+      body: JSON.stringify({ ...report, signature: await signPayloadAsNode(canonical(report, authorization)) }),
+      signal: AbortSignal.timeout(HANDSHAKE_TIMEOUT_MS),
     });
     if (!res.ok) {
       const { message, reason } = await readRefusal(res);
-      log.error({ status: res.status, reason, refusal: message }, "Status POST failed");
+      log.error({ status: res.status, reason, refusal: message }, `${name} POST failed`);
     }
+    return res.ok;
   } catch (err) {
-    log.error({ err }, "Status POST error");
+    log.error({ err }, `${name} POST error`);
+    return false;
   }
+}
+
+export function reportInstallationStates(report: UnsignedInstallationStateReport): Promise<boolean> {
+  return postSigned(STATUS_PATH, report, canonicalStateReport, "Status");
+}
+
+export function reportInterconnect(report: UnsignedInterconnectReport): Promise<boolean> {
+  return postSigned(INTERCONNECT_PATH, report, canonicalInterconnectReport, "Interconnect");
+}
+
+function reportHeartbeat(report: UnsignedHeartbeatReport): Promise<boolean> {
+  return postSigned(HEARTBEAT_PATH, report, canonicalHeartbeatReport, "Heartbeat");
 }

@@ -1,4 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { metricsAuthHeaders } from "../test-helpers";
 import { ensureInfoServerRunning, infoServerUrl, stopInfoServer, withInfoServer } from "./infoserver-test-helpers";
 import { version } from "../../../package.json";
 import { resolveConfig } from "common-env";
@@ -27,15 +31,29 @@ afterAll(async () => {
 });
 
 describe("xinity-infoserver", () => {
-  it("responds with health status", async () => {
+  it("answers ready without revealing details", async () => {
     const res = await fetch(infoServerUrl("/health"));
-    expect(res.ok).toBe(true);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+  });
+
+  it("reports catalog state to a credentialed caller", async () => {
+    const res = await fetch(infoServerUrl("/health"), { headers: metricsAuthHeaders });
     const body = await res.json() as any;
     expect(body.ok).toBe(true);
-    expect(body.catalog).toBeDefined();
-    expect(body.catalog.modelCount).toBeGreaterThanOrEqual(0);
-    expect(body.catalog.lastRefreshAt).toBeTruthy();
-    expect(body.catalog.lastRefreshError).toBeNull();
+    expect(body.checks).toEqual({ models: "ok", refresh: "ok" });
+    expect(body.models.lastRefreshAt).toBeTruthy();
+    expect(body.models.lastRefreshError).toBeNull();
+  });
+
+  it("serves metrics to a credentialed scraper only", async () => {
+    expect((await fetch(infoServerUrl("/metrics"))).status).toBe(401);
+
+    const res = await fetch(infoServerUrl("/metrics"), { headers: metricsAuthHeaders });
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).toMatch(/^infoserver_catalog_models\{catalog="models"\} [1-9]/m);
+    expect(text).toContain("infoserver_build_info{");
   });
 
   it("returns the current version", async () => {
@@ -55,12 +73,19 @@ describe("xinity-infoserver", () => {
   });
 
   it("reports both catalogs separately in health", async () => {
-    const res = await fetch(infoServerUrl("/health"));
+    const res = await fetch(infoServerUrl("/health"), { headers: metricsAuthHeaders });
     const body = await res.json() as any;
 
     expect(body.models.modelCount).toBeGreaterThan(0);
     expect(body.legacy.modelCount).toBeGreaterThan(0);
-    expect(body.catalog.modelCount).toBe(body.models.modelCount + body.legacy.modelCount);
+  });
+
+  it("reports a configured legacy directory as a deprecation", async () => {
+    const body = await (await fetch(infoServerUrl("/health"), { headers: metricsAuthHeaders })).json() as any;
+
+    expect(body.deprecations).toEqual([
+      expect.objectContaining({ id: "infoserver.legacy-model-dir", removedIn: "1.0.0" }),
+    ]);
   });
 
   it("serves current-format entries and never v1 ones", async () => {
@@ -84,7 +109,7 @@ describe("xinity-infoserver", () => {
     const res = await fetch(infoServerUrl("/api/v1/models"), { headers: asClient() });
 
     expect(res.ok).toBe(true);
-    expect(res.headers.get("deprecation")).toBe("true");
+    expect(res.headers.get("deprecation")).toBe("@1785801600");
     expect(res.headers.get("link")).toContain('rel="deprecation"');
   });
 
@@ -107,10 +132,24 @@ describe("xinity-infoserver", () => {
         const dump = await (await fetch(url("/models/v1.json"))).json() as any;
         expect(dump.models).toEqual({});
 
-        const health = await (await fetch(url("/health"))).json() as any;
+        const health = await (await fetch(url("/health"), { headers: metricsAuthHeaders })).json() as any;
         expect(health.legacy.modelCount).toBe(0);
         expect(health.ok).toBe(true);
+        expect(health.deprecations).toEqual([]);
       });
+    });
+
+    it("answers 503 while no models are loaded", async () => {
+      const emptyDir = await mkdtemp(join(tmpdir(), "infoserver-empty-"));
+      try {
+        await withInfoServer({ MODEL_INFO_DIR: emptyDir, MODEL_LEGACY_DIR: undefined }, async (url) => {
+          const res = await fetch(url("/health"));
+          expect(res.status).toBe(503);
+          expect(await res.json()).toEqual({ ok: false });
+        });
+      } finally {
+        await rm(emptyDir, { recursive: true, force: true });
+      }
     });
 
     it("refuses to start when a file in the current directory cannot be used", async () => {

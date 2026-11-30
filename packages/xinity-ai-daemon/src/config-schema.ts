@@ -28,7 +28,7 @@ const tether = defineGroup<Tether>({
   title: "Tether",
   description: "The control plane this node reports to.",
   fields: {
-    url: env("TETHER_URL", z.url().describe("URL of the xinity-tether service (e.g. http://tether:4020)")),
+    url: env("TETHER_URL", z.url({ protocol: /^https?$/ }).describe("URL of the xinity-tether service (e.g. http://tether:4020)")),
     secret: tetherSecretField(),
     syncIntervalMs: env("SYNC_INTERVAL_MS", configNumber().default(1000 * 60 * 5)
       .describe("Sync interval in milliseconds").meta(expert())),
@@ -81,7 +81,7 @@ const vllm = defineGroup<Vllm>({
   title: "vLLM",
   description: "How this node runs vLLM models.",
   fields: {
-    backend: env("VLLM_BACKEND", z.enum(["systemd", "docker"]).default("systemd")
+    backend: env("VLLM_BACKEND", z.enum(["systemd", "docker"]).default("docker")
       .describe("vLLM backend type")),
     envDir: env("VLLM_ENV_DIR", z.string().default("/etc/vllm")
       .describe("vLLM environment config directory").meta(expert())),
@@ -93,8 +93,9 @@ const vllm = defineGroup<Vllm>({
       .describe(
         "vLLM Docker image (enables vllm-docker driver). "
         + "Options: vllm/vllm-openai (https://hub.docker.com/r/vllm/vllm-openai), "
-        + "timothystewart6/vllm-gb10 (https://hub.docker.com/r/timothystewart6/vllm-gb10, for DGX Spark / GB10 devices), "
-        + "vllm/vllm-openai:cu130-nightly (for DGX Spark / Blackwell devices)",
+        + "timothystewart6/vllm-gb10:v0.31.0-gb10.1 (https://hub.docker.com/r/timothystewart6/vllm-gb10, recommended for DGX Spark / GB10 devices), "
+        + "vllm/vllm-openai:cu130-nightly (CUDA 13 nightly for the newest NVIDIA GPUs), "
+        + "vllm/vllm-omni:v0.34.0 (https://hub.docker.com/r/vllm/vllm-omni, vLLM with vllm-omni, needed for image models)",
       )),
     hfCacheDir: env("VLLM_HF_CACHE_DIR", z.string().default("/var/lib/vllm/hf-cache")
       .describe("HuggingFace cache directory").meta(expert())),
@@ -136,10 +137,10 @@ export const daemonConfig = defineConfig<DaemonConfig>({
   vllm,
   tls: tlsGroup(),
   log: loggingGroup(),
-  ollamaUrl: env("OLLAMA_URL", z.url().default("http://localhost:11434")
-    .describe("Ollama API endpoint. The ollama driver is enabled whenever this endpoint answers, so it only needs setting when ollama does not listen on its default local port")
+  ollamaUrl: env("OLLAMA_URL", z.url({ protocol: /^https?$/ }).default("http://localhost:11434")
+    .describe("Ollama API endpoint. The ollama driver is enabled if this endpoint answers when the daemon starts, so it only needs setting when ollama does not listen on its default local port")
     .meta(expert())),
-  hfEndpoint: env("HF_ENDPOINT", z.url().default("https://huggingface.co")
+  hfEndpoint: env("HF_ENDPOINT", z.url({ protocol: /^https?$/ }).default("https://huggingface.co")
     .describe("Base URL of the Hugging Face Hub, or of a mirror of it, that models are downloaded from")
     .meta(expert())),
   secretKey: secretKeyField(),

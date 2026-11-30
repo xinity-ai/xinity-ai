@@ -1,21 +1,11 @@
 import { describe, it, expect, beforeEach, afterAll, afterEach, mock } from "bun:test";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // ---------------------------------------------------------------------------
 // Mocks: must be registered before the dynamic import below
 // ---------------------------------------------------------------------------
-
-mock.module("./env", () => ({
-  env: {
-    MODEL_INFO_DIR: "/tmp/test-models",
-    PORT: 8090,
-    REFRESH_INTERVAL_MS: 300_000,
-    MAX_INCLUDE_DEPTH: 10,
-    LOG_LEVEL: "silent",
-    LOG_DIR: undefined,
-  },
-}));
 
 const logWarn = mock((_fields: unknown, _msg?: string) => {});
 
@@ -39,6 +29,7 @@ const {
   getCatalogHealth,
   stopAutoRefresh,
 } = await import("./server-catalog");
+const { createMetricsHandler } = await import("./metrics");
 
 // The fixtures below are v1-shaped, so they load through the legacy directory.
 const { get, resolveBatch, getAll, getByFamily, getSerializedCatalog } = legacyCatalog;
@@ -296,7 +287,38 @@ describe("server-catalog", () => {
 
       expect(get("local-model")).toBeDefined();
       expect(get("remote-model")).toBeUndefined();
-      expect(getCatalogHealth().legacy!.lastRefreshError).toBeNull();
+      expect(getCatalogHealth().legacy!.lastRefreshError).toContain("http://unreachable.invalid/models.yaml");
+    });
+
+    it("keeps the previous catalog when an include fails on a later refresh", async () => {
+      globalThis.fetch = ((_url: string, _init?: RequestInit) =>
+        Promise.resolve(new Response(makeModelYaml({ "remote-model": baseModel })))) as typeof fetch;
+
+      const localYaml = makeModelYaml({ "local-model": baseModel }, ["http://unreachable.invalid/models.yaml"]);
+      const { dirPath } = await writeYamlInOwnDir(localYaml, fileIndex++);
+      configure(10, undefined, dirPath);
+      await refresh();
+
+      globalThis.fetch = ((_url: string, _init?: RequestInit) =>
+        Promise.reject(new DOMException("The operation timed out.", "TimeoutError"))) as typeof fetch;
+      await expect(refresh()).rejects.toThrow("keeping the previous catalog");
+
+      expect(get("remote-model")).toBeDefined();
+      expect(get("local-model")).toBeDefined();
+      expect(getCatalogHealth().legacy!.lastRefreshError).toContain("http://unreachable.invalid/models.yaml");
+    });
+  });
+
+  describe("unreadable directory after a load", () => {
+    it("keeps the previous catalog", async () => {
+      const { dirPath } = await writeYamlInOwnDir(makeModelYaml({ "local-model": baseModel }), fileIndex++);
+      configure(10, undefined, dirPath);
+      await refresh();
+
+      await rm(dirPath, { recursive: true });
+      await expect(refresh()).rejects.toThrow(dirPath);
+
+      expect(get("local-model")).toBeDefined();
     });
   });
 
@@ -336,6 +358,20 @@ describe("server-catalog", () => {
       expect(get("dir-model-a")).toBeDefined();
       expect(get("dir-model-b")).toBeDefined();
       expect(getAll()).toHaveLength(2);
+    });
+
+    it("loads model files from subdirectories, skipping hidden ones", async () => {
+      const dirPath = join(testDir, `dir-${fileIndex++}`);
+      await Bun.write(join(dirPath, "top.yaml"), makeModelYaml({ "top-model": baseModel }));
+      await Bun.write(join(dirPath, "qwen", "qwen3.yaml"), makeModelYaml({ "nested-model": baseModel }));
+      await Bun.write(join(dirPath, ".git", "stale.yaml"), makeModelYaml({ "hidden-model": baseModel }));
+
+      configure(10, undefined, dirPath);
+      await refresh();
+
+      expect(get("top-model")).toBeDefined();
+      expect(get("nested-model")).toBeDefined();
+      expect(get("hidden-model")).toBeUndefined();
     });
 
     it("ignores non-yaml files in the directory", async () => {
@@ -628,6 +664,51 @@ describe("server-catalog", () => {
 
       expect(reported).toEqual(["mismatched-vllm"]);
       expect(modelCatalog.get("mismatched-vllm")).toBeDefined();
+    });
+  });
+
+  describe("metrics", () => {
+    const scrape = createMetricsHandler(undefined, getCatalogHealth);
+
+    async function value(series: string): Promise<number> {
+      const text = await scrape(new Request("http://localhost/metrics")).text();
+      const line = text.split("\n").find((l) => l.startsWith(`${series} `));
+      return line ? Number(line.slice(series.length + 1)) : 0;
+    }
+
+    it("counts a clean refresh as a success and reports the catalog size", async () => {
+      const { dirPath } = await writeYamlInOwnDir(makeModelYaml({
+        "llama-3.3-70b": baseModel,
+        "nomic-embed-text": embeddingModel,
+      }), fileIndex++);
+      configure(10, undefined, dirPath);
+      const before = await value(`infoserver_catalog_refreshes_total{catalog="legacy",outcome="success"}`);
+
+      await refresh();
+
+      expect(await value(`infoserver_catalog_refreshes_total{catalog="legacy",outcome="success"}`)).toBe(before + 1);
+      expect(await value(`infoserver_catalog_models{catalog="legacy"}`)).toBe(2);
+      expect(await value(`infoserver_catalog_last_success_timestamp_seconds{catalog="legacy"}`)).toBeGreaterThan(0);
+    });
+
+    it("counts an unreachable include as a fetch failure and the refresh as failed", async () => {
+      const failingInclude = Bun.serve({ port: 0, fetch: () => new Response("Server Error", { status: 500 }) });
+      try {
+        const { dirPath } = await writeYamlInOwnDir(
+          makeModelYaml({ "local-model": baseModel }, [`http://localhost:${failingInclude.port}/bad.yaml`]),
+          fileIndex++,
+        );
+        configure(10, undefined, dirPath);
+        const failuresBefore = await value(`infoserver_include_fetch_failures_total{catalog="legacy"}`);
+        const refreshFailuresBefore = await value(`infoserver_catalog_refreshes_total{catalog="legacy",outcome="failure"}`);
+
+        await refresh();
+
+        expect(await value(`infoserver_include_fetch_failures_total{catalog="legacy"}`)).toBe(failuresBefore + 1);
+        expect(await value(`infoserver_catalog_refreshes_total{catalog="legacy",outcome="failure"}`)).toBe(refreshFailuresBefore + 1);
+      } finally {
+        await failingInclude.stop(true);
+      }
     });
   });
 });

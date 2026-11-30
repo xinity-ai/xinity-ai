@@ -177,6 +177,36 @@ function createTavilyProvider(credential: string): SearchProvider {
   };
 }
 
+function createKeenableProvider(credential: string): SearchProvider {
+  const apiKey = credential.trim();
+  return {
+    async search(query, maxResults) {
+      const res = await fetch("https://api.keenable.ai/v1/search", {
+        method: "POST",
+        headers: {
+          "X-API-Key": apiKey,
+          "Content-Type": "application/json",
+          "X-Keenable-Title": "Xinity AI",
+        },
+        body: JSON.stringify({ query, max_results: maxResults }),
+        signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
+      });
+      if (!res.ok) {
+        await failedSearchResponse("Keenable", res);
+      }
+      const payload = (await res.json()) as {
+        results?: Array<{ title: string; url: string; snippet?: string; description?: string }>;
+      };
+      return (payload.results ?? []).slice(0, maxResults).map((r) => ({
+        title: r.title,
+        url: r.url,
+        // Keenable's snippet field holds the page text; description is empty.
+        content: r.snippet || r.description,
+      }));
+    },
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Provider registry
 // ---------------------------------------------------------------------------
@@ -192,6 +222,7 @@ const SEARCH_PROVIDERS = {
   brave: { create: createBraveProvider },
   serper: { create: createSerperProvider },
   tavily: { create: createTavilyProvider },
+  keenable: { create: createKeenableProvider },
 } satisfies Record<string, ProviderEntry>;
 
 export type WebSearchProviderName = keyof typeof SEARCH_PROVIDERS;
@@ -238,7 +269,7 @@ const apiKeyProvider = (provider: WebSearchProviderName) => z.object({
 export const webSearchPairSchema = z.discriminatedUnion("provider", [
   z.object({
     provider: z.literal("searxng"),
-    credential: z.url({ message: "WEB_SEARCH_CREDENTIAL for searxng must be a valid URL" }),
+    credential: z.url({ protocol: /^https?$/, message: "WEB_SEARCH_CREDENTIAL for searxng must be an http(s) URL" }),
   }),
   z.object({
     provider: z.literal("google"),
@@ -248,6 +279,7 @@ export const webSearchPairSchema = z.discriminatedUnion("provider", [
   apiKeyProvider("brave"),
   apiKeyProvider("serper"),
   apiKeyProvider("tavily"),
+  apiKeyProvider("keenable"),
 ]);
 
 export function validateSearchCredential(provider: WebSearchProviderName, credential: string): void {

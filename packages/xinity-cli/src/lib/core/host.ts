@@ -5,6 +5,7 @@
  * instance. Use `connectHost()` from remote-host.ts to create one.
  */
 import { quoteShellArg } from "common-env";
+import type { HostArch, HostOs } from "./platform.ts";
 
 // ─── Low-level shell primitives ─────────────────────────────────────────────
 
@@ -75,11 +76,7 @@ export type Host = {
   /** Return true if the path exists on this host. */
   fileExists(path: string): Promise<boolean>;
 
-  /**
-   * Upload a local file to this host at destPath.
-   * Returns the effective path of the file on the host.
-   * For localhost this is a no-op and returns localPath unchanged.
-   */
+  /** Copy a local file to destPath on this host, localhost included, and return destPath. */
   uploadFile(localPath: string, destPath: string): Promise<string>;
 
   /** Download a file from a URL to destPath on this host. */
@@ -94,8 +91,10 @@ export type Host = {
    */
   computeSha256(filePath: string): Promise<string | null>;
 
-  /** Get the CPU architecture of this host (Node.js-style: "x64", "arm64"). */
-  getArch(): Promise<string>;
+  readonly os: HostOs;
+
+  /** Get the release build flavour this host can run. Throws on unsupported architectures. */
+  getArch(): Promise<HostArch>;
 
   /**
    * Open a tunnel so that a service URL (e.g. postgres://remotehost:5432)

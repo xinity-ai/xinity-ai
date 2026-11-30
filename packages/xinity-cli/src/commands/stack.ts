@@ -26,6 +26,11 @@ import { searchSelect, searchMultiselect, listSelect, type SearchListOption } fr
 import { runStackFlow } from "../lib/stack/stack-plan.ts";
 import { randomSecretKey, randomToken } from "../lib/core/secrets.ts";
 import { runDoctor, buildSummaryLine, type DoctorReport } from "../lib/doctor/doctor.ts";
+import { describeCouplingIssue, describePortIssue, deriveInterconnectOverview, rdmaEndpoints, type Coupling, type InterconnectPort, type IssueDescription, type PortRef, type RdmaEndpoint } from "common-env";
+import { testRdmaPath } from "../lib/doctor/rdma-test.ts";
+import { checkGroup, type HostedMember } from "../lib/doctor/group-check.ts";
+import type { CheckResult } from "../lib/doctor/doctor-probes.ts";
+import type { Host } from "../lib/core/host.ts";
 import { fetchRelease, listReleases, type ReleaseListEntry } from "../lib/up/github.ts";
 import { loadStackState, findOrphanHosts } from "../lib/stack/stack-state.ts";
 import { connectHosts, disposeAll, mapBounded, HOST_CONCURRENCY } from "../lib/remote/multi-host.ts";
@@ -717,15 +722,15 @@ async function handleDoctor(name: string, fleetName?: string): Promise<void> {
       totalFailed += entry.report.summary.fail;
       for (const component of entry.report.components) {
         for (const check of component.checks) {
-          if (check.status === "fail") {
-            fail(`${component.component} · ${check.label}`, check.message);
-          } else if (check.status === "warn") {
-            warn(`${component.component} · ${check.label}`, check.message);
-          }
+          printCheck(`${component.component} · ${check.label}`, check);
         }
       }
       log.info(buildSummaryLine(entry.report.summary));
     }
+
+    const nodes = reports.flatMap((entry) => ("report" in entry ? [{ id: entry.address, interconnect: entry.report.interconnect }] : []));
+    totalFailed += await reportInterconnect(nodes, hosts);
+    totalFailed += await reportGroups(reports.flatMap((entry) => ("report" in entry ? entry.report.groupMembers.map((member) => ({ ...member, hostName: entry.address })) : [])), hosts);
   } finally {
     await disposeAll(hosts);
   }
@@ -734,6 +739,88 @@ async function handleDoctor(name: string, fleetName?: string): Promise<void> {
   if (totalFailed > 0) {
     process.exit(1);
   }
+}
+
+type InterconnectNode = { id: string; interconnect: InterconnectPort[] };
+type RdmaTestEnd = { nodeId: string; endpoint: RdmaEndpoint };
+
+// The first member tests against every other one, so each node is covered once.
+function rdmaTestPairs(coupling: Coupling, nodes: InterconnectNode[]): { server: RdmaTestEnd; client: RdmaTestEnd }[] {
+  const portOf = (ref: PortRef) =>
+    nodes.find((node) => node.id === ref.nodeId)?.interconnect.find((port) => port.networkCard === ref.networkCard && port.port === ref.port);
+  const [first, ...others] = coupling.members;
+  const firstPort = first && portOf(first);
+  if (!first || !firstPort) {
+    return [];
+  }
+  return others.flatMap((other) => {
+    const otherPort = portOf(other);
+    const endpoints = otherPort && other.nodeId !== first.nodeId ? rdmaEndpoints(firstPort, otherPort) : null;
+    return endpoints
+      ? [{ server: { nodeId: first.nodeId, endpoint: endpoints[0] }, client: { nodeId: other.nodeId, endpoint: endpoints[1] } }]
+      : [];
+  });
+}
+
+const withDocsLink = ({ text, docsUrl }: IssueDescription) => `${text} (${docsUrl})`;
+
+// Couplings span hosts, so they are judged across the whole set after the per-host checks. A port
+// problem is a warning, but a coupling that looks usable and fails a real transfer is an error.
+function printCheck(label: string, { status, message }: Pick<CheckResult, "status" | "message">, printPass?: (line: string) => void): number {
+  if (status === "fail") {
+    fail(label, message);
+    return 1;
+  }
+  if (status === "warn") {
+    warn(label, message);
+  } else {
+    printPass?.(`${label}: ${message}`);
+  }
+  return 0;
+}
+
+async function reportInterconnect(nodes: InterconnectNode[], hosts: Map<string, Host>): Promise<number> {
+  const { couplings, portIssues } = deriveInterconnectOverview(nodes);
+  if (couplings.length === 0 && portIssues.length === 0) {
+    return 0;
+  }
+  heading("Interconnect");
+  for (const { port, issues } of portIssues) {
+    for (const issue of issues) {
+      warn(`${port.nodeId} · ${port.port}`, withDocsLink(describePortIssue(issue)));
+    }
+  }
+
+  const testSide = ({ nodeId, endpoint }: RdmaTestEnd) => ({ name: nodeId, host: hosts.get(nodeId)!, endpoint });
+  let failed = 0;
+  for (const coupling of couplings) {
+    log.info(`Coupled: ${coupling.nodeIds.join(" · ")}`);
+    for (const issue of coupling.issues) {
+      warn(coupling.nodeIds.join(" · "), withDocsLink(describeCouplingIssue(issue)));
+    }
+    if (!coupling.viable) {
+      continue;
+    }
+    for (const { server, client } of rdmaTestPairs(coupling, nodes)) {
+      const result = await testRdmaPath(testSide(server), testSide(client));
+      failed += printCheck(result.label, result, log.success);
+    }
+  }
+  return failed;
+}
+
+async function reportGroups(members: HostedMember[], hosts: Map<string, Host>): Promise<number> {
+  if (members.length === 0) {
+    return 0;
+  }
+  heading("Groups");
+  let failed = 0;
+  for (const group of Map.groupBy(members, (member) => member.group.id).values()) {
+    for (const result of await checkGroup(group, (hostName) => hosts.get(hostName)!)) {
+      failed += printCheck(result.label, result, log.info);
+    }
+  }
+  return failed;
 }
 
 async function handleRm(name: string): Promise<void> {

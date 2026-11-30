@@ -1,5 +1,6 @@
 {
   "name": "xinity-ai-gateway",
+  "license": "Apache-2.0",
   "type": "module",
   "private": true,
   "scripts": {
@@ -12,7 +13,6 @@
   "devDependencies": {
     "@orpc/client": "catalog:orpc",
     "@orpc/openapi": "catalog:orpc",
-    "@orpc/server": "catalog:orpc",
     "@orpc/zod": "catalog:orpc",
     "@types/bun": "catalog:",
     "@types/turndown": "^5.0.6",
@@ -26,8 +26,8 @@
     "typescript": "catalog:"
   },
   "dependencies": {
-    "@ai-sdk/openai-compatible": "^2.0.47",
-    "ai": "^6.0.182",
+    "@ai-sdk/openai-compatible": "^2.0.86",
+    "ai": "^6.0.311",
     "cheerio": "^1.2.0",
     "turndown": "^7.2.0",
     "turndown-plugin-gfm": "^1.0.2"

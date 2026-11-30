@@ -48,7 +48,8 @@
               "embedding",
               "chat",
               "rerank",
-              "transcription"
+              "transcription",
+              "image"
             ]
           },
           "family": {
@@ -65,7 +66,12 @@
               "enum": [
                 "tools",
                 "custom_code",
-                "vision"
+                "vision",
+                "diarization",
+                "realtime",
+                "image_gen",
+                "image_edit",
+                "inpaint"
               ]
             }
           },
@@ -84,7 +90,12 @@
                   "enum": [
                     "tools",
                     "custom_code",
-                    "vision"
+                    "vision",
+                    "diarization",
+                    "realtime",
+                    "image_gen",
+                    "image_edit",
+                    "inpaint"
                   ]
                 }
               },
@@ -95,7 +106,12 @@
                   "enum": [
                     "tools",
                     "custom_code",
-                    "vision"
+                    "vision",
+                    "diarization",
+                    "realtime",
+                    "image_gen",
+                    "image_edit",
+                    "inpaint"
                   ]
                 }
               }

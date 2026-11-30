@@ -14,12 +14,15 @@ import { config } from "./config";
 import { getDB } from "./db";
 import { ac, isInstanceAdmin, isRoleAvailable, roles } from "./roles";
 import type { RoleName } from "$lib/roles";
-import { hasFeature } from "./license";
+import { MULTI_ORG_LICENSE_MESSAGE, organizationLimitReached } from "$lib/server/lib/instance/organization-limit";
 import { sendEmail, commonEmailProps, type AnyComponent } from "$lib/server/notifications/email";
-import { notify } from "./notifications/notification.service";
+import { notify, notifyOrgMembers } from "./notifications/notification.service";
 import { NotificationType } from "./notifications/events";
-import { emitAuthAuditEvent, type AuditAction } from "./orpc/audit";
+import type { AuditAction } from "$lib/audit-actions";
+import { emitAuthAuditEvent } from "./orpc/audit";
 import { CLIENT_ADDRESS_HEADER, readClientAddress } from "$lib/server/lib/auth/client-address";
+import { isEmailInProviderDomain } from "$lib/server/lib/auth/sso-domains";
+import { clearTemporaryPassword } from "$lib/server/lib/auth/temporary-password";
 import EmailVerificationTemplate from "$lib/components/mailTemplates/EmailVerificationTemplate.svelte";
 import EmailForgotPasswordTemplate from "$lib/components/mailTemplates/EmailForgotPasswordTemplate.svelte";
 import EmailInvitationTemplate from "$lib/components/mailTemplates/EmailInvitationTemplate.svelte";
@@ -41,7 +44,7 @@ function dispatchAuthEmail(args: {
     subject: args.subject,
     template: args.template,
     props: { ...commonEmailProps, url: args.url, ...args.extraProps },
-  });
+  }).catch(() => log.warn({ user: pick(args.user, "email", "id") }, `${args.logLabel} failed`));
 }
 
 const apiKeyManagementPaths = new Set(["/api-key/get", "/api-key/list", "/api-key/update", "/api-key/delete"]);
@@ -53,6 +56,17 @@ const ssoSignInPathPrefixes = ["/sso/callback", "/sso/saml2/"];
 function isSsoManagementPath(path: string): boolean {
   return path.startsWith("/sso/") && !ssoSignInPathPrefixes.some((prefix) => path.startsWith(prefix));
 }
+
+// Password endpoints share no prefix, so this lists them one by one. lib/auth/better-auth-endpoints.test.ts
+// fails whenever Better Auth's endpoints change, which is the moment to check this list again.
+const internalSigninPaths = new Set(["/sign-in/email", "/sign-up/email", "/request-password-reset", "/reset-password", "/change-password", "/verify-password"]);
+const internalSigninPathPrefixes = ["/reset-password/", "/passkey/", "/two-factor/"];
+
+function isInternalSigninPath(path: string): boolean {
+  return internalSigninPaths.has(path) || internalSigninPathPrefixes.some((prefix) => path.startsWith(prefix));
+}
+
+export const INTERNAL_SIGNIN_DISABLED_MESSAGE = "Sign-in with email and password or passkey is disabled on this instance.";
 
 const roleAssignmentPaths = new Set(["/organization/invite-member", "/organization/update-member-role"]);
 
@@ -85,6 +99,8 @@ export function getGreenlitCallId() {
 // instead of sending an email, keyed by a one-time resetId passed via redirectTo.
 const pendingAdminResets = new Map<string, (token: string) => void>();
 const ADMIN_RESET_TOKEN_TIMEOUT_MS = 10_000;
+// An admin reset issues the temporary password, so it must not clear the flag a user's own reset does.
+const adminResetUserEmails = new Set<string>();
 
 /**
  * Resets a user's password via Better Auth's standard reset flow without
@@ -111,30 +127,35 @@ export async function adminResetPassword(email: string, newPassword: string) {
     body: { email, redirectTo: `__admin_reset__:${resetId}` },
   });
   const token = await tokenPromise;
-  await auth.api.resetPassword({
-    body: { newPassword, token },
-  });
+  adminResetUserEmails.add(email.toLowerCase());
+  try {
+    await auth.api.resetPassword({
+      body: { newPassword, token },
+    });
+  } finally {
+    adminResetUserEmails.delete(email.toLowerCase());
+  }
 }
 
 export async function adminCreateUser(
   email: string,
   name: string,
   password: string,
-): Promise<{ userId: string }> {
+): Promise<{ created: true; userId: string } | { created: false; reason: "password_too_short" | "password_too_long" | "email_taken" }> {
   const ctx = await auth.$context;
   const { minPasswordLength, maxPasswordLength } = ctx.password.config;
   if (password.length < minPasswordLength) {
-    throw new Error("Password too short");
+    return { created: false, reason: "password_too_short" };
   }
   if (password.length > maxPasswordLength) {
-    throw new Error("Password too long");
+    return { created: false, reason: "password_too_long" };
   }
 
   const normalizedEmail = email.toLowerCase();
 
   const existing = await ctx.internalAdapter.findUserByEmail(normalizedEmail);
   if (existing) {
-    throw new Error("User already exists");
+    return { created: false, reason: "email_taken" };
   }
 
   const hash = await ctx.password.hash(password);
@@ -142,7 +163,7 @@ export async function adminCreateUser(
     email: normalizedEmail,
     name,
     emailVerified: false,
-  });
+  }, { method: "admin" });
   if (!user) {
     throw new Error("Failed to create user");
   }
@@ -154,7 +175,7 @@ export async function adminCreateUser(
     password: hash,
   });
 
-  return { userId: user.id };
+  return { created: true, userId: user.id };
 }
 
 const sendWelcomeNotification = createAuthMiddleware(async (ctx) => {
@@ -324,6 +345,11 @@ export const auth = betterAuth({
     enabled: true,
     autoSignIn: true,
     revokeSessionsOnPasswordReset: true,
+    async onPasswordReset({ user }) {
+      if (!adminResetUserEmails.has(user.email.toLowerCase())) {
+        await clearTemporaryPassword(user.id);
+      }
+    },
     requireEmailVerification: !!config.mail,
     disableSignUp: false,
     async sendResetPassword({ url, user, token }) {
@@ -360,6 +386,10 @@ export const auth = betterAuth({
   },
   hooks: {
     before: createAuthMiddleware(async (ctx) => {
+      if (isInternalSigninPath(ctx.path) && !config.auth.internalSigninEnabled()) {
+        throw new APIError("FORBIDDEN", { message: INTERNAL_SIGNIN_DISABLED_MESSAGE });
+      }
+
       if (ctx.query?.greenlitCallId && greenlitCallIds.has(ctx.query.greenlitCallId)) {
         greenlitCallIds.delete(ctx.query.greenlitCallId);
         return;
@@ -369,16 +399,16 @@ export const auth = betterAuth({
       if (ctx.path === "/sign-up/email" && !config.auth.signupEnabled()) {
         const email = ctx.body?.email;
         if (email) {
-          const [invitation] = await getDB()
-            .select({ id: invitationT.id })
+          const invitations = await getDB()
+            .select({ expiresAt: invitationT.expiresAt })
             .from(invitationT)
             .where(sql`
-              ${invitationT.email} = ${email}
+              lower(${invitationT.email}) = ${String(email).toLowerCase()}
             AND
               ${invitationT.status} = ${"pending"}
-            `)
-            .limit(1);
-          if (!invitation) {
+            `);
+          const now = new Date();
+          if (!invitations.some((invitation) => invitation.expiresAt > now)) {
             throw new APIError("FORBIDDEN", {
               message: "Registration is currently invite-only. Contact an administrator for an invitation.",
             });
@@ -411,13 +441,8 @@ export const auth = betterAuth({
         });
       }
 
-      if (ctx.path === "/organization/create" && !hasFeature("multi-org")) {
-        const [existingOrg] = await getDB().select({ id: organizationT.id }).from(organizationT).limit(1);
-        if (existingOrg) {
-          throw new APIError("FORBIDDEN", {
-            message: "Multiple organizations require an Enterprise license. Upgrade at xinity.ai/xinity-pricing.",
-          });
-        }
+      if (ctx.path === "/organization/create" && await organizationLimitReached()) {
+        throw new APIError("FORBIDDEN", { message: MULTI_ORG_LICENSE_MESSAGE });
       }
 
       if (roleAssignmentPaths.has(ctx.path)) {
@@ -430,6 +455,10 @@ export const auth = betterAuth({
       }
     }),
     after: createAuthMiddleware(async (ctx) => {
+      const changedUser = ctx.context.newSession?.user ?? ctx.context.session?.user;
+      if (ctx.path === "/change-password" && changedUser && !(ctx.context.returned instanceof APIError)) {
+        await clearTemporaryPassword(changedUser.id);
+      }
       await sendWelcomeNotification(ctx);
       await recordAuthAudit(ctx);
     }),
@@ -469,7 +498,16 @@ export const auth = betterAuth({
         defaultRole: "pending" as "member",
       },
       defaultOverrideUserInfo: true,
-      trustEmailVerified: true,
+      provisionUserOnEveryLogin: true,
+      async provisionUser({ user, provider }) {
+        const domainVerified = "domainVerified" in provider && provider.domainVerified === true;
+        if (user.emailVerified || !domainVerified || !isEmailInProviderDomain(user.email, provider.domain)) {
+          return;
+        }
+        await getDB().update(userT).set({ emailVerified: true }).where(sql`${userT.id} = ${user.id}`);
+        // The sso plugin writes this same object into the session cookie cache right after this callback.
+        user.emailVerified = true;
+      },
       domainVerification: {
         enabled: true,
         tokenPrefix: "xinity-sso",
@@ -481,6 +519,22 @@ export const auth = betterAuth({
       roles,
       cancelPendingInvitationsOnReInvite: true,
       requireEmailVerificationOnInvitation: !!config.mail,
+      organizationHooks: {
+        async afterAcceptInvitation({ member, user, organization }) {
+          void notifyOrgMembers({
+            type: NotificationType.member_joined,
+            organizationId: organization.id,
+            excludeUserId: user.id,
+            data: {
+              memberName: user.name,
+              eventType: "joined",
+              role: member.role,
+              orgName: organization.name,
+              dashboardUrl: `${config.origin}/organizations/`,
+            },
+          });
+        },
+      },
       // disableOrganizationDeletion: true,
       async sendInvitationEmail(data) {
         const encodedEmail = encodeURIComponent(data.email);
@@ -502,7 +556,7 @@ export const auth = betterAuth({
             orgName: data.organization.name,
             loginUrl: `${config.origin}/login/?email=${encodedEmail}&tab=signup`,
           },
-        });
+        }).catch(() => log.warn({ invitationId: data.invitation.id, email: data.email }, "Send invitation email failed"));
       },
     }),
     sveltekitCookies(getRequestEvent),

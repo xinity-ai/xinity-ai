@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { orpc } from "$lib/orpc/orpc-client";
   import { Badge } from "$lib/components/ui/badge";
   import { Button } from "$lib/components/ui/button";
@@ -7,10 +7,14 @@
   import { Switch } from "$lib/components/ui/switch";
   import * as Card from "$lib/components/ui/card";
   import * as Select from "$lib/components/ui/select";
-  import { ChevronLeft, ChevronRight, Search, Download, ChevronDown, ChevronUp } from "@lucide/svelte";
+  import * as Tooltip from "$lib/components/ui/tooltip";
+  import { Search, Download, ChevronDown, ChevronUp, Info } from "@lucide/svelte";
   import { toastState } from "$lib/state/toast.svelte";
   import { createUrlSearchParamsStore } from "$lib/urlSearchParamsStore";
+  import { useDebouncedValue } from "$lib/state/debounced.svelte";
+  import PaginationFooter from "$lib/components/PaginationFooter.svelte";
   import { humanDate, localDayStart } from "$lib/util";
+  import { AUDIT_ACTIONS } from "$lib/audit-actions";
   import type { PageData } from "./$types";
   import type { AuditEvent } from "common-db";
 
@@ -28,65 +32,12 @@
   let cursorStack = $state<(string | undefined)[]>([]);
   let loading = $state(false);
   let expandedRow = $state<string | null>(null);
+  let resourceIdTooltipEventId = $state<string | null>(null);
   let instanceView = $state(false);
 
   let actorInputValue = $state($searchParams.actor ?? "");
 
   const LIMIT = 50;
-
-  const AUDIT_ACTIONS = [
-    "account.change_password",
-    "account.create_dashboard_api_key",
-    "account.delete_dashboard_api_key",
-    "account.delete_passkey",
-    "account.disable_2fa",
-    "account.enable_2fa",
-    "account.request_password_reset",
-    "account.sign_in",
-    "account.sign_in_sso",
-    "account.sign_out",
-    "account.sign_up",
-    "account.verify_email",
-    "aiApplication.create",
-    "aiApplication.delete",
-    "aiApplication.update",
-    "apiCall.delete",
-    "apiCall.reassign_application",
-    "apiCall.update_metadata",
-    "apiKey.create",
-    "apiKey.delete",
-    "apiKey.toggle_collect_data",
-    "apiKey.toggle_enabled",
-    "apiKey.update",
-    "compute.remove_node",
-    "instanceAdmin.add_user_to_org",
-    "instanceAdmin.ban_user",
-    "instanceAdmin.create_user",
-    "instanceAdmin.remove_user_from_org",
-    "instanceAdmin.reset_user_password",
-    "instanceAdmin.set_email_verified",
-    "instanceAdmin.set_sso_self_manage",
-    "instanceAdmin.unban_user",
-    "instanceAdmin.update_user_role",
-    "invitation.cancel",
-    "invitation.create",
-    "member.remove",
-    "member.update_role",
-    "modelDeployment.create",
-    "modelDeployment.delete",
-    "modelDeployment.retry",
-    "modelDeployment.toggle_enabled",
-    "modelDeployment.update",
-    "onboarding.cli",
-    "onboarding.setup",
-    "organization.create",
-    "organization.delete",
-    "organization.update",
-    "sso.delete_provider",
-    "sso.register_oidc",
-    "sso.register_saml",
-    "user.update_settings",
-  ] as const;
 
   const RESOURCE_GROUPS: Record<string, string[]> = {};
   for (const a of AUDIT_ACTIONS) {
@@ -159,16 +110,18 @@
     expandedRow = expandedRow === id ? null : id;
   }
 
-  let actorSearchTimeout: ReturnType<typeof setTimeout> | undefined;
+  const debouncedActor = useDebouncedValue(() => actorInputValue, 400);
 
-  function onActorInput(e: Event) {
-    actorInputValue = (e.target as HTMLInputElement).value;
-    clearTimeout(actorSearchTimeout);
-    actorSearchTimeout = setTimeout(() => {
-      $searchParams.actor = actorInputValue || "";
+  $effect(() => {
+    const actor = debouncedActor.current;
+    untrack(() => {
+      if (actor === ($searchParams.actor ?? "")) {
+        return;
+      }
+      $searchParams.actor = actor;
       applyFilters();
-    }, 400);
-  }
+    });
+  });
 
   function formatAction(action: string): string {
     const [resource, verb] = action.split(".");
@@ -255,7 +208,6 @@
 
   onMount(() => {
     void fetchEvents();
-    return () => clearTimeout(actorSearchTimeout);
   });
 </script>
 
@@ -372,8 +324,7 @@
             <Search class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
             <Input
               placeholder="Actor ID..."
-              value={actorInputValue}
-              oninput={onActorInput}
+              bind:value={actorInputValue}
               class="pl-9"
             />
           </div>
@@ -458,9 +409,29 @@
                     <td class="py-3 pr-4">
                       <span>{event.resource}</span>
                       {#if event.resourceId}
-                        <span class="text-muted-foreground text-xs ml-1" title={event.resourceId}>
+                        <span class="text-muted-foreground text-xs ml-1">
                           ({event.resourceId.slice(0, 8)}...)
                         </span>
+                        <Tooltip.Provider>
+                          <Tooltip.Root
+                            disableCloseOnTriggerClick
+                            open={resourceIdTooltipEventId === event.id}
+                            onOpenChange={(open) => {
+                              resourceIdTooltipEventId = open ? event.id : null;
+                            }}
+                          >
+                            <Tooltip.Trigger
+                              class="text-muted-foreground hover:text-foreground align-middle ml-0.5"
+                              aria-label="Show full resource ID"
+                              onclick={() => {
+                                resourceIdTooltipEventId = event.id;
+                              }}
+                            >
+                              <Info class="w-3.5 h-3.5" />
+                            </Tooltip.Trigger>
+                            <Tooltip.Content class="font-mono select-text text-nowrap">{event.resourceId}</Tooltip.Content>
+                          </Tooltip.Root>
+                        </Tooltip.Provider>
                       {/if}
                     </td>
                     <td class="py-3 pr-4">
@@ -484,31 +455,13 @@
             </table>
           </div>
 
-          <div class="flex items-center justify-between mt-4 pt-4 border-t">
-            <span class="text-sm text-muted-foreground">
-              Page {cursorStack.length + 1}
-            </span>
-            <div class="flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={cursorStack.length === 0}
-                onclick={goPrev}
-              >
-                <ChevronLeft class="w-4 h-4" />
-                Previous
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={!nextCursor}
-                onclick={goNext}
-              >
-                Next
-                <ChevronRight class="w-4 h-4" />
-              </Button>
-            </div>
-          </div>
+          <PaginationFooter
+            label="Page {cursorStack.length + 1}"
+            canPrev={cursorStack.length > 0}
+            canNext={!!nextCursor}
+            onPrev={goPrev}
+            onNext={goNext}
+          />
         {/if}
       </Card.Content>
     </Card.Root>

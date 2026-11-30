@@ -1,4 +1,4 @@
-import type { DeploymentSettings, DesiredInstallation } from "common-env";
+import type { DeploymentSettings, DesiredGroup, DesiredInstallation } from "common-env";
 import { defer, EMPTY, from, type Observable } from "rxjs";
 import {
   endWith,
@@ -13,7 +13,7 @@ import { config } from "../config";
 import { rootLogger } from "../logger";
 import { groupInstallationsByDriver } from "./driver-grouping";
 import { updateRegistry } from "./model-registry";
-import { updateInstallationState } from "./model-installation/state";
+import { reportUnacceptedStates, updateInstallationState } from "./model-installation/state";
 import { getNodeId, getNodeDrivers } from "./statekeeper";
 
 const log = rootLogger.child({ name: "db-sync" });
@@ -37,8 +37,12 @@ export type SyncInstallation = {
   driver: string;
   estCapacity: number;
   kvCacheCapacity: number;
+  hostCapacity: number | null;
+  maxNumSeqs: number | null;
   port: number;
   settings: DeploymentSettings;
+  gpuIds: string[];
+  group: DesiredGroup | null;
   nodeId: string;
 };
 
@@ -49,8 +53,12 @@ function toSyncInstallation(d: DesiredInstallation, nodeId: string): SyncInstall
     driver: d.driver,
     estCapacity: d.estCapacity,
     kvCacheCapacity: d.kvCacheCapacity,
+    hostCapacity: d.hostCapacity,
+    maxNumSeqs: d.maxNumSeqs,
     port: d.port,
     settings: d.settings,
+    gpuIds: d.gpuIds,
+    group: d.group,
     nodeId,
   };
 }
@@ -129,7 +137,11 @@ function sync(): Observable<void> {
   }
   log.debug("Performing sync");
 
-  return defer(() => from(Promise.all([getNodeId(), getNodeDrivers()]))).pipe(
+  return defer(() => from(Promise.all([
+    getNodeId(),
+    getNodeDrivers(),
+    reportUnacceptedStates(latestInstallations.map((i) => i.installationId)),
+  ]))).pipe(
     switchMap(([nodeId, drivers]) => {
       const installations = latestInstallations.map(d => toSyncInstallation(d, nodeId));
       updateRegistry(installations);

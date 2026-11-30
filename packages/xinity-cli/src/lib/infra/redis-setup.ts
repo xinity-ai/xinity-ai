@@ -9,7 +9,7 @@
 import { cancel, isCancel, log, note, select, spinner as clackSpinner, text } from "../core/clack.ts";
 import { bold, cyan, dim } from "picocolors";
 import { type Host, readSecrets } from "../core/host.ts";
-import { pass, info, reportDryRunCommands } from "../core/output.ts";
+import { pass, fail, info, reportDryRunCommands } from "../core/output.ts";
 import { parseEnvString } from "../config/env-file.ts";
 import { randomToken } from "../core/secrets.ts";
 import { SECRETS_DIR, ENV_DIR } from "../core/component-meta.ts";
@@ -22,8 +22,6 @@ import {
   composeBaseCommand, execCommand,
 } from "./compose-service.ts";
 import type { ConnectionResult } from "../remote/connectivity.ts";
-
-// ─── Constants ───────────────────────────────────────────────────────────────
 
 const VOLUME_NAME = "xinity-redis-data";
 
@@ -39,8 +37,6 @@ const REDIS: ComposeStack = {
 };
 
 const { dir: STACK_DIR, composePath: COMPOSE_PATH } = stackPaths(REDIS);
-
-// ─── Helpers ────────────────────────────────────────────────────────────────
 
 async function testRedisWithSpinner(url: string, host: Host): Promise<ConnectionResult> {
   const { testRedisConnection } = await import("../remote/connectivity.ts");
@@ -91,8 +87,6 @@ export function buildComposeFile(port: number, password: string): string {
   ].join("\n");
 }
 
-// ─── Pre-existing state ──────────────────────────────────────────────────────
-
 export function parseRequirePass(composeContent: string): string | undefined {
   return composeContent.match(/"--requirepass", "([^"]+)"/)?.[1];
 }
@@ -104,8 +98,6 @@ function readinessProbe(host: Host, compose: ComposeCmd): () => Promise<boolean>
     return res.success && res.output.includes("PONG");
   };
 }
-
-// ─── Provision via Docker ────────────────────────────────────────────────────
 
 export type RedisProvision = {
   compose: ComposeCmd;
@@ -178,8 +170,6 @@ export async function applyRedisProvision(prov: RedisProvision, host: Host): Pro
   return true;
 }
 
-// ─── Plan / apply model ─────────────────────────────────────────────────────
-
 export type RedisPlan = {
   url: string;
   persist: boolean;
@@ -188,8 +178,7 @@ export type RedisPlan = {
 
 export async function applyRedisPlan(plan: RedisPlan, host: Host): Promise<boolean> {
   if (plan.provision && !(await applyRedisProvision(plan.provision, host))) return false;
-  if (plan.persist) await persistRedisUrl(host, plan.url);
-  return true;
+  return !plan.persist || persistRedisUrl(host, plan.url);
 }
 
 export function describeRedisPlan(plan: RedisPlan): string[] {
@@ -197,8 +186,6 @@ export function describeRedisPlan(plan: RedisPlan): string[] {
   const head = plan.provision ? describeRedisProvision(plan.provision) : "Store the Redis connection URL";
   return plan.persist ? [head, `  store REDIS_URL in ${SECRETS_DIR}`] : [head];
 }
-
-// ─── Main entry point ───────────────────────────────────────────────────────
 
 function redactRedisUrl(url: string): string {
   try {
@@ -210,15 +197,20 @@ function redactRedisUrl(url: string): string {
   }
 }
 
-async function persistRedisUrl(host: Host, url: string): Promise<void> {
+async function persistRedisUrl(host: Host, url: string): Promise<boolean> {
   // Only write if the value actually changed.
   const existing = await readSecrets(host, SECRETS_DIR, ["REDIS_URL"], "Read stored Redis URL");
-  if (existing.secrets.REDIS_URL === url) return;
+  if (existing.secrets.REDIS_URL === url) return true;
 
-  await host.withElevation(buildSecretsWriteCommand({ REDIS_URL: url })!, "Store Redis connection URL");
+  const result = await host.withElevation(buildSecretsWriteCommand({ REDIS_URL: url })!, "Store Redis connection URL");
+  if (!result.success) {
+    fail("Config", "Failed to store the Redis connection URL");
+    return false;
+  }
+  return true;
 }
 
-export async function planRedis(host: Host): Promise<RedisPlan | undefined> {
+export async function discoverRedis(host: Host): Promise<RedisPlan | undefined> {
   // 1. Check stored secret
   const stored = await readSecrets(host, SECRETS_DIR, ["REDIS_URL"], "Read stored Redis URL");
   if (stored.secrets.REDIS_URL) {
@@ -266,7 +258,13 @@ export async function planRedis(host: Host): Promise<RedisPlan | undefined> {
     }
   }
 
-  // 4. No existing connection found, ask user how to proceed
+  return undefined;
+}
+
+async function planRedis(host: Host): Promise<RedisPlan | undefined> {
+  const discovered = await discoverRedis(host);
+  if (discovered) return discovered;
+
   const choice = await select({
     message: "No existing Redis connection found. Do you already have a Redis instance?",
     options: [
@@ -323,7 +321,13 @@ async function promptAndValidateRedisUrl(host: Host): Promise<string | undefined
         { value: "proceed", label: "Use this URL anyway" },
       ],
     });
-    if (isCancel(action) || action === "proceed") return value;
+    if (isCancel(action)) {
+      cancel("Cancelled.");
+      return undefined;
+    }
+    if (action === "proceed") {
+      return value;
+    }
   }
 }
 
@@ -365,7 +369,7 @@ export async function infraRedis(host: Host, dryRun: boolean): Promise<string | 
       plan = await planRedisSetup(host);
     }
   } else {
-    // No stored URL, or stored but unreachable: planRedis owns the stale-URL flow.
+    // No stored URL, or stored but unreachable: discoverRedis owns the stale-URL flow.
     plan = await planRedis(host);
   }
 

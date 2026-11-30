@@ -8,6 +8,7 @@ mockBackendFetch();
 
 const { handleCreateResponseRequest, handleGetOrDeleteResponseRequest } = await import("./handle-responses");
 const { getBackgroundTask } = await import("../responses/generate");
+const { withMetrics } = await import("../../metrics");
 
 let server: any;
 let lastUpstreamBody: Record<string, unknown> | undefined;
@@ -16,6 +17,7 @@ let lastChatMessages: Array<{ role: string; content: unknown }> = [];
 let holdNextBackendResponse = false;
 let onBackendResponseStarted: (() => void) | undefined;
 let releaseBackendResponse: (() => void) | undefined;
+let backendAnswers: Promise<void> = Promise.resolve();
 
 beforeAll(() => {
   server = Bun.serve({
@@ -23,6 +25,7 @@ beforeAll(() => {
     async fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === "/v1/chat/completions") {
+        await backendAnswers;
         const body = (await req.json()) as {
           stream?: boolean;
           reasoning_effort?: string;
@@ -77,6 +80,7 @@ afterEach(() => {
   holdNextBackendResponse = false;
   mocks.clearAll();
   lastUpstreamBody = undefined;
+  backendAnswers = Promise.resolve();
 });
 
 afterAll(() => {
@@ -232,6 +236,40 @@ describe("handleResponses", () => {
 
     await backgroundTask;
     expect(responseStore.has(body.id)).toBe(false);
+  });
+
+  test("keeps the backend slot of a background response until generation ends, not until the 202", async () => {
+    let answerBackend = () => {};
+    backendAnswers = new Promise((resolve) => { answerBackend = resolve; });
+    let releases = 0;
+    getModelInfo.mockImplementationOnce(async () => modelFound({
+      installationId: "inst-1",
+      nodeId: "node-1",
+      host: `localhost:${server.port}`,
+      specifier: "test-model",
+      model: "test-model",
+      driver: "vllm",
+      authToken: null,
+      tls: false,
+      tags: [],
+      maxContextLength: 131072,
+      release: () => { releases++; },
+    }));
+
+    const handler = withMetrics("responses", handleCreateResponseRequest);
+    const res = await handler(new Request("http://localhost:4000/v1/responses", {
+      method: "POST",
+      headers: { "Authorization": "Bearer test" },
+      body: JSON.stringify({ model: "test-model", input: "Hi", background: true }),
+    }), server);
+    expect(res.status).toBe(202);
+    expect(releases).toBe(0);
+
+    answerBackend();
+    const { id } = (await res.json()) as { id: string };
+    await waitForResponseStatus(responseStore, id, "completed");
+    await Bun.sleep(0);
+    expect(releases).toBe(1);
   });
 
   test("should get a stored response", async () => {
@@ -455,6 +493,7 @@ describe("handleResponses", () => {
 
   test("should reject function tools when catalog explicitly says model does not support them", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
+      installationId: "inst-1",
       nodeId: "node-1",
       host: `localhost:${server.port}`,
       specifier: "test-model",
@@ -489,6 +528,7 @@ describe("handleResponses", () => {
 
   test("should allow function tools when catalog entry is missing (legacy fallback, tags undefined)", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
+      installationId: "inst-1",
       nodeId: "node-1",
       host: `localhost:${server.port}`,
       specifier: "test-model",
@@ -521,6 +561,7 @@ describe("handleResponses", () => {
 
   test("should reject structured output when catalog explicitly says model does not support tools", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
+      installationId: "inst-1",
       nodeId: "node-1",
       host: `localhost:${server.port}`,
       specifier: "test-model",
@@ -559,6 +600,7 @@ describe("handleResponses", () => {
 
   test("should allow structured output when catalog entry is missing (legacy fallback, tags undefined)", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
+      installationId: "inst-1",
       nodeId: "node-1",
       host: `localhost:${server.port}`,
       specifier: "test-model",

@@ -43,7 +43,7 @@
         "${resolvedAddress} 127.0.0.1";
     in {
       options.services.xinity-ai-database = {
-        enable = lib.mkEnableOption "the xinity-ai database stack, which provisions a PostgreSQL 17 instance for persistent data and a Redis instance for caching and rate limiting";
+        enable = lib.mkEnableOption "the xinity-ai database stack, which provisions a PostgreSQL 17 instance for persistent data and a Redis instance the gateways can share their cache through";
 
         name = lib.mkOption {
           type = lib.types.str;
@@ -186,7 +186,10 @@
             script = ''
               # This script uses the provided password file and attaches it to the db user
               ${pkgs.postgresql}/bin/psql -U postgres -c 'ALTER DATABASE "${cfg.name}" OWNER TO "${cfg.user}";'
-              ${pkgs.postgresql}/bin/psql -U postgres -c "ALTER USER \"${cfg.user}\" WITH PASSWORD '$(cat $CREDENTIALS_DIRECTORY/pgpass)';"
+              XINITY_PG_PASSWORD="$(cat "$CREDENTIALS_DIRECTORY/pgpass")" ${pkgs.postgresql}/bin/psql -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+              \getenv pw XINITY_PG_PASSWORD
+              ALTER USER "${cfg.user}" WITH PASSWORD :'pw';
+              SQL
             '';
           };
       };
@@ -216,7 +219,7 @@
         migratePackage = lib.mkOption {
           type = lib.types.package;
           default = self'.packages.xinity-db-migrate;
-          description = "The xinity-db-migrate package containing the Drizzle migration runner. Defaults to the package built from this flake for the current platform.";
+          description = "The xinity-db-migrate package containing the Drizzle migration runner. Defaults to running the migrations of the release pinned in this flake.";
         };
       };
 

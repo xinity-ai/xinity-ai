@@ -3,7 +3,7 @@
  * side, one per model format, with no data crossing between them.
  */
 import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { rootLogger } from "./logger";
 
 /** Without this an unresponsive include host stalls every later refresh behind it. */
@@ -48,6 +48,7 @@ export type CatalogOptions<M> = {
    * that starts today from starting after an upgrade.
    */
   invalidDocumentIsFatal: boolean;
+  onIncludeFailure?: () => void;
 }
 
 type CatalogConfig = {
@@ -103,6 +104,7 @@ export function createCatalog<M extends CatalogModel>(options: CatalogOptions<M>
     models: Map<string, Indexed<M>>;
     merged: Record<string, M>;
     localSpecifiers: Set<string>;
+    unreachableSources: string[];
   };
 
   function indexModels(
@@ -152,11 +154,15 @@ export function createCatalog<M extends CatalogModel>(options: CatalogOptions<M>
       const response = await fetch(url, { signal: AbortSignal.timeout(INCLUDE_FETCH_TIMEOUT_MS) });
       if (!response.ok) {
         log.warn({ url, status: response.status }, "Include fetch failed");
+        state.unreachableSources.push(`${url} (HTTP ${response.status})`);
+        options.onIncludeFailure?.();
         return;
       }
       outcome = (options.parseRemoteFile ?? options.parseFile)(await response.text());
     } catch (err) {
       log.warn({ url, err }, "Include fetch error");
+      state.unreachableSources.push(url);
+      options.onIncludeFailure?.();
       return;
     }
 
@@ -185,11 +191,12 @@ export function createCatalog<M extends CatalogModel>(options: CatalogOptions<M>
   async function loadDirectoryFiles(directory: string, visited: Set<string>, state: IndexState): Promise<void> {
     let entries: string[];
     try {
-      entries = (await readdir(directory))
-        .filter(f => f.endsWith(".yaml") || f.endsWith(".yml"))
+      entries = (await readdir(directory, { recursive: true }))
+        .filter(f => (f.endsWith(".yaml") || f.endsWith(".yml")) && !f.split(sep).some(part => part.startsWith(".")))
         .sort();
     } catch (err) {
       log.warn({ dirPath: directory, err }, "Could not read model info directory, skipping");
+      state.unreachableSources.push(directory);
       return;
     }
 
@@ -236,14 +243,27 @@ export function createCatalog<M extends CatalogModel>(options: CatalogOptions<M>
     configure(config) {
       dirPath = config.dirPath;
       maxIncludeDepth = config.maxIncludeDepth;
+      modelData = new Map();
+      mergedData = { models: {} };
+      serialized = serializeCatalog(mergedData.models);
+      lastRefreshAt = null;
+      lastRefreshError = null;
     },
 
     async refresh() {
-      const state: IndexState = { models: new Map(), merged: {}, localSpecifiers: new Set() };
+      const state: IndexState = { models: new Map(), merged: {}, localSpecifiers: new Set(), unreachableSources: [] };
 
       try {
         if (dirPath) {
           await loadDirectoryFiles(dirPath, new Set(), state);
+        }
+
+        const unreachable = state.unreachableSources.length > 0
+          ? `Could not load ${state.unreachableSources.join(", ")}`
+          : null;
+        const hasCatalogToKeep = lastRefreshAt !== null;
+        if (unreachable && hasCatalogToKeep) {
+          throw new Error(`${unreachable}, keeping the previous catalog`);
         }
 
         // Atomic swap
@@ -251,7 +271,7 @@ export function createCatalog<M extends CatalogModel>(options: CatalogOptions<M>
         mergedData = { models: state.merged };
         serialized = serializeCatalog(mergedData.models);
         lastRefreshAt = new Date();
-        lastRefreshError = null;
+        lastRefreshError = unreachable;
       } catch (err) {
         lastRefreshError = err instanceof Error ? err.message : String(err);
         throw err;

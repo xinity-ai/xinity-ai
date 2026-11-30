@@ -1,11 +1,9 @@
 import "zod/compile";
 
-import { OpenAPIHandler } from "@orpc/openapi/fetch";
-import { serverRouter } from "./rpc/gatewayRouter";
 import { config, configStore } from "./config";
 import { gatewayConfig } from "./config-schema";
 import { checkMigrations, getDB, subscribe } from "./db";
-import { checkRedis } from "./redis";
+import { cache } from "./cache";
 import { rootLogger } from "./logger";
 import { createOpenapiSpec, createScalarPage } from "./openapi";
 import { handleChatCompletion } from "./llm-forward/endpoints/handle-chatCompletion";
@@ -16,16 +14,21 @@ import { handleModelsRequest } from "./llm-forward/endpoints/handle-models";
 import { handleCreateResponseRequest, handleGetOrDeleteResponseRequest, handleCancelResponseRequest, handleListInputItemsRequest } from "./llm-forward/endpoints/handle-responses";
 import { handleRerank } from "./llm-forward/endpoints/handle-rerank";
 import { handleTranscription } from "./llm-forward/endpoints/handle-transcription";
+import { handleImageEdit, handleImageFile, handleImageGeneration } from "./llm-forward/endpoints/handle-images";
+import { closeRealtimeSessions, handleRealtimeUpgrade, realtimeSocketHandler } from "./llm-forward/endpoints/handle-realtime";
 import { handleMetrics, withMetrics } from "./metrics";
 import { LONG_RUNNING_ROUTES } from "./serve-config";
-import { activationRefusal, createDbConfigFeed, createSecretUnsealer, withoutConnectionTimeout, type RouteHandler } from "common-env";
-import { DYNAMIC_CONFIG_CHANNEL, logMigrationFailureFatal, readDynamicConfig } from "common-db";
+import { activationRefusal, createDbConfigFeed, createDependencyProbe, createHealthHandler, createSecretUnsealer, exitOnHealthFlag, parseMetricsAuth, withoutConnectionTimeout, type RouteHandler } from "common-env";
+import { DYNAMIC_CONFIG_CHANNEL, createDatabaseProbe, databaseDeprecationChecks, logMigrationFailureFatal, readDynamicConfig } from "common-db";
 import { getSearchProvider } from "./llm-forward/tools/search-providers";
 import { setSearchProvider } from "./llm-forward/tools/response-tools";
 import { flushUsageEvents } from "./usageRecorder";
 import { flushCallLog } from "./callLogger";
 import { createCacheInvalidation } from "./llm-forward/cache-invalidation";
-import { invalidateModelSources, invalidateDeployments } from "./llm-forward/model-data";
+import { invalidateDeployments } from "./llm-forward/model-data";
+import { invalidateModelSources } from "./llm-forward/installations";
+
+await exitOnHealthFlag({ ...config.server, tls: !!config.tls });
 
 process.on("unhandledRejection", (reason) => {
   rootLogger.error({ err: reason }, "Unhandled promise rejection");
@@ -46,7 +49,7 @@ if (migrationState.status !== "ok") {
   process.exit(1);
 }
 
-const cacheRefusal = await checkRedis();
+const cacheRefusal = await cache.check();
 if (cacheRefusal) {
   rootLogger.fatal(cacheRefusal);
   process.exit(1);
@@ -77,8 +80,23 @@ try {
   rootLogger.error({ err }, "Dynamic configuration unavailable, keeping the values this process booted with");
 }
 
-const handler = new OpenAPIHandler(serverRouter, {
-  plugins: [],
+const databaseProbe = createDatabaseProbe(getDB, rootLogger);
+const redisProbe = config.cache.url
+  ? createDependencyProbe({ name: "Redis", ping: () => cache.ping(), log: rootLogger })
+  : undefined;
+databaseProbe.start();
+redisProbe?.start();
+
+const handleHealth = createHealthHandler({
+  readiness: { database: databaseProbe.check },
+  degraded: redisProbe ? { redis: redisProbe.check } : {},
+  deprecations: {
+    ...databaseDeprecationChecks(getDB),
+    "gateway.web-search-engine-url": async () => config.webSearch.engineUrl
+      ? "WEB_SEARCH_ENGINE_URL is set. Replace it with WEB_SEARCH_PROVIDER=searxng and WEB_SEARCH_CREDENTIAL set to the same URL, then unset it."
+      : null,
+  },
+  credentials: parseMetricsAuth(config.metrics.auth),
 });
 
 const tls = config.tls && { cert: config.tls.cert, key: config.tls.key };
@@ -94,6 +112,9 @@ const meteredEndpoints: Array<[string, RouteHandler]> = [
   ["/v1/completions", handleCompletion],
   ["/v1/embeddings", handleEmbeddingGeneration],
   ["/v1/audio/transcriptions", handleTranscription],
+  ["/v1/images/generations", handleImageGeneration],
+  ["/v1/images/edits", handleImageEdit],
+  ["/media/images/:fileId", handleImageFile],
   ["/v1/models", handleModelsRequest],
   ["/v1/rerank", handleRerank],
   ["/v1/responses", handleCreateResponseRequest],
@@ -115,10 +136,15 @@ const serveOptions = {
     "/docs": createScalarPage(),
     "/openapi.json": await createOpenapiSpec(),
     "/metrics": handleMetrics,
+    "/health": handleHealth,
+    "/v1/realtime": handleRealtimeUpgrade,
     ...meteredRoutes,
   },
-  fetch: handleRequest,
+  websocket: realtimeSocketHandler,
+  fetch: () => errorResponse("Not found", 404),
   idleTimeout: config.server.idleTimeout,
+  // One media part base64-encoded, which grows it by a third, plus room for the rest of the request.
+  maxRequestBodySize: Math.ceil((config.maxMediaMb * 1024 * 1024 * 4) / 3) + 8 * 1024 * 1024,
 } as const;
 
 const proto = tls ? "https" : "http";
@@ -153,6 +179,7 @@ async function gracefulShutdown(signal: string) {
   isShuttingDown = true;
   rootLogger.info({ signal }, "Gateway shutting down, stopping new connection listener...");
 
+  closeRealtimeSessions();
   const stopPromise = server.stop();
 
   try {
@@ -163,6 +190,8 @@ async function gracefulShutdown(signal: string) {
     server.stop(true);
   }
 
+  databaseProbe.stop();
+  redisProbe?.stop();
   await cacheInvalidation.stop();
   await configStore.stop();
 
@@ -178,15 +207,3 @@ async function gracefulShutdown(signal: string) {
 
 process.on("SIGTERM", () => void gracefulShutdown("SIGTERM"));
 process.on("SIGINT", () => void gracefulShutdown("SIGINT"));
-
-async function handleRequest(req: Request): Promise<Response> {
-  const { matched, response } = await handler.handle(req, {
-    prefix: "/",
-    context: { headers: req.headers },
-  });
-
-  if (matched) {
-    return response;
-  }
-  return errorResponse("Not found", 404);
-}

@@ -2,7 +2,7 @@ import { rootOs, withOrganization, requirePermission, auditMiddleware } from "..
 import { z } from "zod";
 import { ApiKeyDto } from "$lib/orpc/dtos/api-key.dto";
 import { commonInputFilter } from "$lib/orpc/dtos/common.dto";
-import { sql, aiApiKeyT, aiApplicationT, apiKeyVerifier } from "common-db";
+import { sql, aiApiKeyT, aiApplicationT, apiKeyVerifier, userT } from "common-db";
 import { generateApiKey } from "$lib/server/lib/auth/api-key";
 import { pick } from "$lib/util";
 import { getDB } from "$lib/server/db";
@@ -22,7 +22,7 @@ export const createApiKey = rootOs
   .use(withOrganization)
   .use(requirePermission({ apiKey: ["create"] }))
   .use(auditMiddleware)
-  .meta({ audit: { action: "apiKey.create", resource: "apiKey", captureInput: ["name"] } })
+  .meta({ audit: { action: "apiKey.create", resource: "apiKey", resourceId: { fromOutput: "id" }, captureInput: ["name"] } })
   .route({ path: "/", method: "POST", tags, summary: "Create LLM API Key" })
   .input(
     ApiKeyDto.omit({ specifier: true, id: true, applicationId: true, collectData: true, createdByUserId: true, createdByUserName: true, ...commonInputFilter }).extend({
@@ -44,7 +44,7 @@ export const createApiKey = rootOs
     let applicationId: string | null = input.applicationId ?? null;
     const { specifier, fullKey } = generateApiKey();
 
-    await getDB().transaction(async (tx) => {
+    const id = await getDB().transaction(async (tx) => {
       if (applicationId) {
         const [application] = await tx
           .select({ id: aiApplicationT.id })
@@ -71,7 +71,7 @@ export const createApiKey = rootOs
         applicationId = newApp.id;
       }
 
-      await tx
+      const [key] = await tx
         .insert(aiApiKeyT)
         .values({
           name: input.name,
@@ -81,9 +81,13 @@ export const createApiKey = rootOs
           createdByUserId: context.session.user.id,
           specifier,
           hash: apiKeyVerifier(fullKey),
-        });
+        })
+        .returning({ id: aiApiKeyT.id });
+      if (!key) throw new Error("Insert into aiApiKeyT returned no row");
+      return key.id;
     });
     return {
+      id,
       fullKey,
       name: input.name,
       specifier,
@@ -96,12 +100,17 @@ const listApiKey = rootOs.use(withOrganization)
   .route({ path: "/", tags, method: "GET", summary: "List LLM API Keys" })
   .handler(async ({ context }) => {
     const keys = await getDB()
-      .select(pick(aiApiKeyT, "name", "enabled", "collectData", "specifier", "createdAt", "id", "applicationId", "createdByUserId"))
+      .select({
+        ...pick(aiApiKeyT, "name", "enabled", "collectData", "specifier", "createdAt", "id", "applicationId", "createdByUserId"),
+        createdByUserName: userT.name,
+      })
       .from(aiApiKeyT)
+      .leftJoin(userT, sql`${userT.id} = ${aiApiKeyT.createdByUserId}`)
       .where(sql`
         ${aiApiKeyT.organizationId} = ${context.activeOrganizationId}
         AND ${aiApiKeyT.deletedAt} IS NULL
       `)
+      .orderBy(sql`${aiApiKeyT.createdAt} DESC, ${aiApiKeyT.id} DESC`)
       .limit(400);
     return keys;
   });

@@ -7,6 +7,7 @@ import {
 } from "./definitions/model-definition";
 import { resolveTagsForDriver, resolveAllTags, resolveArgsForDriver, resolveRequestParamsForDriver, type RequestParamMap } from "./model-tags";
 import { satisfiesMinVersion } from "./semver";
+import type { ModelType } from "./definitions/model-primitives";
 import { version } from "../../../../package.json";
 
 export type CatalogClientConfig = {
@@ -16,6 +17,8 @@ export type CatalogClientConfig = {
   cacheTtlMs: number;
   logger?: import("common-log").Logger;
 }
+
+const CATALOG_FETCH_TIMEOUT_MS = 10_000;
 
 export type ModelLookup =
   | { status: "found"; model: ModelWithSpecifier }
@@ -85,6 +88,7 @@ export function createCatalogClient(config: CatalogClientConfig) {
     try {
       const res = await fetch(`${baseUrl}/models/v2.json`, {
         headers: etag ? { "If-None-Match": etag } : {},
+        signal: AbortSignal.timeout(CATALOG_FETCH_TIMEOUT_MS),
       });
 
       if (res.status === 304) {
@@ -107,6 +111,7 @@ export function createCatalogClient(config: CatalogClientConfig) {
       // A reachable-once catalog keeps serving its last good generation rather than
       // going blank because one refresh failed.
       if (models.size > 0) {
+        loadedAt = Date.now();
         config.logger?.warn({ err: message }, "Catalog refresh failed, keeping the last snapshot");
         return null;
       }
@@ -205,7 +210,7 @@ export type PaginatedModels = {
 export type FetchModelsParams = {
   page?: number;
   pageSize?: number;
-  type?: "chat" | "embedding" | "rerank" | "transcription";
+  type?: ModelType;
   family?: string;
   tags?: string[];
 }

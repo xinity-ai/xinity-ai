@@ -59,6 +59,9 @@ const EXCLUDED_TOOLS = [
   "organization_deleteOrganization",
   "onboarding_setupOnboarding",
   "onboarding_cli",
+  "deployment_list",
+  "deployment_create",
+  "deployment_enable",
   "instanceAdmin_listUsers",
   "instanceAdmin_banUser",
   "instanceAdmin_unbanUser",
@@ -69,6 +72,11 @@ const EXCLUDED_TOOLS = [
   "instanceAdmin_getOrganizationMembers",
   "instanceAdmin_setSsoSelfManage",
   "apiCall_addExampleCalls",
+  "dynamicConfig_set",
+  "dynamicConfig_clear",
+  "dynamicConfig_setGroup",
+  "dynamicConfig_clearGroup",
+  "compute_removeNode",
 ];
 
 // ─── Setup ──────────────────────────────────────────────────────────
@@ -117,9 +125,9 @@ describe("MCP tool visibility", () => {
   test("tools/list contains expected included tools", () => {
     expect(toolNames).toContain("apiKey_list");
     expect(toolNames).toContain("apiKey_create");
-    expect(toolNames).toContain("deployment_list");
+    expect(toolNames).toContain("deployments_list");
     expect(toolNames).toContain("application_list");
-    expect(toolNames).toContain("health");
+    expect(toolNames).toContain("dynamicConfig_list");
   });
 
   test("tools/call with excluded tool name returns unknown tool error", async () => {

@@ -6,11 +6,11 @@ import { config } from "$lib/server/config";
 import { getDB } from "$lib/server/db";
 import { notifyOrgMembers } from "$lib/server/notifications/notification.service";
 import { NotificationType } from "$lib/server/notifications/events";
-import { memberT, userT, organizationT, invitationT, sql } from "common-db";
+import { memberT, userT, invitationT, sql, driverErrorCode } from "common-db";
 import { isInstanceAdmin, isRoleAvailable, RoleSchema } from "$lib/server/roles";
-import { hasFeature } from "$lib/server/license";
-import { betterAuthErrorBody } from "$lib/server/lib/auth/better-auth-errors";
-import { findOrgName, findOrgDeleteBlockers, purgeSoftDeletedOrgDependents } from "$lib/server/lib/org-queries";
+import { MULTI_ORG_LICENSE_MESSAGE, organizationLimitReached } from "$lib/server/lib/instance/organization-limit";
+import { betterAuthErrorBody, betterAuthErrorMessage } from "$lib/server/lib/auth/better-auth-errors";
+import { findOrgName, findOrgDeleteBlockers, purgeSoftDeletedOrgDependents, deleteOrgCallLogs } from "$lib/server/lib/org-queries";
 
 const log = rootLogger.child({ name: "organization.procedure" });
 const tags = ["Organization"];
@@ -36,15 +36,8 @@ export const createOrganization = rootOs
       throw errors.FORBIDDEN({ message: "Only instance admins can create organizations." });
     }
 
-    // License gate: multi-org requires enterprise license
-    if (!hasFeature("multi-org")) {
-      const existingOrgs = await getDB()
-        .select({ id: organizationT.id })
-        .from(organizationT)
-        .limit(1);
-      if (existingOrgs.length > 0) {
-        throw errors.FORBIDDEN({ message: "Multiple organizations require an Enterprise license. Upgrade at xinity.ai/xinity-pricing." });
-      }
+    if (await organizationLimitReached()) {
+      throw errors.FORBIDDEN({ message: MULTI_ORG_LICENSE_MESSAGE });
     }
 
     rlog.info({ name: input.name, slug: input.slug }, "Creating organization");
@@ -62,10 +55,13 @@ export const createOrganization = rootOs
       throw errors.INTERNAL_SERVER_ERROR({ message: "Failed to create organization" });
     }
 
-    await auth.api.setActiveOrganization({
-      body: { organizationId: org.id },
-      headers: context.request.headers,
-    });
+    // An API key session has no stored row to activate the organization on.
+    if (context.actor.actorType !== "api_key") {
+      await auth.api.setActiveOrganization({
+        body: { organizationId: org.id },
+        headers: context.request.headers,
+      });
+    }
 
     return { id: org.id, name: org.name, slug: org.slug };
   });
@@ -103,7 +99,7 @@ const inviteMember = rootOs
   .use(withOrganization)
   .use(requirePermission({ invitation: ["create"] }))
   .use(auditMiddleware)
-  .meta({ audit: { action: "invitation.create", resource: "invitation", captureInput: ["email", "role"] } })
+  .meta({ audit: { action: "invitation.create", resource: "invitation", resourceId: { fromOutput: "id" }, captureInput: ["email", "role"] } })
   .errors({ CONFLICT: {}, BAD_REQUEST: {} })
   .route({ path: "/invite", method: "POST", tags, summary: "Invite Member" })
   .input(z.object({
@@ -129,7 +125,7 @@ const inviteMember = rootOs
         throw errors.INTERNAL_SERVER_ERROR({ message: "Failed to send invitation" });
       }
 
-      return { success: true };
+      return { success: true, id: result.id };
     } catch (err) {
       const body = betterAuthErrorBody(err);
       switch (body?.code) {
@@ -145,7 +141,7 @@ const inviteMember = rootOs
           throw errors.BAD_REQUEST({ message: "The specified role does not exist" });
         default:
           throw errors.INTERNAL_SERVER_ERROR({
-            message: body?.message ?? (err instanceof Error ? err.message : null) ?? "Failed to send invitation",
+            message: betterAuthErrorMessage(err) ?? "Failed to send invitation",
           });
       }
     }
@@ -270,7 +266,7 @@ const cancelInvitation = rootOs
   });
 
 function isForeignKeyViolation(err: unknown): boolean {
-  return typeof err === "object" && err !== null && (err as { code?: unknown }).code === "23503";
+  return driverErrorCode(err) === "23503";
 }
 
 const deleteOrganization = rootOs
@@ -293,6 +289,7 @@ const deleteOrganization = rootOs
     if (purged > 0) {
       rlog.info({ organizationId: context.activeOrganizationId, purged }, "Purged soft-deleted applications and deployments");
     }
+    await deleteOrgCallLogs(context.activeOrganizationId);
 
     try {
       await auth.api.deleteOrganization({

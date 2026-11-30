@@ -1,26 +1,27 @@
 import "zod/compile";
 
 import { z } from "zod";
-import { DYNAMIC_CONFIG_CHANNEL, logMigrationFailureFatal, readDynamicConfig, sql } from "common-db";
-import { nodeRegistrationSchema, installationStateReportSchema, protocolFingerprint, activationRefusal, createDbConfigFeed, canonicalRegistration, canonicalStateReport, verifyNodeSignature, STREAM_PATH, STATUS_PATH, KEEPALIVE_INTERVAL_HEADER, type TetherRefusal, type TetherRefusalReason, type VerifyFailure } from "common-env";
+import { DYNAMIC_CONFIG_CHANNEL, createDatabaseProbe, databaseDeprecationChecks, logMigrationFailureFatal, readDynamicConfig } from "common-db";
+import { nodeRegistrationSchema, installationStateReportSchema, interconnectReportSchema, heartbeatReportSchema, protocolFingerprint, activationRefusal, createDbConfigFeed, canonicalRegistration, canonicalStateReport, canonicalInterconnectReport, canonicalHeartbeatReport, verifyNodeSignature, STREAM_PATH, STATUS_PATH, INTERCONNECT_PATH, HEARTBEAT_PATH, KEEPALIVE_INTERVAL_HEADER, createHealthHandler, exitOnHealthFlag, parseMetricsAuth, type TetherRefusal, type TetherRefusalReason, type VerifyFailure } from "common-env";
 import { tetherConfig } from "./config-schema";
 import { config, configStore } from "./config";
 import { rootLogger } from "./logger";
 import { checkMigrations, getDB, subscribe, end as endDB } from "./db";
 import { verifySignature, unauthorizedDetail } from "./auth";
-import { addConnection, removeConnection, pushDesiredState, pushConfig, pushConfigToAll, runKeepaliveLoop, sendShutdownToAll, dropAllConnections, isConnected, getConnectedNodeIds, connectedPublicKey } from "./connections";
+import { addConnection, removeConnection, pushDesiredState, pushConfig, pushConfigToAll, runKeepaliveLoop, sendShutdownToAll, dropAllConnections, isConnected, getConnectedNodeIds, connectedPublicKey, markSeen } from "./connections";
 import { createConfigBroadcast } from "./config-broadcast";
-import { buildDesiredState } from "./desired-state";
+import { buildDesiredState, nodesOfGroupsOf } from "./desired-state";
 import { createNotifyBus } from "./notify-bus";
-import { writeRegistration, queueInstallationStates, flushAndStop, readPinnedPublicKey, partitionOwnedStates } from "./status-writer";
-import { handleMetrics, httpMetrics, incRequestRejections } from "./metrics";
+import { writeRegistration, writeInterconnect, queueInstallationStates, flushAndStop, readPinnedPublicKey, partitionOwnedStates, onGroupStagesChanged } from "./status-writer";
+import { handleMetrics, httpMetrics, incRequestRejections, type DaemonEndpoint } from "./metrics";
 import { buildListenTarget } from "./serve-config";
 
 const log = rootLogger;
 
+const SHUTDOWN_DRAIN_TIMEOUT_MS = 5_000;
 const handshakeSchema = z.object({ protocolFingerprint: z.string() });
 
-function refuse(endpoint: "stream" | "status", reason: TetherRefusalReason, error: string, status: number): Response {
+function refuse(endpoint: DaemonEndpoint, reason: TetherRefusalReason, error: string, status: number): Response {
   incRequestRejections(endpoint, reason);
   return Response.json({ error, reason } satisfies TetherRefusal, { status });
 }
@@ -32,9 +33,11 @@ const REJECTION_BY_FAILURE: Partial<Record<VerifyFailure, TetherRefusalReason>> 
   replayed: "unauthorized_replayed",
 };
 
-function rejectUnsigned(endpoint: "stream" | "status", reason: VerifyFailure): Response {
+function rejectUnsigned(endpoint: DaemonEndpoint, reason: VerifyFailure): Response {
   return refuse(endpoint, REJECTION_BY_FAILURE[reason] ?? "unauthorized", unauthorizedDetail(reason), 401);
 }
+
+await exitOnHealthFlag({ ...config.server, tls: !!config.tls });
 
 const refusal = activationRefusal(tetherConfig, rootLogger);
 if (refusal) {
@@ -55,6 +58,12 @@ const notifyBus = createNotifyBus({
   isConnected,
   getConnectedNodeIds,
 });
+
+onGroupStagesChanged((states) =>
+  nodesOfGroupsOf(states.map((state) => state.installationId)).then(
+    (nodeIds) => nodeIds.forEach(notifyBus.queue),
+    (err) => rootLogger.error({ err }, "Failed to tell a group's members about a member's stage"),
+  ));
 
 // Without the subscription a daemon would connect and then never hear about a
 // deployment again, which is worse than refusing to serve at all.
@@ -95,40 +104,18 @@ try {
   rootLogger.error({ err }, "Daemons will not receive dynamic configuration changes");
 }
 
-let databaseReachable = true;
-let probingDatabase = false;
-
-async function probeDatabase(): Promise<void> {
-  if (probingDatabase) {
-    return;
-  }
-  probingDatabase = true;
-  try {
-    await getDB().execute(sql`SELECT 1`);
-    if (!databaseReachable) {
-      log.info("Database reachable again");
-    }
-    databaseReachable = true;
-  } catch (err) {
-    if (databaseReachable) {
-      log.error({ err }, "Database unreachable, dropping all daemon connections");
-      dropAllConnections("db_unreachable");
-    }
-    databaseReachable = false;
-  } finally {
-    probingDatabase = false;
-  }
-}
+const databaseProbe = createDatabaseProbe(getDB, log, () => {
+  log.warn("Dropping all daemon connections until the database is reachable");
+  dropAllConnections("db_unreachable");
+});
 
 let keepaliveTimer: Timer | undefined;
-let databaseProbeTimer: Timer | undefined;
 configStore.watch(
   (value) => value.server.keepaliveIntervalMs(),
   (intervalMs) => {
     clearInterval(keepaliveTimer);
-    clearInterval(databaseProbeTimer);
     keepaliveTimer = runKeepaliveLoop(intervalMs, config.server.livenessTimeoutMs);
-    databaseProbeTimer = setInterval(() => void probeDatabase(), intervalMs);
+    databaseProbe.start(intervalMs);
   },
 );
 
@@ -212,24 +199,39 @@ async function handleSSEStream(req: Request): Promise<Response> {
   });
 }
 
-async function handleStatus(req: Request): Promise<Response> {
-  const refused = verifySignature(req, STATUS_PATH);
+type SignedReport = { nodeId: string; signature: string };
+
+async function verifiedReport<T extends SignedReport>(
+  req: Request,
+  endpoint: Exclude<DaemonEndpoint, "stream">,
+  path: string,
+  schema: z.ZodType<T>,
+  canonical: (report: T, authorization: string) => string,
+): Promise<{ report: T } | { refusal: Response }> {
+  const refused = verifySignature(req, path);
   if (refused) {
-    return rejectUnsigned("status", refused);
+    return { refusal: rejectUnsigned(endpoint, refused) };
   }
-
-  const parsed = installationStateReportSchema.safeParse(await req.json().catch(() => null));
+  const parsed = schema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
-    return refuse("status", "invalid_payload", parsed.error.message, 400);
+    return { refusal: refuse(endpoint, "invalid_payload", parsed.error.message, 400) };
   }
-
-  const { nodeId, states, signature } = parsed.data;
-
+  const { nodeId, signature } = parsed.data;
   const publicKey = connectedPublicKey(nodeId) ?? await readPinnedPublicKey(nodeId);
-  if (!publicKey || !verifyNodeSignature(publicKey, canonicalStateReport(parsed.data, req.headers.get("authorization") ?? ""), signature)) {
-    log.warn({ nodeId, pinned: !!publicKey }, "Status report is not signed by this node");
-    return refuse("status", "invalid_signature", "Report signature is invalid", 401);
+  if (!publicKey || !verifyNodeSignature(publicKey, canonical(parsed.data, req.headers.get("authorization") ?? ""), signature)) {
+    log.warn({ nodeId, pinned: !!publicKey, endpoint }, "Report is not signed by this node");
+    return { refusal: refuse(endpoint, "invalid_signature", "Report signature is invalid", 401) };
   }
+  markSeen(nodeId);
+  return { report: parsed.data };
+}
+
+async function handleStatus(req: Request): Promise<Response> {
+  const verified = await verifiedReport(req, "status", STATUS_PATH, installationStateReportSchema, canonicalStateReport);
+  if ("refusal" in verified) {
+    return verified.refusal;
+  }
+  const { nodeId, states } = verified.report;
 
   const { owned, foreign } = await partitionOwnedStates(nodeId, states);
   if (foreign.length > 0) {
@@ -244,6 +246,22 @@ async function handleStatus(req: Request): Promise<Response> {
   return Response.json({ ok: true });
 }
 
+async function handleInterconnect(req: Request): Promise<Response> {
+  const verified = await verifiedReport(req, "interconnect", INTERCONNECT_PATH, interconnectReportSchema, canonicalInterconnectReport);
+  if ("refusal" in verified) {
+    return verified.refusal;
+  }
+  const { nodeId, interconnect } = verified.report;
+
+  await writeInterconnect(nodeId, interconnect);
+  return Response.json({ ok: true });
+}
+
+async function handleHeartbeat(req: Request): Promise<Response> {
+  const verified = await verifiedReport(req, "heartbeat", HEARTBEAT_PATH, heartbeatReportSchema, canonicalHeartbeatReport);
+  return "refusal" in verified ? verified.refusal : Response.json({ ok: true });
+}
+
 const serveTarget = buildListenTarget(config.server);
 const tls = config.tls && { cert: config.tls.cert, key: config.tls.key };
 
@@ -251,11 +269,16 @@ const server = Bun.serve({
   ...serveTarget,
   tls,
   routes: {
-    "/health": httpMetrics.route("/health", () =>
-      Response.json({ ok: databaseReachable }, { status: databaseReachable ? 200 : 503 })),
+    "/health": httpMetrics.route("/health", createHealthHandler({
+      readiness: { database: databaseProbe.check },
+      deprecations: databaseDeprecationChecks(getDB),
+      credentials: parseMetricsAuth(config.metrics.auth),
+    })),
     "/metrics": handleMetrics,
     "/api/v1/stream": httpMetrics.route("/api/v1/stream", handleSSEStream),
     "/api/v1/status": httpMetrics.route("/api/v1/status", handleStatus),
+    "/api/v1/interconnect": httpMetrics.route("/api/v1/interconnect", handleInterconnect),
+    "/api/v1/heartbeat": httpMetrics.route("/api/v1/heartbeat", handleHeartbeat),
   },
   fetch: httpMetrics.route("<unmatched>", () => new Response("Not Found", { status: 404 })),
 });
@@ -263,15 +286,17 @@ const server = Bun.serve({
 log.info({ ...serveTarget, tls: !!tls }, `Tether started (${tls ? "https" : "http"})`);
 
 async function shutdown() {
+  const requestsDrained = server.stop();
   clearInterval(keepaliveTimer);
-  clearInterval(databaseProbeTimer);
+  databaseProbe.stop();
   await configStore.stop();
   await configBroadcast.stop();
   sendShutdownToAll();
+  // A stream that finishes registering after the shutdown events stays open, so the wait is capped.
+  await Promise.race([requestsDrained, Bun.sleep(SHUTDOWN_DRAIN_TIMEOUT_MS)]);
   await flushAndStop();
   await notifyBus.stop();
   await endDB();
-  server.stop();
   process.exit(0);
 }
 

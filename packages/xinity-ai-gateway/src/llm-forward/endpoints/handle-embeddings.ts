@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { errorResponse, forwardBackendError, recordUsage } from "../util";
+import { errorResponse, forwardBackendError, recordUsage, rethrowIfAborted } from "../util";
 import { withEndpointGuards } from "../endpoint-guards";
 import { rootLogger } from "../../logger";
 import { config } from "../../config";
@@ -49,25 +49,24 @@ export const handleEmbeddingGeneration = withEndpointGuards({
     let raw: Record<string, unknown>;
     try {
       raw = await backendResponse.json() as Record<string, unknown>;
-    } catch {
+    } catch (e) {
+      rethrowIfAborted(e);
       return errorResponse("Backend returned an invalid response", 502);
     }
 
     raw.model = originalModel;
 
     const usageResult = EmbeddingUsageSchema.safeParse(raw.usage);
-
-    if (usageResult.success) {
-      recordUsage({
-        usage: { prompt_tokens: usageResult.data.prompt_tokens, completion_tokens: 0 },
-        auth,
-        modelInfo,
-        callStartTime,
-        logCalls: false,
-      });
-    } else {
-      log.warn({ issues: usageResult.error?.issues }, "Could not extract usage for embeddings");
+    if (!usageResult.success) {
+      log.warn({ issues: usageResult.error.issues }, "Could not extract usage for embeddings");
     }
+    recordUsage({
+      usage: usageResult.success ? { prompt_tokens: usageResult.data.prompt_tokens, completion_tokens: 0 } : undefined,
+      auth,
+      modelInfo,
+      callStartTime,
+      logCalls: false,
+    });
 
     return Response.json(raw);
   },

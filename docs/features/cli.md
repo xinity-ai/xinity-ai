@@ -10,6 +10,8 @@ For the full command reference with flags and examples, see the [CLI package REA
 
 Deploy individual components (`gateway`, `dashboard`, `daemon`, `infoserver`, `db`) or a whole machine with `up all`, as systemd units. Every `up` run is plan-based: configuration and versions are collected first without touching the host, the assembled actions are shown with a config diff, and nothing changes until a single confirmation, which can alternatively produce an equivalent bash script. Infrastructure utilities (`infra-ollama`, `infra-redis`, `infra-postgres`, `infra-seaweedfs`, `infra-prometheus`, `infra-searxng`) detect, install, and configure dependencies.
 
+Before updating a running service to a new release, `up` reads the [deprecations](../deprecations.md) it still depends on, lists the ones that release removes, and only continues on a confirmation. `xinity stack up` does the same across every host.
+
 `xinity rm` removes installed components, with an optional `--purge` flag to also delete state data.
 
 ### Multi-host deployments (`xinity stack`)
@@ -18,11 +20,13 @@ A stack is a local, declarative definition of a whole deployment: shared configu
 
 `xinity stack up` compares every host against the definition, plans migrations, installs, updates, reconfigurations, and removal of components the stack no longer tracks, and applies everything after one review gate. A local state file records which hosts the stack manages, so hosts deleted from the definition are evacuated (all managed components removed) on the next `up`. Each stack pins a release version; all components are held at it, re-pinning happens from the release list in `stack edit`, and nothing updates automatically. `xinity stack doctor` (alias `status`) health-checks all hosts, or one fleet via `--fleet`.
 
-Stacks assume the infrastructure underneath (PostgreSQL, Redis) already exists and take its connection URLs as given; the `infra-*` assistants can provision it beforehand. For a guided single-machine install that also provisions infrastructure, `xinity up all` is the intended path.
+The definition is one JSON file that can also be written directly, by hand or by a coding agent. See [Stack Files](../../deployment/cli/stack-file.md) and its JSON Schema.
+
+Stacks assume the infrastructure underneath (PostgreSQL, and Redis if used) already exists and take its connection URLs as given; the `infra-*` assistants can provision it beforehand. For a guided single-machine install that also provisions infrastructure, `xinity up all` is the intended path.
 
 ### Health checking (`xinity doctor`)
 
-Inspects every installed component: binary presence, systemd service status, configuration completeness, database connectivity and migration state, Redis, infoserver reachability, driver availability (Ollama/vLLM), and GPU detection. Outputs in text, JSON, or YAML. Exits with code 1 on any failure.
+Inspects every installed component: binary presence, systemd service status, configuration completeness, database connectivity and migration state, Redis, infoserver reachability, driver availability (Ollama/vLLM), GPU detection, and the [deprecations](../deprecations.md) each service still depends on. Outputs in text, JSON, or YAML. Exits with code 1 on any failure.
 
 ### API interaction (`xinity act`)
 
@@ -36,7 +40,7 @@ Submitting an empty value unsets a key unless it is required, and Escape leaves 
 
 ### Self-update (`xinity update`)
 
-Downloads the latest release, verifies SHA-256, and atomically replaces the binary with rollback on failure. `--check` reports whether an update is available without installing.
+Downloads the latest release, verifies its signature and SHA-256 (see [Verifying releases](../security/release-verification.md)), and atomically replaces the binary with rollback on failure. `--check` reports whether an update is available without installing.
 
 ### Remote management (`--target-host`)
 

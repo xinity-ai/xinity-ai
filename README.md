@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/xinity-ai/xinity-ai/actions/workflows/tests.yml"><img src="https://github.com/xinity-ai/xinity-ai/actions/workflows/tests.yml/badge.svg" alt="CI" /></a>
   <a href="#licensing"><img src="https://img.shields.io/badge/license-Apache%202.0%20%2F%20ELv2-blue" alt="License" /></a>
-  <a href="https://deepwiki.com/xinity-ai/xinity-ai"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki"></a>
+  <a href="https://deepwiki.com/xinity-ai/xinity-ai"><img src="https://img.shields.io/badge/DeepWiki-Ask-0A66C2" alt="Ask DeepWiki" /></a>
   <a href="https://get.xinity.ai/discord"><img src="https://img.shields.io/badge/Discord-Join%20Us-5865F2?logo=discord&logoColor=white" alt="Discord" /></a>
   <a href="https://github.com/xinity-ai/xinity-ai/stargazers"><img src="https://img.shields.io/github/stars/xinity-ai/xinity-ai?style=social" alt="GitHub Stars" /></a>
   <br/>
@@ -71,17 +71,17 @@ Your existing OpenAI SDK code works unchanged, just point the base URL to your X
 
 ## How is this different?
 
-| | **Xinity AI** | oLLaMa | LocalAI | vLLM |
+| | **Xinity AI** | Ollama | LocalAI | vLLM |
 |---|---|---|---|---|
 | OpenAI-compatible API | ✅ | ✅ | ✅ | ✅ |
-| Multi-model orchestration | ✅ | ❌ | Partial | ❌ |
-| Multi-GPU orchestration | ✅ | ❌ | ❌ | ✅ |
-| Load balancing | ✅ | ❌ | ❌ | ❌ |
-| Web dashboard with RBAC | ✅ | ❌ | ❌ | ❌ |
-| Enterprise auth (SSO/2FA) | ✅ | ❌ | ❌ | ❌ |
+| Multi-model orchestration | ✅ | Partial (single host) | Partial (single host) | ❌ |
+| Multi-GPU orchestration | ✅ | Partial (single host) | Partial | ✅ |
+| Load balancing | ✅ | ❌ | Partial | Partial |
+| Web dashboard with RBAC | ✅ | ❌ | Partial (two roles) | ❌ |
+| Enterprise auth (SSO/2FA) | ✅ | ❌ | Partial (no 2FA) | ❌ |
 | Multi-org tenant isolation | ✅ | ❌ | ❌ | ❌ |
-| Usage tracking & data collection | ✅ | ❌ | ❌ | ❌ |
-| Fine-tuning / distillation pipeline | 🚧 (in progress) | ❌ | ❌ | ❌ |
+| Usage tracking & data collection | ✅ | ❌ | Partial (token counts only) | ❌ |
+| Fine-tuning / distillation pipeline | 🚧 (in progress) | ❌ | Partial (experimental) | ❌ |
 | MCP server (AI-managed infra) | ✅ | ❌ | ❌ | ❌ |
 | EU Governance & Audit trail | ✅ | ❌ | ❌ | ❌ |
 | Fully auditable source code | ✅ | ✅ | ✅ | ✅ |
@@ -170,6 +170,8 @@ Detailed guides for each part of the platform:
 | [Monitoring](docs/features/monitoring.md) | Prometheus metrics (all services), Grafana dashboards, service discovery |
 | [Model Registry](docs/features/model-registry.md) | Infoserver API, model definition schema, registry composition, tag resolution |
 | [Reverse proxy](docs/security/reverse-proxy.md) | nginx and Caddy templates, streaming and upload requirements, rate limiting, protecting `/metrics` |
+| [Verifying releases](docs/security/release-verification.md) | Signed checksums and container images, what the CLI and install scripts check, verifying by hand with cosign |
+| [Vulnerability handling](docs/security/vulnerability-handling.md) | Triage, CRA reporting deadlines, informing users, fixes and advisories, records |
 
 ## Quick start (local development)
 
@@ -233,7 +235,7 @@ See [Package details](#package-details) below for per-package dev commands.
 | Service | Requires running |
 |---|---|
 | **Infoserver** | nothing (standalone) |
-| **Gateway** | Postgres, Redis, Infoserver |
+| **Gateway** | Postgres, Infoserver, and Redis when `REDIS_URL` is set |
 | **Dashboard** | Postgres, Infoserver, Mailhog (for auth emails) |
 | **Daemon** | Postgres, Infoserver, Ollama or vLLM |
 
@@ -299,7 +301,7 @@ Each package's `example.env` is the authoritative source for its variables. Copy
 | Variable | Gateway | Dashboard | Daemon | Infoserver |
 |---|---|---|---|---|
 | `DB_CONNECTION_URL` | yes | yes | yes | no |
-| `REDIS_URL` | yes | no | no | no |
+| `REDIS_URL` | optional | no | no | no |
 | `INFOSERVER_URL` | yes | yes | yes | no |
 | `BETTER_AUTH_SECRET` | no | yes | no | no |
 | `MAIL_URL` / `MAIL_FROM` | no | yes | no | no |
@@ -500,11 +502,6 @@ bun run inspect               # inspect schema
 
 # System tests only (requires running dependencies)
 bun run test:system
-
-# Build Docker images
-docker compose -f docker/build.compose.yaml build gateway
-docker compose -f docker/build.compose.yaml build dashboard
-docker compose -f docker/build.compose.yaml build xinity-infoserver
 ```
 
 ### Docker Compose services

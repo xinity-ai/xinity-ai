@@ -5,12 +5,13 @@ import { createOrganization } from "./organization.procedure";
 import { createApiKey } from "./api-key.procedure";
 import { createDeployment } from "./deployment.procedure";
 import { rootLogger } from "$lib/server/logging";
-import { auth, getGreenlitCallId, adminCreateUser } from "$lib/server/auth-server";
+import { auth, getGreenlitCallId, adminCreateUser, INTERNAL_SIGNIN_DISABLED_MESSAGE } from "$lib/server/auth-server";
 import { config } from "$lib/server/config";
 import { isInstanceAdmin } from "$lib/server/roles";
 import { getDB } from "$lib/server/db";
 import { userT, organizationT, sql } from "common-db";
 import { slugify } from "$lib/util";
+import { MULTI_ORG_LICENSE_MESSAGE, organizationLimitReached } from "$lib/server/lib/instance/organization-limit";
 
 const log = rootLogger.child({ name: "onboarding.procedure" });
 
@@ -28,10 +29,8 @@ async function markEmailVerified(userId: string): Promise<void> {
 async function createOrgWithOwnerMembership(
   orgName: string,
   ownerUserId: string,
-  errors: { CONFLICT: (opts: { message: string }) => Error },
 ): Promise<{ orgId: string; orgSlug: string }> {
   const slug = slugify(orgName);
-  await assertSlugAvailable(slug, errors);
   // CLI onboarding runs without a session, so the creator is named through the
   // server-only userId field; Better Auth adds the owner membership itself.
   const org = await auth.api.createOrganization({
@@ -98,6 +97,7 @@ const setupOnboarding = rootOs
       name: input.orgName,
       slug,
     }, { context });
+    const orgContext = { ...context, pinnedOrganizationId: org.id };
 
     const apiKeyResult = await call(createApiKey, {
       name: "Default API Key",
@@ -106,7 +106,7 @@ const setupOnboarding = rootOs
         name: defaultApplicationName,
         description: "Default application created during onboarding",
       },
-    }, { context }).catch(async (err: unknown) => {
+    }, { context: orgContext }).catch(async (err: unknown) => {
       await discardOrganization(org.id, context.request.headers, rlog);
       throw err;
     });
@@ -118,11 +118,11 @@ const setupOnboarding = rootOs
       try {
         await call(createDeployment, {
           name: publicSpecifier,
-          specifier: input.specifier,
           publicSpecifier,
           enabled: true,
-          replicas: 1,
-        }, { context });
+          type: "managed",
+          managed: { specifier: input.specifier, replicas: 1 },
+        }, { context: orgContext });
         deploymentName = publicSpecifier;
       } catch (err) {
         // The organization and its API key already exist, and the key is only ever
@@ -142,7 +142,7 @@ const setupOnboarding = rootOs
 
 // Unauthenticated and marks an unproven email verified, which is only safe while nobody else could own that address.
 const cli = rootOs
-  .meta({ mcp: false, audit: { action: "onboarding.cli", resource: "user", captureInput: ["email", "orgName"] } })
+  .meta({ mcp: false, audit: { action: "onboarding.cli", resource: "user", resourceId: { fromOutput: "userId" }, captureInput: ["email", "orgName"] } })
   .use(auditMiddleware)
   .route({
     path: "/cli",
@@ -169,6 +169,9 @@ const cli = rootOs
     if (!config.auth.signupEnabled()) {
       throw errors.FORBIDDEN({ message: "User signup is currently disabled" });
     }
+    if (!config.auth.internalSigninEnabled()) {
+      throw errors.FORBIDDEN({ message: INTERNAL_SIGNIN_DISABLED_MESSAGE });
+    }
 
     const [existingUser] = await getDB().select({ id: userT.id }).from(userT).limit(1);
     if (existingUser) {
@@ -183,17 +186,22 @@ const cli = rootOs
       });
     }
 
-    let userId: string;
-    try {
-      ({ userId } = await adminCreateUser(input.email, input.name, input.password));
-    } catch (err) {
-      rlog.error({ err }, "CLI onboarding signup failed");
-      throw errors.CONFLICT({ message: "Failed to create user, email may already be in use" });
+    await assertSlugAvailable(slugify(input.orgName), errors);
+    if (await organizationLimitReached()) {
+      throw errors.FORBIDDEN({ message: MULTI_ORG_LICENSE_MESSAGE });
     }
+
+    const created = await adminCreateUser(input.email, input.name, input.password);
+    if (!created.created) {
+      throw created.reason === "email_taken"
+        ? errors.CONFLICT({ message: "A user with this email already exists." })
+        : errors.BAD_REQUEST({ message: created.reason === "password_too_short" ? "Password is too short." : "Password is too long." });
+    }
+    const { userId } = created;
     rlog.info({ userId, email: input.email }, "CLI onboarding: user created");
 
     await markEmailVerified(userId);
-    const { orgId, orgSlug } = await createOrgWithOwnerMembership(input.orgName, userId, errors);
+    const { orgId, orgSlug } = await createOrgWithOwnerMembership(input.orgName, userId);
     rlog.info({ userId, orgId, orgSlug }, "CLI onboarding: organization created");
 
     const apiKeyResult = await issueServerSideDashboardApiKey(userId, orgId);

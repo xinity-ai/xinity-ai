@@ -27,7 +27,7 @@ Xinity AI consists of four services that the customer installs and operates on t
 
 The **Xinity CLI** is an operator tool for installing, configuring, and managing these services on Linux hosts.
 
-The gateway, dashboard, and tether coordinate through a shared PostgreSQL database that the customer hosts. Daemons do not connect to the database. They communicate exclusively with the tether via authenticated SSE. There is no external coordination endpoint. Redis is used by the Gateway for ephemeral state (authentication caching, load balancer coordination). Both PostgreSQL and Redis are customer-managed.
+The gateway, dashboard, and tether coordinate through a shared PostgreSQL database that the customer hosts. Daemons do not connect to the database. They communicate exclusively with the tether via authenticated SSE. There is no external coordination endpoint. The Gateway keeps ephemeral state (authentication caching, load balancer coordination) in its own process memory, or in Redis when one is configured so that several gateways share it. PostgreSQL and, where used, Redis are customer-managed.
 
 An optional S3-compatible object store can be configured for multimodal image storage. This is also customer-managed; no images are transmitted to Xinity.
 
@@ -52,7 +52,7 @@ Xinity AI is a software platform, not a managed service. All infrastructure comp
 | Component | Role | Notes |
 |---|---|---|
 | **PostgreSQL** | Shared coordination database; stores call logs, users, deployments, API keys | Customer-managed; location determined by customer |
-| **Redis** | Ephemeral gateway state: auth cache, load balancer counters, responses store | Customer-managed |
+| **Redis** | Optional store for ephemeral gateway state: auth cache, load balancer counters, responses store | Customer-managed. Without it the gateway holds this state in process memory |
 | **Ollama / vLLM** | Local inference drivers | Run on customer-managed inference nodes; model weights and inference data do not leave those nodes |
 | **S3-compatible object store** | Optional store for multimodal image data | Customer-managed; not configured by default |
 | **Info Server** | Model catalog metadata (model names, capabilities, driver identifiers) | Defaults to Xinity's hosted instance (`sysinfo.xinity.ai`); metadata lookup only, no inference data. Can be self-hosted (see 3.1 above) |
@@ -75,9 +75,9 @@ When object storage is configured, images submitted in multimodal requests are u
 
 When the Responses API is used with tools enabled, the following optional capabilities may cause data to leave the customer's internal network perimeter:
 
-**Web search (`web_search` tool):** If `WEB_SEARCH_PROVIDER` and `WEB_SEARCH_CREDENTIAL` are configured, the Gateway sends search queries to the configured search backend. Supported providers include SearXNG, Google, Bing, Brave, Tavily, and Serper. Depending on the provider:
+**Web search (`web_search` tool):** If `WEB_SEARCH_PROVIDER` and `WEB_SEARCH_CREDENTIAL` are configured, the Gateway sends search queries to the configured search backend. Supported providers include SearXNG, Google, Bing, Brave, Tavily, Serper, and Keenable. Depending on the provider:
 - Self-hosted SearXNG: queries stay within the customer's network until SearXNG forwards them to external search providers, which is inherent to how web search functions.
-- Third-party providers (Google, Bing, Brave, Tavily, Serper): queries are sent to that provider's API directly.
+- Third-party providers (Google, Bing, Brave, Tavily, Serper, Keenable): queries are sent to that provider's API directly. Keenable logs search requests under its default data policy, with or without a key; only an Enterprise zero-data-retention agreement differs (https://docs.keenable.ai/data-privacy).
 
 Search queries submitted by the LLM may contain content derived from the original inference request. The customer is responsible for the configuration and data handling of their search provider.
 
@@ -106,7 +106,7 @@ Gateway API keys are stored as argon2id hashes. A 25-character specifier prefix 
 
 ### 4.3 Binary integrity and supply chain
 
-All release binaries are distributed with SHA-256 checksums (`SHASUMS256.txt`). The Xinity CLI verifies the SHA-256 hash of every binary it downloads before installation. Secrets in systemd service configurations are stored in mode-600 credential files using systemd's `LoadCredential`, separate from non-secret environment variables.
+All release binaries are distributed with SHA-256 checksums (`SHASUMS256.txt`). The checksum list and all container images are signed with Sigstore keyless signing by the release workflow, so a signature proves a file was built by that workflow, and every signature is recorded in Sigstore's public transparency log. The Xinity CLI verifies the signature of the checksum list and the SHA-256 hash of every binary it downloads before installation, and refuses files that fail either check. Secrets in systemd service configurations are stored in mode-600 credential files using systemd's `LoadCredential`, separate from non-secret environment variables.
 
 ### 4.4 Persistent call logging
 

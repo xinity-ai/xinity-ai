@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { aiApiKeyT, aiApplicationT, aiNodeT, modelDeploymentT, modelInstallationStateT, modelInstallationT, organizationT, preconfigureDB, sql } from "common-db";
-import { getAvailablePort, readProcessOutput, waitForHttp } from "../test-helpers";
+import { aiApiKeyT, aiApplicationT, apiCallT, aiNodeT, apiResponseT, inferenceCallT, deploymentT, deploymentLegacyT, modelInstallationStateT, modelInstallationT, organizationT, preconfigureDB, sql } from "common-db";
+import { METRICS_AUTH, getAvailablePort, readProcessOutput, waitForHttp } from "../test-helpers";
 import { ensureInfoServerRunning, infoServerUrl } from "../infoserver/infoserver-test-helpers";
 import { ensureSystemReady } from "../guard";
 
@@ -15,36 +15,34 @@ const createdOrgIds: string[] = [];
 const createdAppIds: string[] = [];
 const createdApiKeyIds: string[] = [];
 const createdDeploymentIds: string[] = [];
+const createdLegacyIds: string[] = [];
 const createdNodeIds: string[] = [];
 const createdInstallationIds: string[] = [];
 
-/**
- * Soft-deletes (or hard-deletes where no deletedAt exists) all test data
- * created via the helper functions. Safe to call even if some deletes fail.
- */
+// Hard deletes, children first. A soft-deleted deployment or application still holds its organization,
+// which then cannot be deleted, and every later run would start with one more organization.
 export async function cleanupTestData(): Promise<void> {
   const database = getDB();
-  const now = new Date();
-
-  // Reverse order of dependencies: installations → nodes → deployments → keys → apps → orgs
-  const softDeletes: Array<[any, string[]]> = [
+  const createdRows: Array<[any, string[]]> = [
     [modelInstallationT, createdInstallationIds],
     [aiNodeT, createdNodeIds],
-    [modelDeploymentT, createdDeploymentIds],
+    [deploymentT, createdDeploymentIds],
+    [deploymentLegacyT, createdLegacyIds],
     [aiApiKeyT, createdApiKeyIds],
     [aiApplicationT, createdAppIds],
+    [organizationT, createdOrgIds],
   ];
-  for (const [table, ids] of softDeletes) {
-    for (const id of ids) {
-      try { await database.update(table).set({ deletedAt: now }).where(sql`${table.id} = ${id}`); } catch {}
-    }
-  }
+  // A call's reference to its message bodies has no cascade, so the calls go before the organization.
   for (const id of createdOrgIds) {
-    try { await database.delete(organizationT).where(sql`${organizationT.id} = ${id}`); } catch {}
+    await database.delete(inferenceCallT).where(sql`${inferenceCallT.organizationId} = ${id}`);
+    await database.delete(apiResponseT).where(sql`${apiResponseT.organizationId} = ${id}`);
   }
-
-  for (const [, ids] of softDeletes) ids.length = 0;
-  createdOrgIds.length = 0;
+  for (const [table, ids] of createdRows) {
+    for (const id of ids) {
+      await database.delete(table).where(sql`${table.id} = ${id}`);
+    }
+    ids.length = 0;
+  }
 }
 
 function getDB() {
@@ -94,12 +92,13 @@ export async function ensureGatewayRunning(): Promise<void> {
         DB_CONNECTION_URL,
         REDIS_URL,
         INFOSERVER_URL: infoServerUrl(""),
+        METRICS_AUTH,
       },
       stdout: "pipe",
       stderr: "pipe",
     });
 
-    const healthUrl = `http://${HOST}:${PORT}/healthCheck`;
+    const healthUrl = `http://${HOST}:${PORT}/health`;
     const healthWait = waitForHttp(healthUrl, { timeoutMs: 20_000 });
     const exitWait = gatewayProcess.exited.then(async (code) => {
       const output = await readProcessOutput(gatewayProcess!);
@@ -154,6 +153,18 @@ export async function createOrganizationAndApp(): Promise<{ orgId: string; appId
   return { orgId, appId: app!.id };
 }
 
+// The api_call row cascades away with its organization in cleanupTestData.
+export async function createLegacyApiCall(orgId: string): Promise<void> {
+  await getDB().insert(apiCallT).values({
+    organizationId: orgId,
+    model: "legacy-model",
+    specifiedModel: "legacy-model",
+    duration: 1,
+    inputMessages: [],
+    outputMessage: { role: "assistant", content: "" },
+  });
+}
+
 export async function createApiKey(input: {
   orgId: string;
   appId: string;
@@ -188,11 +199,16 @@ export async function createModelDeployment(input: {
 }): Promise<{ id: string; publicSpecifier: string }> {
   const publicSpecifier = input.publicSpecifier ?? `model-${randomUUID()}`;
   const specifier = input.specifier ?? publicSpecifier;
-  const [deployment] = await getDB().insert(modelDeploymentT).values({
+  const [legacy] = await getDB().insert(deploymentLegacyT).values({ specifier }).returning();
+  createdLegacyIds.push(legacy!.id);
+  // The entry shares the legacy row's id, so installations can be created against `id`.
+  const [deployment] = await getDB().insert(deploymentT).values({
+    id: legacy!.id,
     organizationId: input.orgId,
     name: input.name ?? "Gateway Test Model",
     publicSpecifier,
-    specifier,
+    type: "legacy",
+    legacyId: legacy!.id,
     deletedAt: input.deletedAt,
   }).returning();
 
@@ -221,6 +237,7 @@ export async function createAiNode(input: { host?: string; port?: number; estCap
 
 export async function createModelInstallation(input: {
   nodeId: string;
+  deploymentId: string;
   specifier: string;
   port: number;
   estCapacity?: number;
@@ -230,6 +247,7 @@ export async function createModelInstallation(input: {
 }): Promise<{ id: string }> {
   const [installation] = await getDB().insert(modelInstallationT).values({
     nodeId: input.nodeId,
+    legacyId: input.deploymentId,
     specifier: input.specifier,
     estCapacity: input.estCapacity ?? 1,
     port: input.port,
@@ -248,9 +266,10 @@ export async function createModelInstallation(input: {
   return { id: installation!.id };
 }
 
-export async function createReadyInstallationFor(deployment: { publicSpecifier: string }): Promise<{ id: string }> {
+export async function createReadyInstallationFor(deployment: { id: string; publicSpecifier: string }): Promise<{ id: string }> {
   const node = await createAiNode();
   return createModelInstallation({
+    deploymentId: deployment.id,
     nodeId: node.id,
     specifier: deployment.publicSpecifier,
     port: await getAvailablePort(),

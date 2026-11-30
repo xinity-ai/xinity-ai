@@ -1,3 +1,4 @@
+import type { ModelType } from "common-env/model-catalog";
 export type ChecklistData = {
   hasOrganization: boolean;
   hasDeployment: boolean;
@@ -38,6 +39,8 @@ export type TrainingData = {
 };
 
 export type UsageTrendEntry = {
+  /** YYYY-MM-DD as the database counts days. */
+  date: string;
   totalCalls: number;
   loggedCalls: number;
   inputTokens: number;
@@ -57,11 +60,12 @@ export type RecentActivity = {
   outputTokens: number;
   duration: number | null;
   logged: boolean;
+  modelType: ModelType | null;
 };
 
 export type RecentModel = {
   name: string;
-  status: "deployed";
+  status: "enabled" | "disabled";
 };
 
 export type KeyMetrics = {

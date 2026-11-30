@@ -1,14 +1,14 @@
 import {
   catchError,
-  concat,
   defer,
-  EMPTY,
   endWith,
   filter,
   from,
+  finalize,
   ignoreElements,
   mergeMap,
   type Observable,
+  type Subscription,
   switchMap,
   take,
   tap,
@@ -19,30 +19,70 @@ import { config } from "../../config";
 import {
   createDockerVllmOps,
   createSystemdVllmOps,
+  SINGLE_NODE,
+  type MemoryUse,
+  type NodeGroup,
+  type VllmInstanceConfig,
   type VllmOps,
 } from "./vllm-ops";
 import { rootLogger } from "../../logger";
-import { getHardwareProfile } from "../statekeeper";
-import { downloadModel } from "./vllm-download";
-import { estimateConcurrency, type GpuInfo, type ModelSizingFields } from "common-env/model-catalog";
+import { getHardwareProfile, lastInterconnectCheck } from "../statekeeper";
+import { cardCapacityGib, type HardwareProfile } from "../hardware-detect";
+import { DOES_NOT_FIT_ON_NODE, chargedAgainstHostMemory, engineProfile, engineArgValue, sharesHostMemory, gpuId, maxNumSeqs, tensorParallelLayout, type DeploymentSettings, type DesiredGroup, type GpuInfo, type GroupStage, type GroupMemberHealth } from "common-env";
+import { downloadModel, largestWeightFileBytes } from "./vllm-download";
+import { devicesFor, readHostDevices, resolvePinnedCards, type GpuDevices } from "./gpu-devices";
+import { isKnownModelType, type ModelSizingFields, type ModelType } from "common-env/model-catalog";
 import { dropPageCache } from "./page-cache";
-import { resolveInstallationEntry } from "./catalog";
-import { updateInstallationState, getLocalInstallationStates } from "./state";
+import { addressInUse, coupledPaths, linkedSubnets, memberGroupFrom } from "./coupling-network";
+import { peerSourceFor, sharePeerFilesFor } from "./peer-share";
+import { resolveInstallationEntry, type InstallationEntry } from "./catalog";
+import { updateInstallationState, getLocalInstallationState, getLocalInstallationStates } from "./state";
 
 const log = rootLogger.child({ name: "vllm" });
 
+const HEALTHY = "vLLM server healthy";
+const WAITS_FOR_GROUP = "Waiting for the other machines of its group";
+
+const everyMemberAdmitted = (group: DesiredGroup) =>
+  group.members.length === group.size
+  && group.members.every((member) => (member.stage === "admitted" || member.stage === "running"));
+
+const failedInItsAttempt = (group: DesiredGroup) =>
+  group.members.some((member) => member.stage === "failed");
+
+const behindItsGroup = (installation: SyncInstallation, reportedGeneration: number | null | undefined) =>
+  // A member that never reported an attempt counts as on the current one.
+  !!installation.group && (reportedGeneration ?? installation.group.generation) < installation.group.generation;
+
+const GROUP_FAILED = "Stopped, another machine of its group failed";
+
+const servesHttp = (installation: SyncInstallation) => !installation.group || installation.group.rank === 0;
+
+const isUp = (installation: SyncInstallation, ops: VllmOps) =>
+  servesHttp(installation)
+    ? ops.checkHealth(installation.port)
+    // A rank past 0 runs headless with no endpoint to poll, so it counts as up while its process lives.
+    : ops.isAlive(installation.id);
+
+const groupReport = (installation: SyncInstallation, stage: GroupStage) =>
+  (installation.group ? { groupStage: stage, groupGeneration: installation.group.generation } : {});
+
 const FATAL_LOG_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
   { pattern: /Free memory on device.*is less than desired GPU memory utilization|Decrease GPU memory utilization/i, label: "GPU memory utilization too high" },
-  { pattern: /torch\.cuda\.OutOfMemoryError|torch\.OutOfMemoryError|CUDA out of memory/i, label: "GPU out of memory" },
+  { pattern: /torch\.(cuda\.)?OutOfMemoryError|(CUDA|HIP|XPU) out of memory|UR_RESULT_ERROR_OUT_OF_DEVICE_MEMORY/i, label: "GPU out of memory" },
   { pattern: /Bfloat16 is not supported|bfloat16.*not supported/i, label: "GPU does not support bfloat16" },
-  { pattern: /CUDA error: invalid device ordinal/i, label: "Invalid GPU device index" },
+  { pattern: /(CUDA|HIP) error: invalid device ordinal/i, label: "Invalid GPU device index" },
+  { pattern: /hipErrorNoBinaryForGpu|HIP error: invalid device function/i, label: "vLLM build has no kernels for this GPU" },
   { pattern: /NVIDIA driver on your system is too old|provided PTX was compiled with an unsupported toolchain|cuda capability.*not compatible/i, label: "CUDA/driver version mismatch" },
-  { pattern: /RuntimeError:.*CUDA error/i, label: "CUDA runtime error" },
+  { pattern: /RuntimeError:.*(CUDA|HIP) error|(UR|ZE)_RESULT_ERROR_/i, label: "GPU runtime error" },
   { pattern: /could not select device driver|unknown or invalid runtime name: nvidia|Found no NVIDIA driver/i, label: "NVIDIA container runtime missing" },
+  { pattern: /No HIP GPUs are available/i, label: "No GPU visible to vLLM" },
   { pattern: /ncclSystemError|ncclInternalError|NCCL error/i, label: "NCCL communication error" },
   { pattern: /address already in use|Address already in use/i, label: "Port already in use" },
   { pattern: /Model architectures \[.*\] are not supported/i, label: "Unsupported model architecture" },
-  { pattern: /max_model_len.*is too large|the model's max seq_len/i, label: "Configured context length too large" },
+  { pattern: /No available memory for the cache blocks/i, label: "No GPU memory left for the KV cache" },
+  { pattern: /the model's max seq[ _]len/i, label: "KV cache too small for one full-context request" },
+  { pattern: /max_model_len.*is too large/i, label: "Configured context length too large" },
   { pattern: /Access to model.*is restricted|gated repo|Cannot access gated repo|You must have access to it and be authenticated/i, label: "HuggingFace authentication required" },
   { pattern: /OSError:.*does not appear to have a file named|repository.*not found|does not exist on the Hub/i, label: "Model files missing or not found" },
   { pattern: /PermissionError:.*triton|triton.*PermissionError/i, label: "Triton cache permission error" },
@@ -52,7 +92,7 @@ const FATAL_LOG_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
   { pattern: /Engine core initialization failed|EngineCore failed to start/i, label: "Engine initialization failed" },
 ];
 
-function matchFatalPattern(logs: string): string | null {
+export function matchFatalPattern(logs: string): string | null {
   for (const { pattern, label } of FATAL_LOG_PATTERNS) {
     if (pattern.test(logs)) {
       return label;
@@ -91,11 +131,23 @@ async function warmupChatModel(port: number, model: string): Promise<void> {
   } catch { /* best-effort */ }
 }
 
+const VLLM_TYPE_LAUNCH: Record<ModelType, { args: string[]; chatWarmup: boolean }> = {
+  chat: { args: [], chatWarmup: true },
+  embedding: { args: ["--runner", "pooling"], chatWarmup: false },
+  rerank: { args: ["--runner", "pooling"], chatWarmup: false },
+  transcription: { args: [], chatWarmup: false },
+  image: { args: ["--omni"], chatWarmup: false },
+};
+
+// The catalog defaults an absent type to chat.
+const typeLaunch = (modelType: string | undefined) => VLLM_TYPE_LAUNCH[isKnownModelType(modelType) ? modelType : "chat"];
+
 async function markInstallationReady(installation: SyncInstallation, providerModel: string, modelType?: string): Promise<void> {
-  if (modelType !== "embedding" && modelType !== "rerank" && modelType !== "transcription") {
+  if (servesHttp(installation) && typeLaunch(modelType).chatWarmup) {
     await warmupChatModel(installation.port, providerModel);
   }
-  await updateInstallationState(installation.id, "ready", { statusMessage: "vLLM server healthy" });
+  await updateInstallationState(installation.id, "ready", { statusMessage: HEALTHY, ...groupReport(installation, "running") });
+  admittedGb.delete(installation.id);
 }
 
 function throttledDownloadProgress(installationId: string, intervalMs: number): (progress: number) => Promise<void> {
@@ -121,6 +173,9 @@ function pollUntilHealthy$(
     mergeMap(async () => {
       const alive = await ops.isAlive(installation.id);
       if (!alive) {
+        if (await ops.wasOomKilled(installation.id)) {
+          throw new Error(`Stopped while loading, ${OVER_HOST_BUDGET}`);
+        }
         throw new Error(`Container for ${installation.specifier} (${installation.id}) died before becoming healthy`);
       }
 
@@ -142,7 +197,7 @@ function pollUntilHealthy$(
         }
       }
 
-      return ops.checkHealth(installation.port);
+      return isUp(installation, ops);
     }),
     tap((healthy) => {
       if (!healthy && Date.now() > deadline) {
@@ -157,66 +212,258 @@ function pollUntilHealthy$(
   );
 }
 
-async function downloadAndStart(installation: SyncInstallation, ops: VllmOps): Promise<{ modelType: string | undefined; providerModel: string }> {
+// Loading can take many minutes, and a sync that waited for it would hold every other installation
+// on the node, the other members of its group included.
+const healthWatches = new Map<string, Subscription>();
+
+function watchUntilHealthy(installation: SyncInstallation, ops: VllmOps, providerModel: string, modelType?: string): void {
+  stopWatching(installation.id);
+  const watch: Subscription = pollUntilHealthy$(installation, ops, providerModel, modelType).pipe(
+    catchError((err) => failInstallation(err, installation, ops, true)),
+    finalize(() => {
+      if (healthWatches.get(installation.id) === watch) {
+        healthWatches.delete(installation.id);
+      }
+    }),
+  ).subscribe();
+  healthWatches.set(installation.id, watch);
+}
+
+function stopWatching(installationId: string): void {
+  healthWatches.get(installationId)?.unsubscribe();
+  healthWatches.delete(installationId);
+}
+
+// vLLM sizes --kv-cache-memory-bytes per card, so an installation split across cards passes each
+// card's share, and sizes utilization against one card's weights and cache.
+export function perCardSizing(
+  installation: Pick<SyncInstallation, "specifier" | "estCapacity" | "kvCacheCapacity">,
+  sizing: ModelSizingFields | undefined,
+  cards: number,
+): CardShare {
+  // estCapacity is the VRAM occupied, which includes every card's copy of a replicated kv head, so
+  // weights come from the catalog. Only a legacy entry lacks sizing, and it is never split.
+  const weightGb = sizing
+    ? sizing.weightGb - (sizing.hostWeightGb ?? 0)
+    : installation.estCapacity - installation.kvCacheCapacity;
+  if (cards <= 1) {
+    return { weightGb, kvCacheGb: installation.kvCacheCapacity };
+  }
+  const layout = tensorParallelLayout({ ...sizing, weightGb }, { tensorParallelSize: cards, kvCacheGb: installation.kvCacheCapacity });
+  if (!layout) {
+    throw new Error(`${installation.specifier} cannot run tensor parallel across ${cards} cards`);
+  }
+  return { weightGb: layout.perCardWeightGb, kvCacheGb: layout.perCardKvCacheGb };
+}
+
+type StartOutcome =
+  | { started: true; modelType: string | undefined; providerModel: string }
+  | { started: false; waiting: string; groupStage?: GroupStage; groupGeneration?: number };
+
+const downloaded = new Set<string>();
+
+async function ensureDownloaded(installation: SyncInstallation, entry: InstallationEntry): Promise<void> {
+  if (downloaded.has(installation.id)) {
+    return;
+  }
+  const source = peerSourceFor(installation.group);
+  await updateInstallationState(installation.id, "downloading", {
+    statusMessage: source ? `Copying from ${source.name}` : "Downloading model",
+    progress: 0,
+    ...groupReport(installation, "preparing"),
+  });
+  await downloadModel(entry.engineSpecifier, throttledDownloadProgress(installation.id, 5000), entry.downloadFilter, { source });
+  downloaded.add(installation.id);
+}
+
+async function admitOnNode(
+  installation: SyncInstallation,
+  entry: InstallationEntry,
+  charge: (NodeCharge & { cards: number }) | undefined,
+  profile: HardwareProfile,
+  running: SyncInstallation[],
+): Promise<string | undefined> {
+  if (installation.group && !admittedGb.has(installation.id)) {
+    for (const { address } of installation.group.addresses) {
+      if (await addressInUse(address)) {
+        throw new Error(`Coupling address ${address} is already in use on its network`);
+      }
+    }
+  }
+  await dropPageCache();
+  if (!charge) {
+    return undefined;
+  }
+  // Admission reserves what the scheduler charged for loading, so a member it placed is never refused here for it.
+  const loadingGb = engineProfile().hostLoadingPerLargestFile * (entry.sizing?.largestFileGb ?? 0);
+  const sharedHostMemory = sharesHostMemory(profile.gpus);
+  return admit(installation.id, {
+    neededGb: chargedAgainstHostMemory({ gpuGb: charge.gpuGbPerCard * charge.cards, hostGb: charge.hostGb }, sharedHostMemory) + loadingGb,
+    chargedElsewhereGb: running.reduce((total, other) => total + chargedAgainstHostMemory({ gpuGb: other.estCapacity, hostGb: other.hostCapacity ?? 0 }, sharedHostMemory), 0),
+    usableGb: profile.hostMemoryGb,
+  });
+}
+
+async function downloadAndStart(installation: SyncInstallation, running: SyncInstallation[], ops: VllmOps): Promise<StartOutcome> {
   const entry = await resolveInstallationEntry(installation.specifier, "vllm");
   if (!entry) {
     throw new Error(`No vllm catalog entry for installation ${installation.id}`);
   }
   const providerModel = entry.engineSpecifier;
+  const profile = await getHardwareProfile();
+  const pinnedCards = resolvePinnedCards(profile.gpus, installation.gpuIds);
+  const devices = devicesFor(pinnedCards, profile.gpus, await readHostDevices());
+  const perCard = perCardSizing(installation, entry.sizing, devices.tensorParallelSize * (installation.group?.size ?? 1));
 
-  await updateInstallationState(installation.id, "downloading", { statusMessage: "Downloading model", progress: 0 });
+  await ensureDownloaded(installation, entry);
 
-  await downloadModel(
-    providerModel,
-    throttledDownloadProgress(installation.id, 5000),
-    entry.downloadFilter,
-  );
+  const charge = footprintCharge(installation, entry.sizing, devices.tensorParallelSize);
+  const waiting = await admitOnNode(installation, entry, charge && { ...charge, cards: devices.tensorParallelSize }, profile, running);
+  if (waiting) {
+    return { started: false, waiting, ...groupReport(installation, "preparing") };
+  }
+  if (installation.group && !everyMemberAdmitted(installation.group)) {
+    return { started: false, waiting: WAITS_FOR_GROUP, ...groupReport(installation, "admitted") };
+  }
+  downloaded.delete(installation.id);
 
   await updateInstallationState(installation.id, "installing", { statusMessage: "Starting vLLM service" });
-
-  const profile = await getHardwareProfile();
-  const gpuMemoryUtilization = computeGpuUtilization(installation, profile);
-  const modelType = entry.type;
-
-  await dropPageCache();
-
-  await ops.start(installation.id, {
-    model: providerModel,
+  await ops.start(installation.id, launchConfig({
+    model: {
+      vllmProviderName: providerModel,
+      modelType: entry.type,
+      trustRemoteCode: entry.tags.includes("custom_code"),
+      hasToolsTag: entry.tags.includes("tools"),
+      args: entry.args,
+    },
     port: installation.port,
-    kvCacheBytes: `${installation.kvCacheCapacity}g`,
-    trustRemoteCode: entry.tags.includes("custom_code"),
-    gpuMemoryUtilization,
-    extraArgs: buildVllmExtraArgs(
-      modelType,
-      entry.tags.includes("tools"),
-      entry.args,
-      concurrencyCap(entry.sizing, profile.gpus, installation.kvCacheCapacity),
-    ),
+    share: perCard,
+    charge,
+    maxNumSeqs: installation.hostCapacity === null
+      ? entry.sizing && maxNumSeqs({ sizing: entry.sizing, engineArgs: entry.args }, profile.gpus, installation.kvCacheCapacity)
+      : installation.maxNumSeqs ?? undefined,
+    loadingGb: await loadingAllowanceGb(providerModel),
+    profile,
+    devices,
+    group: installation.group ? memberGroupFrom(installation.group, await coupledPaths()) : SINGLE_NODE,
     settings: installation.settings,
-  });
+    gpuIds: installation.gpuIds,
+  }));
 
-  return { modelType, providerModel };
+  return { started: true, modelType: entry.type, providerModel };
 }
 
-/**
- * vLLM's default max_num_seqs is 1024. A hybrid model reserves per-sequence recurrent
- * state for every one of those up front and dies at cuda-graph capture long before the
- * usual max_model_len check runs, so the default alone makes such a model unlaunchable.
- * The sweet spot also stops a deployment batching past the point where total throughput
- * has flattened and only per-request latency is still moving.
- *
- * Undefined for a legacy entry, or one stating no kvBytesPerToken, leaving vLLM's default
- * in place rather than guessing a cap from figures the entry does not carry.
- */
-export function concurrencyCap(
+export type NodeCharge = { gpuGbPerCard: number; hostGb: number };
+
+// A row of the deprecated format is charged no host part, which a limit would turn into a kill.
+function footprintCharge(
+  installation: Pick<SyncInstallation, "estCapacity" | "hostCapacity">,
   sizing: ModelSizingFields | undefined,
-  gpus: GpuInfo[],
-  kvCacheGb: number,
-): number | undefined {
-  if (!sizing) {
+  cards: number,
+): NodeCharge | undefined {
+  if (!sizing || installation.hostCapacity === null) {
     return undefined;
   }
-  return estimateConcurrency({ sizing, engine: "vllm" }, { gpus }, { kvCacheGb })?.sweetSpot;
+  return { gpuGbPerCard: installation.estCapacity / cards, hostGb: installation.hostCapacity };
+}
+
+const HOST_LIMIT_MARGIN = 1.1;
+const HOST_LIMIT_MIN_BYTES = 2 ** 30;
+
+export async function loadingAllowanceGb(providerModel: string, engineVersion?: string): Promise<number> {
+  return engineProfile(engineVersion).hostLoadingPerLargestFile * (await largestWeightFileBytes(providerModel)) / 1e9;
+}
+
+// A running container keeps the limit it started with, so the loading allowance stays in it after loading.
+export function hostMemoryLimitBytes(hostGb: number, loadingGb: number): number {
+  return Math.max(Math.ceil((hostGb * HOST_LIMIT_MARGIN + loadingGb) * 1e9), HOST_LIMIT_MIN_BYTES);
+}
+
+export type CardShare = { weightGb: number; kvCacheGb: number };
+
+export type LaunchPlan = {
+  model: { vllmProviderName: string; modelType: string | undefined; trustRemoteCode: boolean; hasToolsTag: boolean; args: readonly string[] };
+  port: number;
+  share: CardShare;
+  charge: NodeCharge | undefined;
+  maxNumSeqs: number | undefined;
+  loadingGb: number;
+  profile: HardwareProfile;
+  devices: GpuDevices;
+  group: NodeGroup;
+  settings?: DeploymentSettings | null;
+  gpuIds?: string[];
+  gpuMemoryUtilization?: number;
+};
+
+export function launchConfig(plan: LaunchPlan): VllmInstanceConfig {
+  const { model, share, charge } = plan;
+  return {
+    model: model.vllmProviderName,
+    port: plan.port,
+    kvCacheBytes: `${share.kvCacheGb}g`,
+    trustRemoteCode: model.trustRemoteCode,
+    gpuMemoryUtilization: plan.gpuMemoryUtilization ?? computeGpuUtilization({
+      specifier: model.vllmProviderName,
+      gpuGb: charge?.gpuGbPerCard ?? fittedGpuGb(share.weightGb, share.kvCacheGb),
+      gpuIds: plan.gpuIds,
+    }, plan.profile),
+    extraArgs: buildVllmExtraArgs(model.modelType, model.hasToolsTag, model.args, plan.maxNumSeqs),
+    settings: plan.settings,
+    devices: plan.devices,
+    group: plan.group,
+    hostMemoryLimitBytes: charge && hostMemoryLimitBytes(charge.hostGb, plan.loadingGb),
+  };
+}
+
+async function availableMemoryGb(): Promise<number> {
+  const meminfo = await Bun.file("/proc/meminfo").text();
+  const kib = Number(/^MemAvailable:\s+(\d+) kB$/m.exec(meminfo)?.[1] ?? 0);
+  return (kib * 1024) / 1e9;
+}
+
+// An installation still loading has not taken its memory yet, so it holds what it was admitted for
+// until it is ready.
+const admittedGb = new Map<string, number>();
+
+function abandonStart(installationId: string): void {
+  admittedGb.delete(installationId);
+  downloaded.delete(installationId);
+}
+
+function forgetUndesired(desiredIds: ReadonlySet<string>): void {
+  for (const id of new Set([...healthWatches.keys(), ...admittedGb.keys(), ...downloaded])) {
+    if (!desiredIds.has(id)) {
+      stopWatching(id);
+      abandonStart(id);
+    }
+  }
+}
+
+type AdmissionRequest = { neededGb: number; chargedElsewhereGb: number; usableGb: number | undefined };
+
+// One check at a time, or two starts read the same free memory and both pass.
+let admissionTurn: Promise<unknown> = Promise.resolve();
+
+// vLLM checks each card against its window itself. Host memory nothing else checks.
+function admit(installationId: string, request: AdmissionRequest): Promise<string | undefined> {
+  const turn = admissionTurn.then(async () => {
+    if (admittedGb.has(installationId)) {
+      return undefined;
+    }
+    const { neededGb, chargedElsewhereGb, usableGb } = request;
+    if (usableGb !== undefined && neededGb > usableGb - chargedElsewhereGb) {
+      throw new Error(`${DOES_NOT_FIT_ON_NODE}: needs ${neededGb.toFixed(1)} GB, at most ${Math.max(0, usableGb - chargedElsewhereGb).toFixed(1)} GB can be free`);
+    }
+    const availableGb = await availableMemoryGb() - [...admittedGb.values()].reduce((total, gb) => total + gb, 0);
+    if (availableGb < neededGb) {
+      return `Waiting for memory: needs ${neededGb.toFixed(1)} GB, ${Math.max(0, availableGb).toFixed(1)} GB free`;
+    }
+    admittedGb.set(installationId, neededGb);
+    return undefined;
+  });
+  admissionTurn = turn.catch(() => undefined);
+  return turn;
 }
 
 export function buildVllmExtraArgs(
@@ -225,32 +472,50 @@ export function buildVllmExtraArgs(
   args: readonly string[],
   maxNumSeqs?: number,
 ): string[] {
-  const capConcurrency = maxNumSeqs !== undefined && !args.includes("--max-num-seqs");
+  const capConcurrency = maxNumSeqs !== undefined && engineArgValue(args, "--max-num-seqs") === undefined;
   return [
-    ...(modelType === "embedding" || modelType === "rerank" ? ["--runner", "pooling"] : []),
+    ...typeLaunch(modelType).args,
     ...(hasToolsTag ? ["--enable-auto-tool-choice"] : []),
     ...(capConcurrency ? ["--max-num-seqs", String(maxNumSeqs)] : []),
     ...args,
   ];
 }
 
-/** Multiplier applied to estimated capacity to leave headroom for activations and fragmentation. */
-const CAPACITY_OVERHEAD_FACTOR = 1.1;
+// CUDA context, activations and CUDA graphs cost a fixed amount plus a share of the weights,
+// not a share of weights plus cache. Fitted to measured loads, see the test that asserts it.
+const OVERHEAD_BASE_GIB = 3.5;
+const OVERHEAD_WEIGHT_FRACTION = 0.15;
+const GB_PER_GIB = 1.073741824;
+
+export function fittedGpuGb(weightGb: number, kvCacheGb: number): number {
+  return weightGb * (1 + OVERHEAD_WEIGHT_FRACTION) + kvCacheGb + OVERHEAD_BASE_GIB * GB_PER_GIB;
+}
+
 /** Hard cap on vLLM's --gpu-memory-utilization so the driver never claims the whole device. */
 const MAX_GPU_UTILIZATION = 0.90;
 
+// An unpinned installation runs on the first card.
+function pinnedCardIndices(gpus: readonly GpuInfo[], cardIds: readonly string[]): number[] {
+  const indices = gpus.flatMap((gpu, index) => {
+    const id = gpuId(gpu);
+    return id !== undefined && cardIds.includes(id) ? [index] : [];
+  });
+  return indices.length > 0 ? indices : [0];
+}
+
 export function computeGpuUtilization(
-  installation: Pick<SyncInstallation, "specifier" | "estCapacity">,
-  profile: { gpuCount: number; detectedCapacityGb: number; physicalCapacityGb: number },
+  installation: { specifier: string; gpuGb: number; gpuIds?: string[] },
+  profile: Pick<HardwareProfile, "gpus" | "gpuCount" | "systemRamMb" | "detectedCapacityGb" | "physicalCapacityGb">,
 ): number | undefined {
   if (profile.gpuCount === 0 || profile.physicalCapacityGb === 0) {
     return undefined;
   }
 
-  const requiredGb = installation.estCapacity * CAPACITY_OVERHEAD_FACTOR;
+  const neededGib = installation.gpuGb / GB_PER_GIB;
+  const cardGib = cardCapacityGib(profile, pinnedCardIndices(profile.gpus, installation.gpuIds ?? []));
   const headroomCap = profile.detectedCapacityGb / profile.physicalCapacityGb;
   const utilization = Math.min(
-    requiredGb / profile.physicalCapacityGb,
+    neededGib / cardGib,
     headroomCap,
     MAX_GPU_UTILIZATION,
   );
@@ -259,8 +524,8 @@ export function computeGpuUtilization(
     {
       model: installation.specifier,
       gpuMemoryUtilization: utilization.toFixed(3),
-      estCapacityGb: installation.estCapacity,
-      physicalCapacityGb: profile.physicalCapacityGb,
+      neededGib,
+      cardCapacityGib: cardGib,
       detectedCapacityGb: profile.detectedCapacityGb,
     },
     "Calculated GPU memory utilization",
@@ -272,39 +537,58 @@ export function computeGpuUtilization(
 // Reconciliation
 // ---------------------------------------------------------------------------
 
-function reconcileStaleStates$(
-  installations: Array<SyncInstallation>,
-  activeSet: Set<string>,
-  ops: VllmOps,
-): Observable<void> {
-  const activeAndDesired = installations.filter((i) => activeSet.has(i.id));
-  if (activeAndDesired.length === 0) {
-    return EMPTY;
-  }
+async function eachAtMost<T>(items: T[], concurrency: number, work: (item: T) => Promise<void>): Promise<void> {
+  const queue = [...items];
+  await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
+    for (let item = queue.shift(); item !== undefined; item = queue.shift()) {
+      await work(item);
+    }
+  }));
+}
 
+async function reconcileStaleStates(installations: SyncInstallation[], activeSet: Set<string>, ops: VllmOps): Promise<void> {
+  const activeAndDesired = installations.filter((i) => activeSet.has(i.id) && !healthWatches.has(i.id));
   const stateMap = getLocalInstallationStates(activeAndDesired.map((i) => i.id));
-  const needsReconciliation = activeAndDesired.filter((i) => {
-    const state = stateMap.get(i.id);
-    return !state || state.lifecycleState !== "ready";
-  });
-
+  const needsReconciliation = activeAndDesired.filter((i) => stateMap.get(i.id)?.lifecycleState !== "ready");
   if (needsReconciliation.length === 0) {
-    return EMPTY;
+    return;
   }
 
   log.info(
     { instances: needsReconciliation.map((i) => `${i.specifier} (${i.id})`) },
     "vLLM reconciling stale state for running instances",
   );
+  await eachAtMost(needsReconciliation, 4, (installation) => reconcileOne(installation, stateMap.get(installation.id), ops));
+}
 
-  return from(needsReconciliation).pipe(
-    mergeMap(
-      (installation) => defer(() => from(reconcileOne(installation, stateMap.get(installation.id), ops))),
-      4,
-    ),
-    ignoreElements(),
-    endWith(void 0 as void),
-  );
+const OVER_HOST_BUDGET = "over its host memory budget";
+
+const HOST_USE_WARNING_SHARE = 0.9;
+const HOST_USE_WARNING_PREFIX = "Using";
+
+export function hostUseMessage(use: MemoryUse | undefined): string | undefined {
+  if (!use?.limitBytes || use.usedBytes < HOST_USE_WARNING_SHARE * use.limitBytes) {
+    return undefined;
+  }
+  return `${HOST_USE_WARNING_PREFIX} ${(use.usedBytes / 1e9).toFixed(1)} of its ${(use.limitBytes / 1e9).toFixed(1)} GB host memory budget`;
+}
+
+async function reportHostUse(installation: SyncInstallation, statusMessage: string | null, ops: VllmOps): Promise<void> {
+  const warning = hostUseMessage(await ops.memoryUse(installation.id));
+  const warned = statusMessage?.startsWith(HOST_USE_WARNING_PREFIX) ?? false;
+  if (warning && warning !== statusMessage) {
+    await updateInstallationState(installation.id, "ready", { statusMessage: warning });
+    log.warn({ model: installation.specifier, installationId: installation.id, warning }, "vLLM close to its host memory budget");
+  } else if (!warning && warned) {
+    await updateInstallationState(installation.id, "ready", { statusMessage: HEALTHY });
+  }
+}
+
+async function reportHostUses(installations: SyncInstallation[], activeSet: Set<string>, ops: VllmOps): Promise<void> {
+  const running = installations.filter((installation) => activeSet.has(installation.id));
+  const states = getLocalInstallationStates(running.map((installation) => installation.id));
+  const ready = running.filter((installation) => states.get(installation.id)?.lifecycleState === "ready");
+  await eachAtMost(ready, 4, (installation) => reportHostUse(installation, states.get(installation.id)?.statusMessage ?? null, ops));
 }
 
 async function reconcileOne(
@@ -312,9 +596,9 @@ async function reconcileOne(
   currentState: { lifecycleState: string } | undefined,
   ops: VllmOps,
 ): Promise<void> {
-  const healthy = await ops.checkHealth(installation.port);
+  const healthy = await isUp(installation, ops);
   if (healthy) {
-    await updateInstallationState(installation.id, "ready", { statusMessage: "vLLM server healthy (reconciled)" });
+    await updateInstallationState(installation.id, "ready", { statusMessage: "vLLM server healthy (reconciled)", ...groupReport(installation, "running") });
     log.info({ model: installation.specifier, installationId: installation.id }, "vLLM reconciled to ready");
     return;
   }
@@ -325,10 +609,12 @@ async function reconcileOne(
     const restartCount = await ops.getRestartCount(installation.id);
     if (restartCount >= config.vllm.maxRestartCount()) {
       const { logs, fatalMatch } = await captureLogsAndMatch(installation.id, ops);
+      const cause = await ops.wasOomKilled(installation.id) ? OVER_HOST_BUDGET : fatalMatch;
       await updateInstallationState(installation.id, "failed", {
-        errorMessage: `Container crash-looping (${restartCount} restarts${fatalMatch ? `, ${fatalMatch}` : ""})`,
+        errorMessage: `Container crash-looping (${restartCount} restarts${cause ? `, ${cause}` : ""})`,
         statusMessage: "Container crash-looping",
         failureLogs: logs || null,
+        ...groupReport(installation, "failed"),
       });
       await ops.stop(installation.id).catch(() => {});
       log.warn({ model: installation.specifier, installationId: installation.id, restartCount }, "vLLM reconciled to failed (crash-loop)");
@@ -341,124 +627,151 @@ async function reconcileOne(
       log.info({ model: installation.specifier, installationId: installation.id }, "vLLM reconciled to installing (alive, not yet healthy)");
     }
   } else {
-    const logs = await ops.getLogs(installation.id).catch(() => "");
-    await updateInstallationState(installation.id, "failed", {
-      errorMessage: "Container exited unexpectedly",
-      statusMessage: "Container not running",
-      failureLogs: logs || null,
-    });
+    await reportExited(installation, ops);
     log.warn({ model: installation.specifier, installationId: installation.id }, "vLLM reconciled to failed (container dead)");
   }
 }
+
+async function reportExited(installation: SyncInstallation, ops: VllmOps): Promise<void> {
+  const logs = await ops.getLogs(installation.id).catch(() => "");
+  const overBudget = await ops.wasOomKilled(installation.id);
+  await updateInstallationState(installation.id, "failed", {
+    errorMessage: overBudget ? `Stopped, ${OVER_HOST_BUDGET}` : "Container exited unexpectedly",
+    statusMessage: "Container not running",
+    failureLogs: logs || null,
+    ...groupReport(installation, "failed"),
+  });
+}
+
+const exitedWhileRunning = (installation: SyncInstallation) =>
+  // A member never restarts on its own. When its group still counts it as running but nothing runs here, it has exited.
+  !!installation.group
+  && installation.group.members.some((member) => member.rank === installation.group!.rank && member.stage === "running");
 
 // ---------------------------------------------------------------------------
 // Sync entry point
 // ---------------------------------------------------------------------------
 
+let syncedMembers: SyncInstallation[] = [];
+
+export function groupMembersHealth(): GroupMemberHealth[] {
+  return syncedMembers.map(({ id, specifier, group }) => {
+    const { members: _members, ...rest } = group!;
+    const state = getLocalInstallationState(id);
+    return { specifier, group: rest, stage: state?.groupStage ?? null, stageGeneration: state?.groupGeneration ?? null };
+  });
+}
+
 export function syncVllmInstallations$(
   installations: Array<SyncInstallation>,
   ops: VllmOps = resolveDefaultOps(),
 ): Observable<void> {
-  return defer(() => from(ops.ensureSetup())).pipe(
-    switchMap(() => from(ops.listRunning())),
-    switchMap((activeIds) => {
-      const desiredIds = new Set(installations.map((i) => i.id));
-      const activeSet = new Set(activeIds);
-      const toRemove = activeIds.filter((id) => !desiredIds.has(id));
-      const candidates = installations.filter((i) => !activeSet.has(i.id));
-
-      if (toRemove.length) {
-        log.info({ ids: toRemove }, "vLLM removing stale instances");
-      }
-      if (candidates.length) {
-        log.info({ instances: candidates.map((i) => `${i.specifier} (${i.id})`) }, "vLLM adding instances");
-      }
-
-      const reconcile$ = reconcileStaleStates$(installations, activeSet, ops);
-      const remove$ = removeStaleContainers$(toRemove, ops);
-      const start$ = startNewInstallations$(candidates, ops);
-
-      const work: Observable<unknown>[] = [reconcile$];
-      if (toRemove.length > 0) {
-        work.push(remove$);
-      }
-      if (candidates.length > 0) {
-        work.push(start$);
-      }
-
-      return concat(...work).pipe(ignoreElements(), endWith(void 0 as void));
-    }),
-  );
+  return defer(() => from(syncVllmInstallations(installations, ops)));
 }
 
-function removeStaleContainers$(ids: string[], ops: VllmOps): Observable<void> {
-  return from(ids).pipe(
-    mergeMap(
-      (id) => defer(() => from(ops.stop(id))).pipe(tap(() => log.info({ id }, "vLLM stopped instance"))),
-      1,
-    ),
-    ignoreElements(),
-    endWith(void 0 as void),
-  );
-}
+async function syncVllmInstallations(installations: SyncInstallation[], ops: VllmOps): Promise<void> {
+  syncedMembers = installations.filter((installation) => installation.group);
+  void sharePeerFilesFor(installations).catch((err) => log.warn({ err }, "Could not update the model files shared with group members"));
+  await ops.ensureSetup();
+  const activeIds = await ops.listRunning();
 
-function startNewInstallations$(candidates: SyncInstallation[], ops: VllmOps): Observable<void> {
-  if (candidates.length === 0) {
-    return EMPTY;
+  const desiredIds = new Set(installations.map((i) => i.id));
+  forgetUndesired(desiredIds);
+  const states = getLocalInstallationStates(activeIds);
+  const leaving = new Set(installations
+    .filter((i) => activeIds.includes(i.id) && !!i.group && (failedInItsAttempt(i.group) || behindItsGroup(i, states.get(i.id)?.groupGeneration)))
+    .map((i) => i.id));
+  const linked = linkedSubnets(lastInterconnectCheck());
+  const uncoupled = installations.flatMap((i) => {
+    const lost = activeIds.includes(i.id) && !leaving.has(i.id) ? i.group?.addresses.find(({ subnet }) => !linked.has(subnet)) : undefined;
+    return lost ? [{ installation: i, subnet: lost.subnet }] : [];
+  });
+  const uncoupledIds = new Set(uncoupled.map(({ installation }) => installation.id));
+  const activeSet = new Set(activeIds.filter((id) => !leaving.has(id) && !uncoupledIds.has(id)));
+  const stale = activeIds.filter((id) => !desiredIds.has(id));
+  const candidates = installations.filter((i) => !activeSet.has(i.id) && !uncoupledIds.has(i.id));
+
+  if (stale.length) {
+    log.info({ ids: stale }, "vLLM removing stale instances");
+  }
+  if (leaving.size) {
+    log.info({ ids: [...leaving] }, "vLLM stopping members whose group failed or restarted");
+  }
+  if (candidates.length) {
+    log.info({ instances: candidates.map((i) => `${i.specifier} (${i.id})`) }, "vLLM adding instances");
   }
 
+  await reconcileStaleStates(installations, activeSet, ops);
+  await reportHostUses(installations, activeSet, ops);
+  for (const id of [...stale, ...leaving]) {
+    stopWatching(id);
+    await ops.stop(id);
+    log.info({ id }, "vLLM stopped instance");
+  }
+  // vLLM would only notice a pulled cable once its collectives time out, minutes later.
+  for (const { installation, subnet } of uncoupled) {
+    stopWatching(installation.id);
+    await ops.stop(installation.id);
+    const lostCoupling = `Lost the coupling on ${subnet}`;
+    await updateInstallationState(installation.id, "failed", { errorMessage: lostCoupling, statusMessage: lostCoupling, ...groupReport(installation, "failed") });
+    log.warn({ model: installation.specifier, installationId: installation.id, subnet }, "vLLM member lost its coupling, failing it");
+  }
+  await startNewInstallations(candidates, installations.filter((i) => activeSet.has(i.id)), ops);
+}
+
+async function startNewInstallations(candidates: SyncInstallation[], running: SyncInstallation[], ops: VllmOps): Promise<void> {
   const stateMap = getLocalInstallationStates(candidates.map((i) => i.id));
-  const failedIds = new Set(
-    [...stateMap.entries()]
-      .filter(([, s]) => s.lifecycleState === "failed")
-      .map(([id]) => id),
-  );
-  const toAdd = candidates.filter((i) => !failedIds.has(i.id));
+  const failedIds = new Set(candidates
+    .filter((i) => stateMap.get(i.id)?.lifecycleState === "failed" && !behindItsGroup(i, stateMap.get(i.id)?.groupGeneration))
+    .map((i) => i.id));
+  const groupFailed = candidates.filter((i) => !failedIds.has(i.id) && i.group && failedInItsAttempt(i.group));
+  const exited = candidates.filter((i) => !failedIds.has(i.id) && !groupFailed.includes(i) && exitedWhileRunning(i));
+  const toAdd = candidates.filter((i) => !failedIds.has(i.id) && !groupFailed.includes(i) && !exited.includes(i));
 
   if (failedIds.size > 0) {
     log.info({ ids: [...failedIds] }, "Skipping failed installations (re-deploy to retry)");
   }
 
-  return from(toAdd).pipe(
-    mergeMap((installation) => {
-      let containerStarted = false;
-      return defer(() =>
-        from(downloadAndStart(installation, ops).then((res) => {
-          containerStarted = true;
-          return res;
-        })),
-      ).pipe(
-        switchMap(({ modelType, providerModel }) => pollUntilHealthy$(installation, ops, providerModel, modelType)),
-        catchError((err) => handleInstallationError(err, installation, ops, containerStarted)),
-      );
-    }),
-    ignoreElements(),
-    endWith(void 0 as void),
-  );
+  await Promise.all(groupFailed.map((installation) => {
+    abandonStart(installation.id);
+    log.warn({ model: installation.specifier, installationId: installation.id, generation: installation.group!.generation }, "vLLM member failed with its group");
+    return updateInstallationState(installation.id, "failed", { errorMessage: GROUP_FAILED, statusMessage: GROUP_FAILED, ...groupReport(installation, "failed") });
+  }));
+  await Promise.all(exited.map(async (installation) => {
+    await reportExited(installation, ops);
+    await ops.stop(installation.id).catch(() => {});
+    log.warn({ model: installation.specifier, installationId: installation.id }, "vLLM member exited, failing it");
+  }));
+  await Promise.all(toAdd.map(async (installation) => {
+    try {
+      const outcome = await downloadAndStart(installation, running, ops);
+      if (outcome.started) {
+        watchUntilHealthy(installation, ops, outcome.providerModel, outcome.modelType);
+      } else {
+        await updateInstallationState(installation.id, "installing", { statusMessage: outcome.waiting, groupStage: outcome.groupStage, groupGeneration: outcome.groupGeneration });
+      }
+    } catch (err) {
+      await failInstallation(err, installation, ops, false);
+    }
+  }));
 }
 
-function handleInstallationError(
-  err: unknown,
-  installation: SyncInstallation,
-  ops: VllmOps,
-  containerStarted: boolean,
-): Observable<never> {
+async function failInstallation(err: unknown, installation: SyncInstallation, ops: VllmOps, containerStarted: boolean): Promise<void> {
   log.error({ err, model: installation.specifier, installationId: installation.id }, "vLLM failed to start");
+  abandonStart(installation.id);
 
   const preCapturedLogs = (err as { preCapturedLogs?: string })?.preCapturedLogs;
-
-  return from(
-    (async () => {
-      const logs = preCapturedLogs || (containerStarted ? await ops.getLogs(installation.id).catch(() => "") : "");
-      const fatalMatch = logs ? matchFatalPattern(logs) : null;
-      await updateInstallationState(installation.id, "failed", {
-        errorMessage: fatalMatch ?? String((err as Error)?.message ?? err),
-        statusMessage: "Failed to start",
-        failureLogs: logs || null,
-      });
-      if (containerStarted) {
-        await ops.stop(installation.id).catch(() => {});
-      }
-    })().catch(() => {}),
-  ).pipe(ignoreElements());
+  await (async () => {
+    const logs = preCapturedLogs || (containerStarted ? await ops.getLogs(installation.id).catch(() => "") : "");
+    const fatalMatch = logs ? matchFatalPattern(logs) : null;
+    await updateInstallationState(installation.id, "failed", {
+      errorMessage: fatalMatch ?? String((err as Error)?.message ?? err),
+      statusMessage: "Failed to start",
+      failureLogs: logs || null,
+      ...groupReport(installation, "failed"),
+    });
+    if (containerStarted) {
+      await ops.stop(installation.id).catch(() => {});
+    }
+  })().catch(() => {});
 }

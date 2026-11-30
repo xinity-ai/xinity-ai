@@ -1,19 +1,22 @@
 import { green, yellow, red, dim } from "picocolors";
 import { readManifest, type ComponentEntry } from "../up/manifest.ts";
-import { commandExistsOn, isUnitActiveOn, readSecrets, type Host } from "../core/host.ts";
+import { commandExistsOn, readSecrets, type Host } from "../core/host.ts";
+import { hostOs } from "../core/platform.ts";
 import { isOllamaRunning } from "../infra/ollama-setup.ts";
 import { componentFields, categorizeFields, isRequired } from "../config/env-prompt.ts";
-import type { EnvField } from "common-env";
+import { reachableLocalHost, type EnvField, type GroupMemberHealth, type InterconnectPort } from "common-env";
 import { parseEnvString } from "../config/env-file.ts";
-import { unitName } from "../up/systemd.ts";
-import { type Component, ENV_DIR, SECRETS_DIR, UNIT_DIR, GATEWAY_DEFAULT_PORT, INFOSERVER_DEFAULT_PORT, DASHBOARD_DEFAULT_PORT, DEFAULT_OLLAMA_URL } from "../core/component-meta.ts";
+import { isServiceActiveOn, serviceManagerOf } from "../up/service-manager.ts";
+import { type Component, ENV_DIR, SECRETS_DIR, INFOSERVER_DEFAULT_PORT, DASHBOARD_DEFAULT_PORT, DEFAULT_OLLAMA_URL } from "../core/component-meta.ts";
 import { collectRemoteState, createCachedHost } from "../remote/remote-probe.ts";
 import {
   type CheckResult,
-  checkPostgresAndMigrations, checkRedis, checkServiceHealth, checkDaemonHealth, checkSmtp,
-  checkInfoserverUrl,
+  checkPostgresAndMigrations, checkRedis, checkServiceHealth, checkHealthEndpoint, probeDaemonHealth, checkSmtp,
+  checkInfoserverUrl, NO_COUPLING, type DaemonCoupling, readServiceDeprecations, serviceBaseUrl,
   fileExistsCheck, serviceActiveCheck, isLocalUrl,
 } from "./doctor-probes.ts";
+
+const UNIX_SOCKET_SKIP: CheckResult = { label: "Health endpoint", status: "skip", message: "Listens on a unix socket" };
 
 export type DoctorSpinner = {
   message: (msg: string) => void;
@@ -37,6 +40,9 @@ export type ComponentReport = {
 export type DoctorReport = {
   timestamp: string;
   components: ComponentReport[];
+  // Empty without a reachable daemon on the host
+  interconnect: InterconnectPort[];
+  groupMembers: GroupMemberHealth[];
   summary: { pass: number; warn: number; fail: number; skip: number };
 }
 
@@ -86,8 +92,8 @@ async function checkSystem(host: Host): Promise<ComponentReport> {
   // Platform: check on the target host, not the local CLI machine
   const unameResult = await host.run(["uname", "-s"]);
   const platform = unameResult.ok ? unameResult.output.trim() : "unknown";
-  if (platform === "Linux") {
-    checks.push({ label: "Platform", status: "pass", message: "Linux" });
+  if (hostOs(platform)) {
+    checks.push({ label: "Platform", status: "pass", message: platform });
   } else {
     checks.push({
       label: "Platform",
@@ -96,17 +102,18 @@ async function checkSystem(host: Host): Promise<ComponentReport> {
     });
   }
 
-  if (await commandExistsOn(host, "systemctl")) {
+  const { name, tool } = serviceManagerOf(host);
+  if (await commandExistsOn(host, tool)) {
     checks.push({
-      label: "systemd",
+      label: name,
       status: "pass",
-      message: "systemctl found",
+      message: `${tool} found`,
     });
   } else {
     checks.push({
-      label: "systemd",
+      label: name,
       status: "fail",
-      message: "systemctl not found, service checks will be skipped",
+      message: `${tool} not found, service checks will be skipped`,
     });
   }
 
@@ -140,18 +147,19 @@ async function checkInstallation(
   host: Host,
 ): Promise<CheckResult[]> {
   const checks: CheckResult[] = [];
-  const hasSystemd = await commandExistsOn(host, "systemctl");
+  const manager = serviceManagerOf(host);
+  const hasServiceManager = await commandExistsOn(host, manager.tool);
 
   checks.push(await fileExistsCheck(host, "Binary", entry.binaryPath));
 
-  const unitPath = `${UNIT_DIR}/${unitName(component)}`;
+  const definitionPath = manager.definitionPath(component);
   checks.push(await fileExistsCheck(
-    host, "Systemd unit", unitPath,
-    unitName(component),
-    `Unit file not found at ${unitPath}`,
+    host, manager.definitionKind[0]!.toUpperCase() + manager.definitionKind.slice(1), definitionPath,
+    manager.serviceName(component),
+    `${manager.definitionKind} not found at ${definitionPath}`,
   ));
 
-  checks.push(await serviceActiveCheck(host, unitName(component), hasSystemd));
+  checks.push(await serviceActiveCheck(host, component, hasServiceManager));
 
   return checks;
 }
@@ -248,38 +256,44 @@ function requiredFieldsPresenceCheck(
   return { label, status: "pass", message: whenSetMessage };
 }
 
-/** Cache for DB check results - avoids re-tunneling and re-querying the same DB multiple times. */
-const dbCheckCache = new Map<string, CheckResult[]>();
+// Keyed by the host a run checks from: the probes tunnel through it, so another host's result for the
+// same URL says nothing, and a later run on the same host gets its own fresh wrapper.
+const dbCheckCache = new WeakMap<Host, Map<string, CheckResult[]>>();
+const infoserverCheckCache = new WeakMap<Host, Map<string, CheckResult>>();
+
+function cacheFor<T>(caches: WeakMap<Host, Map<string, T>>, host: Host): Map<string, T> {
+  let cache = caches.get(host);
+  if (!cache) {
+    cache = new Map();
+    caches.set(host, cache);
+  }
+  return cache;
+}
 
 async function pushDbChecks(checks: CheckResult[], values: Record<string, string>, host: Host): Promise<void> {
   if (!values.DB_CONNECTION_URL) return;
   const url = values.DB_CONNECTION_URL;
 
-  let results = dbCheckCache.get(url);
+  const cache = cacheFor(dbCheckCache, host);
+  let results = cache.get(url);
   if (!results) {
     results = await checkPostgresAndMigrations(url, host);
-    dbCheckCache.set(url, results);
+    cache.set(url, results);
   }
   checks.push(...results);
 }
-
-const infoserverCheckCache = new Map<string, CheckResult>();
 
 async function pushInfoserverCheck(checks: CheckResult[], values: Record<string, string>, host: Host): Promise<void> {
   if (!values.INFOSERVER_URL) return;
   const url = values.INFOSERVER_URL;
 
-  let result = infoserverCheckCache.get(url);
+  const cache = cacheFor(infoserverCheckCache, host);
+  let result = cache.get(url);
   if (!result) {
-    result = await checkServiceHealth(host, "Infoserver", `${url}/health`);
-    infoserverCheckCache.set(url, result);
+    result = await checkHealthEndpoint(host, "Infoserver", url);
+    cache.set(url, result);
   }
   checks.push(result);
-}
-
-function healthCheckHost(values: Record<string, string>): string {
-  const bindHost = values.HOST || "0.0.0.0";
-  return bindHost === "0.0.0.0" ? "localhost" : bindHost;
 }
 
 async function checkGatewayConnectivity(
@@ -293,8 +307,10 @@ async function checkGatewayConnectivity(
   await pushInfoserverCheck(checks, values, host);
   if (values.S3_ENDPOINT) checks.push(await checkServiceHealth(host, "S3 endpoint", values.S3_ENDPOINT + "/"));
   if (serviceActive) {
-    const url = `http://${healthCheckHost(values)}:${values.PORT || GATEWAY_DEFAULT_PORT}/healthCheck`;
-    checks.push(await checkServiceHealth(host, "Health endpoint", url));
+    const baseUrl = serviceBaseUrl("gateway", values);
+    checks.push(baseUrl
+      ? await checkHealthEndpoint(host, "Health endpoint", baseUrl, baseUrl.startsWith("https:") ? ["-k"] : [])
+      : UNIX_SOCKET_SKIP);
   }
   return checks;
 }
@@ -303,46 +319,59 @@ async function checkDashboardConnectivity(
   values: Record<string, string>,
   serviceActive: boolean,
   host: Host,
+  secretsReadable: boolean,
 ): Promise<CheckResult[]> {
   const checks: CheckResult[] = [];
   await pushDbChecks(checks, values, host);
   await pushInfoserverCheck(checks, values, host);
   if (values.MAIL_URL) checks.push(await checkSmtp(values.MAIL_URL, host));
   if (serviceActive) {
-    const { url, curlArgs } = dashboardHealthProbe(values);
-    checks.push(await checkServiceHealth(host, "Health endpoint", url, curlArgs));
+    const probeHealth = (scheme: "https" | "http") => {
+      const { baseUrl, curlArgs } = dashboardHealthProbe(values, scheme);
+      return checkHealthEndpoint(host, "Health endpoint", baseUrl, curlArgs);
+    };
+    if (secretsReadable) {
+      checks.push(await probeHealth(values.XINITY_TLS_CERT || values.XINITY_TLS_CERT_FILE ? "https" : "http"));
+    } else {
+      // Without the secrets there is no telling whether a certificate is configured, so both are tried.
+      const overHttps = await probeHealth("https");
+      checks.push(overHttps.status === "pass" ? overHttps : await probeHealth("http"));
+    }
   }
   return checks;
 }
 
 /** A socket or our own certificate needs curl told about it, or a healthy dashboard reads as unreachable. */
-function dashboardHealthProbe(values: Record<string, string>): { url: string; curlArgs: string[] } {
-  const scheme = values.XINITY_TLS_CERT || values.XINITY_TLS_CERT_FILE ? "https" : "http";
+function dashboardHealthProbe(values: Record<string, string>, scheme: "https" | "http"): { baseUrl: string; curlArgs: string[] } {
   // We are the one serving the certificate, so there is nothing to verify it against.
   const curlArgs = scheme === "https" ? ["-k"] : [];
 
   if (values.UNIX_SOCKET) {
     return {
-      url: `${scheme}://localhost/api/health`,
+      baseUrl: `${scheme}://localhost`,
       curlArgs: [...curlArgs, "--unix-socket", values.UNIX_SOCKET],
     };
   }
 
-  return { url: `${scheme}://${healthCheckHost(values)}:${values.HTTP_PORT || DASHBOARD_DEFAULT_PORT}/api/health`, curlArgs };
+  return { baseUrl: `${scheme}://${reachableLocalHost(values.HOST)}:${values.HTTP_PORT || DASHBOARD_DEFAULT_PORT}`, curlArgs };
 }
 
 async function checkDaemonConnectivity(
   values: Record<string, string>,
   serviceActive: boolean,
   host: Host,
-): Promise<CheckResult[]> {
+): Promise<{ checks: CheckResult[]; coupling: DaemonCoupling }> {
   const checks: CheckResult[] = [];
   await pushInfoserverCheck(checks, values, host);
-  if (serviceActive) {
-    const url = `http://${healthCheckHost(values)}:${values.PORT || "4044"}/healthCheck`;
-    checks.push(...await checkDaemonHealth(host, url));
+  if (!serviceActive) {
+    return { checks, coupling: NO_COUPLING };
   }
-  return checks;
+  const baseUrl = serviceBaseUrl("daemon", values);
+  if (!baseUrl) {
+    return { checks: [...checks, UNIX_SOCKET_SKIP], coupling: NO_COUPLING };
+  }
+  const health = await probeDaemonHealth(host, baseUrl, values.METRICS_AUTH);
+  return { checks: [...checks, ...health.checks], coupling: health.coupling };
 }
 
 async function checkInfoserverConnectivity(
@@ -357,7 +386,7 @@ async function checkInfoserverConnectivity(
   for (const { url, components } of discoveredUrls) {
     const compList = components.join(", ");
     checks.push(
-      await checkServiceHealth(host, `Configured URL (${compList})`, `${url}/health`),
+      await checkHealthEndpoint(host, `Configured URL (${compList})`, url),
     );
 
     if (!isLocalUrl(url, localPort)) {
@@ -372,10 +401,10 @@ async function checkInfoserverConnectivity(
   // Local self-check: run via host since the service is on the target machine
   if (serviceActive) {
     checks.push(
-      await checkServiceHealth(host, "Local health", `http://localhost:${localPort}/health`),
+      await checkHealthEndpoint(host, "Local health", `http://localhost:${localPort}`),
     );
     checks.push(
-      await checkServiceHealth(host, "Local model catalog", `http://localhost:${localPort}/models/v1.json`),
+      await checkServiceHealth(host, "Local model catalog", `http://localhost:${localPort}/models/v2.json`),
     );
   }
 
@@ -398,18 +427,11 @@ async function checkDaemonDrivers(
       message: "Found",
     });
 
-    if (await isOllamaRunning(host)) {
-      checks.push({
-        label: "Ollama service",
-        status: "pass",
-        message: "Running",
-      });
-    } else {
-      checks.push({
-        label: "Ollama service",
-        status: "warn",
-        message: "Not running",
-      });
+    // On macOS Ollama is an app rather than a service, so only its endpoint says it runs.
+    if (host.os === "linux") {
+      checks.push(await isOllamaRunning(host)
+        ? { label: "Ollama service", status: "pass", message: "Running" }
+        : { label: "Ollama service", status: "warn", message: "Not running" });
     }
 
     // Endpoint reachable: check via host since Ollama runs on the target machine
@@ -515,20 +537,32 @@ async function checkDaemonDrivers(
   return checks;
 }
 
+async function deprecationChecks(component: Component, values: Record<string, string>, host: Host): Promise<CheckResult[]> {
+  const read = await readServiceDeprecations(host, component, values);
+  const reports = read.kind === "reported" ? read.reports : [];
+  return reports.map((report) => ({
+    label: "Deprecation",
+    status: "warn",
+    message: `${report.id}, removed in ${report.removedIn}`,
+    detail: report.message,
+  }));
+}
+
 async function checkComponent(
   component: Component,
   entry: ComponentEntry,
   opts: DoctorRunOptions & { infoserverUrls?: { url: string; components: string[] }[] },
-): Promise<{ report: ComponentReport; values: Record<string, string> }> {
+): Promise<{ report: ComponentReport; values: Record<string, string>; coupling: DaemonCoupling }> {
   const host = opts.host;
   const checks: CheckResult[] = [];
+  let coupling = NO_COUPLING;
 
   checks.push(...(await checkInstallation(component, entry, host)));
 
   const configResult = await checkConfiguration(component, opts);
   checks.push(...configResult.checks);
 
-  const serviceActive = await isUnitActiveOn(host, unitName(component)).catch(() => false);
+  const serviceActive = await isServiceActiveOn(host, component).catch(() => false);
 
   switch (component) {
     case "gateway":
@@ -538,15 +572,16 @@ async function checkComponent(
       break;
     case "dashboard":
       checks.push(
-        ...(await checkDashboardConnectivity(configResult.values, serviceActive, host)),
+        ...(await checkDashboardConnectivity(configResult.values, serviceActive, host, !configResult.permissionDenied)),
       );
       break;
-    case "daemon":
-      checks.push(
-        ...(await checkDaemonConnectivity(configResult.values, serviceActive, host)),
-      );
+    case "daemon": {
+      const connectivity = await checkDaemonConnectivity(configResult.values, serviceActive, host);
+      checks.push(...connectivity.checks);
+      coupling = connectivity.coupling;
       checks.push(...(await checkDaemonDrivers(configResult.values, host)));
       break;
+    }
     case "infoserver":
       checks.push(
         ...(await checkInfoserverConnectivity(
@@ -559,6 +594,10 @@ async function checkComponent(
       break;
   }
 
+  if (serviceActive && component !== "daemon") {
+    checks.push(...(await deprecationChecks(component, configResult.values, host)));
+  }
+
   return {
     report: {
       component,
@@ -567,12 +606,12 @@ async function checkComponent(
       checks,
     },
     values: configResult.values,
+    coupling,
   };
 }
 
 
 export async function runDoctor(opts: DoctorRunOptions): Promise<DoctorReport> {
-  infoserverCheckCache.clear();
   const components: ComponentReport[] = [];
 
   // Read before the probe, which needs to know which components to check.
@@ -586,6 +625,7 @@ export async function runDoctor(opts: DoctorRunOptions): Promise<DoctorReport> {
   opts.spinner?.message("Checking system…");
   components.push(await checkSystem(host));
 
+  let coupling = NO_COUPLING;
   const discoveredInfoserverUrls = new Map<string, string[]>();
   const remoteInfoserverChecks: CheckResult[] = [];
 
@@ -605,12 +645,16 @@ export async function runDoctor(opts: DoctorRunOptions): Promise<DoctorReport> {
       ? [...discoveredInfoserverUrls.entries()].map(([url, comps]) => ({ url, components: comps }))
       : [];
 
-    const { report, values } = await checkComponent(comp, entry, {
+    const { report, values, coupling: componentCoupling } = await checkComponent(comp, entry, {
       ...opts,
       host,
       infoserverUrls,
     });
     components.push(report);
+
+    if (comp === "daemon") {
+      coupling = componentCoupling;
+    }
 
     if (comp !== "infoserver" && values.INFOSERVER_URL) {
       const existing = discoveredInfoserverUrls.get(values.INFOSERVER_URL);
@@ -630,5 +674,5 @@ export async function runDoctor(opts: DoctorRunOptions): Promise<DoctorReport> {
     }
   }
 
-  return { timestamp: new Date().toISOString(), components, summary };
+  return { timestamp: new Date().toISOString(), components, ...coupling, summary };
 }

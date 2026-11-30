@@ -22,7 +22,7 @@ export const DYNAMIC_SETTINGS: DynamicSetting[] = [
     components: ["gateway"],
     group: "Cache",
     schema: ttl(120)
-      .describe("How long a validated API key is cached, so every request does not hit the database"),
+      .describe("How long a validated API key is cached, so every request does not hit the database. A deactivated or deleted key keeps working until its entry expires"),
   },
   {
     key: "CACHE_APPLICATION_TTL_SECONDS",
@@ -93,6 +93,13 @@ export const DYNAMIC_SETTINGS: DynamicSetting[] = [
     schema: configBool().default(true).describe("Enable user signup"),
   },
   {
+    key: "INTERNAL_SIGNIN_ENABLED",
+    components: ["dashboard"],
+    group: "Authentication",
+    schema: configBool().default(true)
+      .describe("Allow sign-in with an account held by this instance (email and password, or passkey). When off, users sign in through SSO only"),
+  },
+  {
     key: "DEPLOYMENT_STRATEGY",
     components: ["dashboard"],
     group: "Compute",
@@ -104,14 +111,14 @@ export const DYNAMIC_SETTINGS: DynamicSetting[] = [
     components: ["tether"],
     group: "HTTP server",
     schema: configNumber().default(15_000)
-      .describe("SSE keepalive interval in ms").meta(expert()),
+      .describe("Interval in ms between SSE keepalives, also announced to daemons as their heartbeat interval").meta(expert()),
   },
   {
     key: "LIVENESS_TIMEOUT_MS",
     components: ["tether"],
     group: "HTTP server",
     schema: configNumber().default(45_000)
-      .describe("Time before a silent connection is considered dead").meta(expert()),
+      .describe("Time in ms without a heartbeat or report from a daemon before its connection is considered dead").meta(expert()),
   },
   {
     key: "VLLM_HEALTH_TIMEOUT_MS",
@@ -145,7 +152,7 @@ export const DYNAMIC_SETTINGS: DynamicSetting[] = [
     key: "PROMETHEUS_URL",
     components: ["dashboard"],
     group: "Compute",
-    schema: z.url().optional()
+    schema: z.url({ protocol: /^https?$/ }).optional()
       .describe("Prometheus server URL for live GPU metrics overlay on the Compute page (e.g. http://prometheus:9090). Enables utilization rings and energy readouts on compute nodes."),
   },
   {
@@ -188,7 +195,7 @@ export type DynamicGroup = {
   schema: z.ZodType;
 };
 
-const API_KEY_PROVIDERS = ["bing", "brave", "serper", "tavily"] as const;
+const API_KEY_PROVIDERS = ["bing", "brave", "serper", "tavily", "keenable"] as const;
 const SEARCH_PROVIDERS = ["searxng", "google", ...API_KEY_PROVIDERS] as const;
 
 export const DYNAMIC_GROUPS: DynamicGroup[] = [
@@ -215,7 +222,7 @@ export const DYNAMIC_GROUPS: DynamicGroup[] = [
     schema: z.discriminatedUnion("provider", [
       z.object({
         provider: z.literal("searxng"),
-        credential: z.url({ message: "WEB_SEARCH_CREDENTIAL for searxng must be a valid URL" }),
+        credential: z.url({ protocol: /^https?$/, message: "WEB_SEARCH_CREDENTIAL for searxng must be an http(s) URL" }),
       }),
       z.object({
         provider: z.literal("google"),

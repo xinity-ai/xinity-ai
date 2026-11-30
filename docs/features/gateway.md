@@ -4,27 +4,35 @@ The API gateway is the public entry point for all inference requests. It provide
 
 For configuration and development setup, see the [gateway README](../../packages/xinity-ai-gateway/README.md). For endpoint-level API documentation, see the live reference at `https://your-gateway/docs`.
 
+## Cache
+
+The gateway caches API keys, application lookups, completed responses and load-balancer state. Without `REDIS_URL` it keeps them in its own process, which is all a single gateway needs.
+
+Several gateways work without Redis too, since each one drops stale entries when the database changes and falls back to the database for anything it has not seen. What Redis adds is one cache shared between them: connection counts and round-robin turns then cover all traffic instead of each gateway's share, and a warm entry on one gateway is warm on all of them.
+
 ## Load Balancing
 
 Three strategies are available, configured via `LOAD_BALANCE_STRATEGY` (default: `least-connections`):
 
 | Strategy | Behavior |
 |---|---|
-| `least-connections` | Picks the node with the fewest in-flight requests (tracked in Redis). Falls back to random on Redis errors. |
-| `round-robin` | Atomic Redis counter per model, rotating through nodes. Falls back to random on Redis errors. |
+| `least-connections` | Picks the node with the fewest in-flight requests (tracked in the cache). Falls back to random on cache errors. |
+| `round-robin` | Atomic counter per model in the cache, rotating through nodes. Falls back to random on cache errors. |
 | `random` | Uniform random selection. |
 
 Only nodes with a ready installation of the model are candidates. A request for a known model with no ready node gets `503`, while an unknown model gets `404`.
 
+Each vLLM installation takes as many requests as it runs at once, plus a short queue. A request for a full installation goes to another one serving the model, and once every one of them is full the gateway answers `503` with `Retry-After: 1`. All gateway instances share the count through Redis. While Redis is unreachable, requests are not limited.
+
 ### Prefix-cache affinity
 
-For `least-connections` and `random`, the gateway hashes conversation message prefixes and stores the mapping in Redis for 5 minutes. Repeat conversations are routed to the same node when possible, improving KV cache hit rates on the inference engine. This means `random` does use Redis whenever prefix-cache affinity data exists, despite otherwise being the only strategy with no other Redis-backed state (no counters or connection gauges).
+For `least-connections` and `random`, the gateway hashes conversation message prefixes and stores the mapping in the cache for 5 minutes. Repeat conversations are routed to the same node when possible, improving KV cache hit rates on the inference engine. This means `random` does use the cache whenever prefix-cache affinity data exists, despite otherwise being the only strategy with no cached state (no counters or connection gauges).
 
 With `least-connections`, the affinity hint is only honored if the hinted node's connection count is within 2 of the least-loaded node.
 
 ### Observability
 
-The gateway exposes per-decision load-balancer metrics (candidate host count, selection reason, in-flight connections, canary split, canary fallback, prefix-affinity outcome, Redis fallbacks) via Prometheus, visualized in the "Load Balancing" row of the Xinity Gateway Grafana dashboard. See [Monitoring](monitoring.md#gateway-metrics) for the full metric list.
+The gateway exposes per-decision load-balancer metrics (candidate host count, selection reason, in-flight connections, canary split, canary fallback, prefix-affinity outcome, cache fallbacks) via Prometheus, visualized in the "Load Balancing" row of the Xinity Gateway Grafana dashboard. See [Monitoring](monitoring.md#gateway-metrics) for the full metric list.
 
 ## Canary Deployments
 
@@ -39,24 +47,53 @@ Canary deployments are configured through the [dashboard's Model Hub](dashboard.
 
 ## Request Recording
 
-Every API call is recorded in the database with input/output messages, model, duration, token counts, API key, application, and organization. Two controls suppress recording of the call body (usage events are always recorded regardless):
+Usage is recorded for every call: model, duration, token counts, API key, application and organization. The call's content, meaning its input and output messages, is recorded only on the endpoints below.
 
-- **Per-request:** Set `"store": false` in the request body.
-- **Per-key:** Disable the `collectData` flag on the API key (via the dashboard).
+A call that does not finish normally is still recorded. On `/v1/chat/completions` and `/v1/completions`, a stream that the client aborts is recorded with the tokens that the backend reported until the abort. A stream that ends without `[DONE]` is recorded as a failed call, with its tokens. A call that the client aborts before the response starts is recorded with 0 tokens. On `ollama`, which does not report usage on each chunk, an aborted stream is recorded with 0 tokens. The dashboard counts only successful calls, but its token totals include the tokens of failed calls.
+
+| Endpoint | Content recorded |
+|---|---|
+| `/v1/chat/completions` | Yes |
+| `/v1/completions` | Yes |
+| `/v1/responses` | Yes |
+| `/v1/embeddings` | No |
+| `/v1/rerank` | No |
+| `/v1/audio/transcriptions` | No |
+| `/v1/realtime` | No |
+| `/v1/images/generations` | Yes |
+| `/v1/images/edits` | Yes |
+
+On the endpoints that record content, two controls decide whether a call is recorded:
+
+- Per key: the `collectData` flag on the API key, set in the dashboard, is the default for its calls.
+- Per request: `"store"` in the request body overrides the key's flag for that call. `"store": false` keeps the call out of the record, and `"store": true` records it even when the key's flag is off.
+
+The image endpoints take no `store`, so the key's flag alone decides. A recorded image call keeps its prompt, its input and generated images, and the settings it ran with.
 
 ## Responses API
 
 The gateway implements the OpenAI Responses API at `/v1/responses`:
 
 - Streaming and non-streaming modes.
-- Background execution (returns 202 immediately, stores the result in Redis).
+- Background execution (returns 202 immediately, stores the result in the cache).
 - Conversation continuity via `previous_response_id`.
 - Built-in `web_search` tool (supports Google, Bing, Brave, Tavily, Serper, and SearXNG) and `web_fetch` tool with SSRF protection.
 - Function tools (model calls them, client receives the calls and can continue via `previous_response_id`).
 - Structured output via `text.format` (json_object, json_schema).
 - Reasoning effort control via `reasoning.effort`.
 
-Completed responses are cached in Redis with a configurable TTL (default: 1 hour).
+Completed responses are cached with a configurable TTL (default: 1 hour).
+
+## Image Generation
+
+The gateway serves image models in the OpenAI format: `/v1/images/generations` creates images from a prompt, and `/v1/images/edits` changes input images by a prompt. Each model runs at the steps and guidance its publisher recommends. The settings a model lets requests change, such as `seed` or `num_inference_steps`, are listed with the model in the catalog.
+
+- `response_format`: `b64_json` (default) returns the image in the response. `url` returns a link to the gateway, which serves the image for one hour.
+- `mask` (edits only): a PNG with an alpha channel, the size of the first input image. Its fully transparent pixels mark the area to change. Only models that support masks accept it.
+- `n`: up to 10 images per request. Some models generate only one.
+- Streaming (`stream`, `partial_images`) is not supported.
+
+Image calls are counted in usage with their model type and kept out of the token totals.
 
 ## Deep Research
 
@@ -80,7 +117,7 @@ Pass an `instructions` field in the request body to append guidance to the resea
 
 ### Context compaction
 
-Long research sessions can exceed the model's context window. When accumulated token usage crosses a configurable fraction of the context limit (`DEEP_RESEARCH_COMPACTION_THRESHOLD`, default: 0.70), the gateway summarizes the conversation so far and replaces the message history with the summary. Research then continues from the summary with a fresh context budget. Token usage from compaction calls is included in the final usage totals.
+Long research sessions can exceed the model's context window. When accumulated token usage crosses a configurable fraction of the context limit (`DEEP_RESEARCH_COMPACTION_THRESHOLD`, default: 0.70), the gateway summarizes the conversation so far and replaces the message history with the summary. Research then continues from the summary with a fresh context budget. The `usage` of the finished response includes the compaction calls. Usage recording counts each compaction call as its own call, so the usage of the research run itself does not include them again.
 
 ### Configuration
 
@@ -91,7 +128,7 @@ Long research sessions can exceed the model's context window. When accumulated t
 
 ## Image Storage
 
-When S3 is configured, images in chat requests are uploaded to S3, deduplicated by SHA-256, and stored as compact references in the database. External image URLs are fetched and converted to data URIs before forwarding to inference nodes (which may not have internet access). Content type is not validated; any image is accepted up to 40 MB.
+When S3 is configured, images in chat requests are uploaded to S3, deduplicated by SHA-256, and stored as compact references in the database. External image URLs are fetched and converted to data URIs before forwarding to inference nodes (which may not have internet access). Content type is not validated; any image is accepted up to `MAX_MEDIA_SIZE_MB` (default 40 MB).
 
 ## TLS
 

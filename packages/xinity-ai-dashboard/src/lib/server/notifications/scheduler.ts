@@ -1,23 +1,25 @@
 import {
   sql,
-  modelDeploymentT,
+  deploymentT,
   modelInstallationT,
-  modelInstallationStateT,
   aiNodeT,
   usageEventT,
   organizationT,
   count,
-  deploymentMatchesInstallation,
+  inArray,
   type SQL,
+  nodeIsLive,
+  installationOnLiveNode,
 } from "common-db";
+import type { DeploymentOutput, DeploymentStatus, StatusPhase } from "$lib/orpc/dtos/model.dto";
 import { config } from "$lib/server/config";
 import { getDB } from "$lib/server/db";
-import { nodeIsLive, installationOnLiveNode } from "$lib/server/lib/deployments/node-liveness";
 import { rootLogger } from "$lib/server/logging";
-import { building } from "$app/environment";
+import { building } from "$app/env";
 import { notifyOrgMembers } from "./notification.service";
 import { NotificationType } from "./events";
-import { type DeploymentPhase, type DisplayPhase, aggregatePhase } from "$lib/server/lib/deployments/deployment-phase";
+import { modelsNotServing } from "$lib/server/lib/deployments/deployment-status";
+import { byType, enabledDeployments } from "$lib/server/lib/deployments/deployment-types";
 
 const log = rootLogger.child({ name: "notification.scheduler" });
 
@@ -27,19 +29,26 @@ const WARMUP_DELAY_MS = 2_000;
 const CAPACITY_WARNING_THRESHOLD = 0.8; // 80%
 const MODELHUB_URL = `${config.origin}/modelhub/`;
 
-// ── In-memory state caches ──────────────────────────────────────────
+// ── In-memory state ─────────────────────────────────────────────────
 
-/** Tracks the last known aggregate phase per deployment. */
-const deploymentPhaseCache = new Map<string, DisplayPhase>();
+/** Lives for one scheduler run, so re-enabling notifications starts from a fresh snapshot. */
+type SchedulerState = {
+  deploymentPhases: Map<string, TrackedPhase>;
+  nodeAvailability: Map<string, boolean>;
+  /** False until the first snapshot is taken, which sends no notifications. */
+  initialized: boolean;
+  /** Reset when capacity drops below the threshold. */
+  capacityWarningActive: boolean;
+};
 
-/** Tracks the last known availability per node. */
-const nodeAvailabilityCache = new Map<string, boolean>();
-
-/** Whether the initial snapshot has been taken (skip notifications on first run). */
-let initialized = false;
-
-/** Track if capacity warning was already sent (reset when capacity drops below threshold). */
-let capacityWarningActive = false;
+function createSchedulerState(): SchedulerState {
+  return {
+    deploymentPhases: new Map(),
+    nodeAvailability: new Map(),
+    initialized: false,
+    capacityWarningActive: false,
+  };
+}
 
 function pruneStaleCacheEntries<T>(cache: Map<string, T>, currentIds: Iterable<string>): void {
   const currentIdSet = currentIds instanceof Set ? currentIds : new Set(currentIds);
@@ -62,171 +71,104 @@ async function notifyAllOrgs(
 
 // ── Deployment status check ─────────────────────────────────────────
 
-export type DeploymentInfo = {
-  phase: DisplayPhase;
-  orgId: string;
-  orgName: string;
-  name: string;
-  model: string;
-  error: string | null;
-  /** Installations that exist, which can fall short of `desiredReplicas`. */
-  observedReplicas: number;
-  desiredReplicas: number;
+// A deployment with nothing placed yet has no status.
+export type TrackedPhase = StatusPhase | "pending";
+
+type DeploymentNotice = {
+  type: NotificationType;
+  label: string;
+  data: (status: DeploymentStatus | undefined) => Record<string, unknown>;
 };
 
-type DeploymentAcc = Omit<DeploymentInfo, "phase"> & { phase: DeploymentPhase; hasReady: boolean };
+const SERVING: TrackedPhase[] = ["ready", "partial"];
 
-export type DeploymentPhaseRow = {
-  deploymentId: string;
-  deploymentName: string;
-  organizationId: string;
-  orgName: string | null;
-  publicSpecifier: string;
-  desiredReplicas: number;
-  installationId: string | null;
-  liveNodeId: string | null;
-  lifecycleState: string | null;
-  errorMessage: string | null;
+const READY_NOTICE: DeploymentNotice = {
+  type: NotificationType.deployment_ready,
+  label: "ready",
+  data: (status) => ({
+    observedReplicas: status?.replicas?.length ?? 0,
+    desiredReplicas: status?.wanted.reduce((sum, { replicas }) => sum + replicas, 0) ?? 0,
+  }),
 };
 
-/**
- * Folds the installation join into one aggregate per deployment.
- *
- * A deployment with no installations still yields a row with a null `installationId`, so the
- * observed count keys off that column rather than the row count.
- */
-export function foldDeploymentPhaseRows(rows: DeploymentPhaseRow[]): Map<string, DeploymentInfo> {
-  const accumulators = new Map<string, DeploymentAcc>();
+// A deployment short of replicas still answers every request, so only its page shows it.
+const NOTICE_ON_ENTERING: Partial<Record<TrackedPhase, DeploymentNotice>> = {
+  ready: READY_NOTICE,
+  partial: READY_NOTICE,
+  degraded: {
+    type: NotificationType.deployment_degraded,
+    label: "degraded",
+    data: (status) => ({ notServing: status ? modelsNotServing(status).map(({ specifier }) => specifier) : [] }),
+  },
+  down: { type: NotificationType.deployment_down, label: "down", data: () => ({}) },
+  failed: {
+    type: NotificationType.deployment_failed,
+    label: "failed",
+    data: (status) => ({ errorMessage: status?.error ?? "An unknown error occurred during installation" }),
+  },
+};
 
-  for (const row of rows) {
-    const existing = accumulators.get(row.deploymentId);
-    const servedByLiveNode = row.installationId !== null && row.liveNodeId !== null;
-    const phase: DeploymentPhase = servedByLiveNode ? (row.lifecycleState as DeploymentPhase ?? "scheduling") : "pending";
-    const observed = servedByLiveNode ? 1 : 0;
-    const error = servedByLiveNode ? row.errorMessage : null;
-
-    if (!existing) {
-      accumulators.set(row.deploymentId, {
-        phase,
-        hasReady: phase === "ready",
-        orgId: row.organizationId,
-        orgName: row.orgName ?? "",
-        name: row.deploymentName,
-        model: row.publicSpecifier,
-        error,
-        observedReplicas: observed,
-        desiredReplicas: row.desiredReplicas,
-      });
-    } else {
-      const agg = aggregatePhase(
-        { phase: existing.phase, progress: null, error: existing.error, failureLogs: null, hasReady: existing.hasReady },
-        phase, null, error,
-      );
-      accumulators.set(row.deploymentId, {
-        ...existing,
-        phase: agg.phase,
-        hasReady: agg.hasReady,
-        orgName: row.orgName ?? existing.orgName,
-        error: agg.error,
-        observedReplicas: existing.observedReplicas + observed,
-      });
-    }
+export function noticeOnChange(previous: TrackedPhase, current: TrackedPhase): DeploymentNotice | undefined {
+  if (previous === current || (SERVING.includes(previous) && SERVING.includes(current))) {
+    return undefined;
   }
-
-  const result = new Map<string, DeploymentInfo>();
-  for (const [id, acc] of accumulators) {
-    const phase = acc.phase === "failed" && acc.hasReady ? "partial" : acc.phase;
-    result.set(id, {
-      phase,
-      orgId: acc.orgId,
-      orgName: acc.orgName,
-      name: acc.name,
-      model: acc.model,
-      error: acc.error,
-      observedReplicas: acc.observedReplicas,
-      desiredReplicas: acc.desiredReplicas,
-    });
-  }
-  return result;
+  return NOTICE_ON_ENTERING[current];
 }
 
-async function getDeploymentPhases(): Promise<Map<string, DeploymentInfo>> {
-  const rows = await getDB()
-    .select({
-      deploymentId: modelDeploymentT.id,
-      deploymentName: modelDeploymentT.name,
-      organizationId: modelDeploymentT.organizationId,
-      orgName: organizationT.name,
-      publicSpecifier: modelDeploymentT.publicSpecifier,
-      desiredReplicas: modelDeploymentT.replicas,
-      installationId: modelInstallationT.id,
-      liveNodeId: aiNodeT.id,
-      lifecycleState: modelInstallationStateT.lifecycleState,
-      errorMessage: modelInstallationStateT.errorMessage,
-    })
-    .from(modelDeploymentT)
-    .where(sql`
-      ${modelDeploymentT.enabled}
-    AND
-      ${modelDeploymentT.deletedAt} IS NULL
-    `)
-    .leftJoin(organizationT, sql`${organizationT.id} = ${modelDeploymentT.organizationId}`)
-    .leftJoin(modelInstallationT, sql`
-      ${deploymentMatchesInstallation}
-    AND
-      ${modelInstallationT.deletedAt} IS NULL
-    `)
-    .leftJoin(modelInstallationStateT, sql`${modelInstallationStateT.id} = ${modelInstallationT.id}`)
-    .leftJoin(aiNodeT, installationOnLiveNode);
+type WatchedDeployment = { deployment: DeploymentOutput; orgId: string; orgName: string };
 
-  return foldDeploymentPhaseRows(rows);
+async function watchedDeployments(): Promise<Map<string, WatchedDeployment>> {
+  const entries = await enabledDeployments();
+  if (entries.length === 0) {
+    return new Map();
+  }
+  const [deployments, orgs] = await Promise.all([
+    byType(entries, (type, ofType) => type.withStatus(ofType)),
+    getDB().select({ id: organizationT.id, name: organizationT.name }).from(organizationT)
+      .where(inArray(organizationT.id, [...new Set(entries.map(({ organizationId }) => organizationId))])),
+  ]);
+  const orgIdOf = new Map(entries.map(({ id, organizationId }) => [id, organizationId]));
+  const orgNameOf = new Map(orgs.map(({ id, name }) => [id, name]));
+  return new Map(deployments.flat().map((deployment) => {
+    const orgId = orgIdOf.get(deployment.id)!;
+    return [deployment.id, { deployment, orgId, orgName: orgNameOf.get(orgId) ?? "" }];
+  }));
 }
 
-function dispatchDeploymentPhaseNotification(
-  deploymentId: string,
-  info: DeploymentInfo,
-  type: NotificationType,
-  label: string,
-  extraData: Record<string, unknown> = {},
-): void {
+function dispatchDeploymentNotice({ deployment, orgId, orgName }: WatchedDeployment, notice: DeploymentNotice): void {
   void notifyOrgMembers({
-    type,
-    organizationId: info.orgId,
+    type: notice.type,
+    organizationId: orgId,
     data: {
-      deploymentName: info.name,
-      publicSpecifier: info.model,
-      orgName: info.orgName,
-      dashboardUrl: MODELHUB_URL,
-      ...extraData,
+      deploymentName: deployment.name,
+      publicSpecifier: deployment.publicSpecifier,
+      orgName,
+      dashboardUrl: `${MODELHUB_URL}${deployment.id}`,
+      ...notice.data(deployment.status),
     },
-  }).catch((err: unknown) => log.error({ err }, `Failed to send deployment ${label} notification`));
-  log.info({ deploymentId, name: info.name }, `Deployment ${label} notification sent`);
+  }).catch((err: unknown) => log.error({ err }, `Failed to send deployment ${notice.label} notification`));
+  log.info({ deploymentId: deployment.id, name: deployment.name }, `Deployment ${notice.label} notification sent`);
 }
 
-async function checkDeploymentStatus() {
+async function checkDeploymentStatus(state: SchedulerState) {
   try {
-    const currentPhases = await getDeploymentPhases();
+    const current = await watchedDeployments();
 
-    for (const [deploymentId, info] of currentPhases) {
-      const previousPhase = deploymentPhaseCache.get(deploymentId);
-      deploymentPhaseCache.set(deploymentId, info.phase);
+    for (const [deploymentId, watched] of current) {
+      const phase = watched.deployment.status?.phase ?? "pending";
+      const previousPhase = state.deploymentPhases.get(deploymentId);
+      state.deploymentPhases.set(deploymentId, phase);
 
-      if (!initialized || previousPhase === undefined) continue;
-      if (previousPhase === info.phase) continue;
-
-      if (info.phase === "ready") {
-        dispatchDeploymentPhaseNotification(deploymentId, info, NotificationType.deployment_ready, "ready", {
-          observedReplicas: info.observedReplicas,
-          desiredReplicas: info.desiredReplicas,
-        });
-      } else if (info.phase === "failed") {
-        dispatchDeploymentPhaseNotification(deploymentId, info, NotificationType.deployment_failed, "failed", {
-          errorMessage: info.error ?? "An unknown error occurred during installation",
-        });
+      if (!state.initialized || previousPhase === undefined) {
+        continue;
+      }
+      const notice = noticeOnChange(previousPhase, phase);
+      if (notice) {
+        dispatchDeploymentNotice(watched, notice);
       }
     }
 
-    pruneStaleCacheEntries(deploymentPhaseCache, currentPhases.keys());
+    pruneStaleCacheEntries(state.deploymentPhases, current.keys());
   } catch (err) {
     log.error({ err }, "Failed to check deployment status");
   }
@@ -234,7 +176,7 @@ async function checkDeploymentStatus() {
 
 // ── Node health check ───────────────────────────────────────────────
 
-async function checkNodeHealth() {
+async function checkNodeHealth(state: SchedulerState) {
   try {
     const nodes = await getDB()
       .select({ id: aiNodeT.id, host: aiNodeT.host, port: aiNodeT.port, available: aiNodeT.available })
@@ -242,10 +184,10 @@ async function checkNodeHealth() {
       .where(sql`${aiNodeT.deletedAt} IS NULL`);
 
     for (const node of nodes) {
-      const previousAvailable = nodeAvailabilityCache.get(node.id);
-      nodeAvailabilityCache.set(node.id, node.available);
+      const previousAvailable = state.nodeAvailability.get(node.id);
+      state.nodeAvailability.set(node.id, node.available);
 
-      if (!initialized || previousAvailable === undefined) continue;
+      if (!state.initialized || previousAvailable === undefined) continue;
       if (previousAvailable === node.available) continue;
 
       const nodeHost = `${node.host}:${node.port}`;
@@ -264,7 +206,7 @@ async function checkNodeHealth() {
       log.info({ nodeId: node.id, host: nodeHost, available: node.available }, "Node status change notification sent");
     }
 
-    pruneStaleCacheEntries(nodeAvailabilityCache, nodes.map(n => n.id));
+    pruneStaleCacheEntries(state.nodeAvailability, nodes.map(n => n.id));
   } catch (err) {
     log.error({ err }, "Failed to check node health");
   }
@@ -272,7 +214,7 @@ async function checkNodeHealth() {
 
 // ── Capacity check ──────────────────────────────────────────────────
 
-async function checkCapacity() {
+async function checkCapacity(state: SchedulerState) {
   try {
     const [nodes, installations] = await Promise.all([
       getDB()
@@ -293,11 +235,12 @@ async function checkCapacity() {
     const usedRatio = usedCapacity / totalCapacity;
 
     if (usedRatio < CAPACITY_WARNING_THRESHOLD) {
-      capacityWarningActive = false;
+      state.capacityWarningActive = false;
       return;
     }
-    if (capacityWarningActive) return;
-    capacityWarningActive = true;
+    if (state.capacityWarningActive) {
+      return;
+    }
 
     const usedPercent = Math.round(usedRatio * 100);
     await notifyAllOrgs(
@@ -310,6 +253,7 @@ async function checkCapacity() {
       },
       "Failed to send capacity warning notification",
     );
+    state.capacityWarningActive = true;
     log.info({ usedPercent, totalCapacity, usedCapacity }, "Capacity warning notification sent");
   } catch (err) {
     log.error({ err }, "Failed to check capacity");
@@ -321,13 +265,13 @@ async function checkCapacity() {
 async function countActiveDeployments(orgId: string): Promise<number> {
   const [row] = await getDB()
     .select({ count: count() })
-    .from(modelDeploymentT)
+    .from(deploymentT)
     .where(sql`
-      ${modelDeploymentT.organizationId} = ${orgId}
+      ${deploymentT.organizationId} = ${orgId}
     AND
-      ${modelDeploymentT.enabled}
+      ${deploymentT.enabled}
     AND
-      ${modelDeploymentT.deletedAt} IS NULL
+      ${deploymentT.deletedAt} IS NULL
     `);
   return row?.count ?? 0;
 }
@@ -420,11 +364,11 @@ async function checkWeeklyReport() {
 
 // ── Combined check ──────────────────────────────────────────────────
 
-async function runChecks() {
-  await Promise.all([checkDeploymentStatus(), checkNodeHealth(), checkCapacity()]);
+async function runChecks(state: SchedulerState) {
+  await Promise.all([checkDeploymentStatus(state), checkNodeHealth(state), checkCapacity(state)]);
 
-  if (!initialized) {
-    initialized = true;
+  if (!state.initialized) {
+    state.initialized = true;
     log.info("Notification scheduler initialized (first snapshot taken)");
   }
 }
@@ -439,6 +383,7 @@ export function startNotificationScheduler(): () => void {
 
   log.info("Starting notification scheduler");
 
+  const state = createSchedulerState();
   const handles: Timer[] = [];
   let stopped = false;
 
@@ -447,11 +392,11 @@ export function startNotificationScheduler(): () => void {
     if (stopped) {
       return;
     }
-    await runChecks();
+    await runChecks(state);
     if (stopped) {
       return;
     }
-    handles.push(setInterval(runChecks, CHECK_INTERVAL_MS));
+    handles.push(setInterval(() => runChecks(state), CHECK_INTERVAL_MS));
     // Weekly report check runs hourly; checkWeeklyReport gates on Monday 8 AM UTC.
     handles.push(setInterval(checkWeeklyReport, WEEKLY_CHECK_INTERVAL_MS));
   })();

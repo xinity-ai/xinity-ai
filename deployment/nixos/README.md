@@ -59,7 +59,6 @@ The `environmentFiles` entries must contain at minimum:
 
 ```bash
 DB_CONNECTION_URL=postgresql://xinity:PASSWORD@localhost/xinity
-REDIS_URL=redis://:PASSWORD@localhost:6379   # percent-encode @ / # ? in the password
 BETTER_AUTH_SECRET=<random 32+ char string>
 TETHER_SECRET=<random 32+ char string>
 ```
@@ -75,7 +74,7 @@ Every part of the stack is a toggle, so you can keep the convenience of `allinon
 | Toggle | Default | Change it when |
 |---|---|---|
 | `database.enable` | on | PostgreSQL lives on another host |
-| `redis.enable` | on | Redis lives on another host |
+| `redis.enable` | on | Redis lives on another host, or a single gateway keeps its cache in process |
 | `migrateOnStart` | on | you apply the bundled database's migrations out-of-band |
 | `gateway.enable` | on | the gateway runs elsewhere |
 | `dashboard.enable` | on | the dashboard runs elsewhere |
@@ -131,7 +130,7 @@ services.xinity-ai = {
 };
 ```
 
-Nothing is proxied and no ports are opened for you, so forward `dashboard.example.com` and `api.example.com` to the dashboard and gateway ports (5121 and 4121 by default) and open 80/443 yourself. `acmeEmail` is not required in this mode. The dashboard still expects to be reached at `https://<dashboardSubdomain>.<domain>` for auth redirects, so keep those names pointing at it, and forward `x-forwarded-for`.
+Nothing is proxied and no ports are opened for you, so forward `dashboard.example.com` and `api.example.com` to the dashboard and gateway ports (5121 and 4121 by default) and open 80/443 yourself. `acmeEmail` is not required in this mode. The dashboard still expects to be reached at `https://<dashboardSubdomain>.<domain>` for auth redirects, so keep those names pointing at it. To see real client IPs instead of the proxy's address, have the proxy set `X-Forwarded-For` and set `services.xinity-ai-dashboard.reverseProxy.ipHeader = "x-forwarded-for"`.
 
 #### External Database
 

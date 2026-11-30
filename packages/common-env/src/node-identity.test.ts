@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { generateNodeKeypair, readNodeKeypair, signAsNode, verifyNodeSignature } from "./node-identity";
 import {
+  canonicalInterconnectReport,
   canonicalRegistration,
   canonicalStateReport,
   installationStatePayloadSchema,
@@ -48,10 +49,12 @@ describe("canonical payloads", () => {
     port: 4044,
     gpuCount: 1,
     gpus: [{ vendor: "nvidia", name: "RTX 4090", vramMb: 24576 }],
+    interconnect: [],
     driverVersions: { vllm: "0.8.0", ollama: "0.6.3" },
     driverFeatures: { vllm: ["audio"] },
     tls: false,
     estCapacity: 24,
+    hostMemoryGb: 115,
     authToken: "token",
     protocolFingerprint: "fp",
     publicKey: keypair.publicKey,
@@ -72,10 +75,12 @@ describe("canonical payloads", () => {
     port: { port: 1 },
     gpuCount: { gpuCount: 2 },
     gpus: { gpus: [] },
+    interconnect: { interconnect: [{ networkCard: "15d6500003e282b0", port: "p0", paths: [], neighbours: ["b0:82:e2:50:a9:39"] }] },
     driverVersions: { driverVersions: { vllm: "9.9.9" } },
     driverFeatures: { driverFeatures: {} },
     tls: { tls: true },
     estCapacity: { estCapacity: 48 },
+    hostMemoryGb: { hostMemoryGb: 230 },
     machineName: { machineName: "renamed" },
     authToken: { authToken: "other" },
     protocolFingerprint: { protocolFingerprint: "other" },
@@ -93,6 +98,26 @@ describe("canonical payloads", () => {
     }
   });
 
+  test("signs each card's index, uuid and bus id", () => {
+    const card = { vendor: "nvidia", name: "RTX 4090", vramMb: 24576, index: 0, uuid: "GPU-1", pciBusId: "0000:01:00.0" };
+    const signed = canonicalRegistration({ ...base, gpus: [card] }, AUTH);
+    expect(canonicalRegistration({ ...base, gpus: [{ ...card, index: 1 }] }, AUTH)).not.toBe(signed);
+    expect(canonicalRegistration({ ...base, gpus: [{ ...card, uuid: "GPU-2" }] }, AUTH)).not.toBe(signed);
+    expect(canonicalRegistration({ ...base, gpus: [{ ...card, pciBusId: "0000:02:00.0" }] }, AUTH)).not.toBe(signed);
+  });
+
+  test("signs each interconnect path, down to its addresses", () => {
+    const path = { interface: "enp1s0f0np0", mac: "b0:82:e2:50:d6:15", carrier: true, mtu: 9000, speedMbps: 200000, linkLayer: "Ethernet", ipv4: ["192.168.100.1/24"], roceV2Ipv4: ["192.168.100.1"], addressLosses: 0 };
+    const port = { networkCard: "15d6500003e282b0", port: "p0", paths: [path], neighbours: [] };
+    const signed = canonicalRegistration({ ...base, interconnect: [port] }, AUTH);
+    expect(canonicalRegistration({ ...base, interconnect: [{ ...port, paths: [{ ...path, ipv4: ["192.168.100.9/24"] }] }] }, AUTH)).not.toBe(signed);
+    expect(canonicalRegistration({ ...base, interconnect: [{ ...port, paths: [{ ...path, roceV2Ipv4: [] }] }] }, AUTH)).not.toBe(signed);
+    expect(canonicalRegistration({ ...base, interconnect: [{ ...port, paths: [{ ...path, addressLosses: 1 }] }] }, AUTH)).not.toBe(signed);
+
+    const report = { nodeId: base.nodeId, interconnect: [port] };
+    expect(canonicalInterconnectReport({ ...report, interconnect: [{ ...port, neighbours: ["b0:82:e2:50:a9:39"] }] }, AUTH)).not.toBe(canonicalInterconnectReport(report, AUTH));
+  });
+
   const STATE_MUTATIONS: Record<string, Partial<InstallationStatePayload>> = {
     installationId: { installationId: "3f1a2b3c-0000-4000-8000-0000000000ff" },
     lifecycleState: { lifecycleState: "failed" },
@@ -100,6 +125,8 @@ describe("canonical payloads", () => {
     statusMessage: { statusMessage: "other" },
     errorMessage: { errorMessage: "other" },
     failureLogs: { failureLogs: "other" },
+    groupStage: { groupStage: "admitted" },
+    groupGeneration: { groupGeneration: 2 },
   };
 
   test("signs every field of a reported installation state", () => {

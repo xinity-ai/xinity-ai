@@ -8,13 +8,25 @@ import { z } from "zod";
 export const EngineEnum = z.enum(["vllm", "ollama"]);
 export type Engine = z.infer<typeof EngineEnum>;
 
-export const TagEnum = z.enum(["tools", "custom_code", "vision"]);
+export const TagEnum = z.enum(["tools", "custom_code", "vision", "diarization", "realtime", "image_gen", "image_edit", "inpaint"]);
 export type Tag = z.infer<typeof TagEnum>;
 
 export const GpuVendorEnum = z.enum(["nvidia", "amd", "intel"]);
 export type GpuVendor = z.infer<typeof GpuVendorEnum>;
 
-export const ModelTypeEnum = z.enum(["embedding", "chat", "rerank", "transcription"]);
+export const GPU_VENDOR_SUPPORT: Record<GpuVendor, { label: string; experimental: boolean }> = {
+  nvidia: { label: "NVIDIA", experimental: false },
+  amd: { label: "AMD", experimental: true },
+  intel: { label: "Intel", experimental: true },
+};
+
+export function experimentalGpuVendors(gpus: readonly { vendor: string }[]): GpuVendor[] {
+  const vendors = new Set(gpus.map((gpu) => gpu.vendor).filter(isKnownGpuVendor));
+  return [...vendors].filter((vendor) => GPU_VENDOR_SUPPORT[vendor].experimental);
+}
+
+export const MODEL_TYPES = ["embedding", "chat", "rerank", "transcription", "image"] as const;
+export const ModelTypeEnum = z.enum(MODEL_TYPES);
 export type ModelType = z.infer<typeof ModelTypeEnum>;
 
 /**
@@ -38,6 +50,19 @@ export function isKnownEngine(value: unknown): value is Engine {
 
 export function isKnownModelType(value: unknown): value is ModelType {
   return typeof value === "string" && (ModelTypeEnum.options as readonly string[]).includes(value);
+}
+
+const KEEPS_KV_CACHE: Record<ModelType, boolean> = {
+  chat: true,
+  embedding: true,
+  rerank: true,
+  transcription: true,
+  image: false,
+};
+
+/** The catalog defaults an absent type to chat. */
+export function keepsKvCache(type: string | undefined): boolean {
+  return isKnownModelType(type) ? KEEPS_KV_CACHE[type] : true;
 }
 
 export function isKnownGpuVendor(value: unknown): value is GpuVendor {
@@ -73,17 +98,21 @@ export const ModelDate = z.string()
  * vLLM args that must not appear in model definitions because they are either
  * auto-derived from tags or managed by the system.
  */
-export const BLOCKED_VLLM_ARGS = new Set([
-  "--trust-remote-code",       // controlled by custom_code tag
-  "--enable-auto-tool-choice", // auto-derived from tools tag
-  "--runner",                  // auto-derived from model type (embedding/rerank → pooling)
-  "--task",                    // deprecated in favor of --runner, auto-managed
-  "--host",                    // system-managed
-  "--port",                    // system-managed
-  "--served-model-name",       // system-managed
-  "--kv-cache-memory-bytes",   // system-managed via kvCacheCapacity
-  "--gpu-memory-utilization",  // system-managed, calculated from model needs and total VRAM
-  "--api-key",                 // system-managed
+export const BLOCKED_VLLM_ARGS = new Map<string, "switch" | "takes-value">([
+  ["--trust-remote-code", "switch"],            // controlled by custom_code tag
+  ["--enable-auto-tool-choice", "switch"],      // auto-derived from tools tag
+  ["--runner", "takes-value"],                  // auto-derived from model type (embedding/rerank → pooling)
+  ["--task", "takes-value"],                    // deprecated in favor of --runner, auto-managed
+  ["--host", "takes-value"],                    // system-managed
+  ["--port", "takes-value"],                    // system-managed
+  ["--served-model-name", "takes-value"],       // system-managed
+  ["--kv-cache-memory-bytes", "takes-value"],   // system-managed via kvCacheCapacity
+  ["--gpu-memory-utilization", "takes-value"],  // system-managed, calculated from model needs and total VRAM
+  ["--api-key", "takes-value"],                 // system-managed
+  ["--tensor-parallel-size", "takes-value"],    // system-managed, the number of cards the installation is pinned to
+  ["-tp", "takes-value"],
+  ["--pipeline-parallel-size", "takes-value"],  // system-managed alongside tensor parallelism
+  ["-pp", "takes-value"],
 ]);
 
 /**
@@ -115,13 +144,15 @@ export function stripBlockedVllmArgs(args: string[]): string[] {
     if (arg === undefined) {
       continue;
     }
-    if (BLOCKED_VLLM_ARGS.has(arg)) {
-      const next = args[i + 1];
-      if (next && !next.startsWith("--")) {
-        i++;
-      }
-    } else {
+    const [name = arg] = arg.split("=", 1);
+    const blocked = BLOCKED_VLLM_ARGS.get(name);
+    if (!blocked) {
       result.push(arg);
+      continue;
+    }
+    const next = args[i + 1];
+    if (blocked === "takes-value" && name === arg && next && !next.startsWith("--")) {
+      i++;
     }
   }
   return result;

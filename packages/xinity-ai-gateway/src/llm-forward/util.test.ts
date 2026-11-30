@@ -55,7 +55,7 @@ describe("classifyStreamError", () => {
 });
 
 describe("forwardBackendError", () => {
-  const route = { model: "llama3:latest", nodeId: "node-1", host: "10.0.0.5:4010", specifier: "llama3:latest", authToken: "t" };
+  const route = { model: "llama3:latest", nodeId: "node-1", host: "10.0.0.5:4010", installationId: "inst-1", specifier: "llama3:latest", authToken: "t" };
 
   function capturingLog() {
     const log = rootLogger.child({ name: "util-test" });
@@ -82,6 +82,20 @@ describe("forwardBackendError", () => {
     expect(res.status).toBe(400);
     expect(await res.text()).toBe(body);
     expect(error).toHaveBeenCalledWith(expect.objectContaining({ nodeId: "node-1", status: 400, signed: false }), "Backend error");
+  });
+
+  test("answers a backend failure with a reference to the logged details instead of the backend's text", async () => {
+    const { log, error } = capturingLog();
+    const res = await forwardBackendError(new Response("CUDA out of memory on GPU 0", { status: 500 }), log, route);
+
+    expect(res.status).toBe(502);
+    const { message } = ((await res.json()) as { error: { message: string } }).error;
+    expect(message).not.toContain("CUDA");
+    const [, reference] = message.match(/reference ([0-9a-f-]{36})/) ?? [];
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({ reference, body: "CUDA out of memory on GPU 0" }),
+      "Backend error",
+    );
   });
 });
 

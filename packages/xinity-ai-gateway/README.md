@@ -25,6 +25,7 @@ bun run dev
 - `src/llm-forward/load-balancer.ts` implements three strategies: `random`, `round-robin`, and `least-connections` (default), with prefix-cache affinity for KV cache hit optimization.
 - `src/llm-forward/model-data.ts` handles canary deployment traffic splitting.
 - `src/llm-forward/endpoints/handle-responses.ts` implements the OpenAI Responses API with built-in web search and web fetch tools.
+- `src/llm-forward/endpoints/handle-realtime.ts` serves `/v1/realtime` over WebSocket, limited to transcription sessions. `src/llm-forward/realtime/session.ts` translates the OpenAI events to the engine's, with one engine connection per turn.
 
 `callLogger` and `usageRecorder` both buffer in memory, flushing at 50 rows or after 200ms. A hard
 crash drops whatever is still queued, so neither table is an audit record.
@@ -60,14 +61,14 @@ When extending or modifying the OpenAI-compatible routes, update the hand-author
 
 ### Cache
 
-Redis, and the lifetimes of what the gateway keeps in it.
+Where the gateway caches, and the lifetimes of what it keeps there.
 
 | Variable | Default | Description |
 |---|---|---|
-| `REDIS_URL` | (required) | Redis or Valkey connection URL (e.g. redis://:PASSWORD@localhost:6379). Percent-encode the password. Secret. |
+| `REDIS_URL` | (unset) | Redis or Valkey connection URL (e.g. redis://:PASSWORD@localhost:6379). Percent-encode the password. Unset keeps the cache in the gateway process, which suits a single gateway. Secret. |
 | `RESPONSE_CACHE_TTL_SECONDS` | `3600` | How long an identical completion is served from cache instead of the backend. Can be set to `@dynamic` to take its value from the dashboard. |
 | `CACHE_APPLICATION_TTL_SECONDS` | `300` | How long an application name to id lookup is cached. Can be set to `@dynamic` to take its value from the dashboard. |
-| `CACHE_API_KEY_TTL_SECONDS` | `120` | How long a validated API key is cached, so every request does not hit the database. Can be set to `@dynamic` to take its value from the dashboard. |
+| `CACHE_API_KEY_TTL_SECONDS` | `120` | How long a validated API key is cached, so every request does not hit the database. A deactivated or deleted key keeps working until its entry expires. Can be set to `@dynamic` to take its value from the dashboard. |
 | `CACHE_AUTH_FAILURE_TTL_SECONDS` | `10` | How long a rejected API key is remembered. Short, so re-enabling a key takes effect promptly. Can be set to `@dynamic` to take its value from the dashboard. |
 | `CACHE_MODEL_TTL_SECONDS` | `60` | How long a model deployment lookup is cached. Can be set to `@dynamic` to take its value from the dashboard. |
 | `CACHE_DIGEST_MAX_ENTRIES` | `5000` | Entries held in the in-process chat message digest cache, which avoids re-hashing repeated history. Can be set to `@dynamic` to take its value from the dashboard. |
@@ -83,7 +84,7 @@ Redis, and the lifetimes of what the gateway keeps in it.
 
 | Variable | Default | Description |
 |---|---|---|
-| `METRICS_AUTH` | (unset) | Basic auth for the /metrics endpoint (format: user:pass, comma-separated for multiple). Secret. |
+| `METRICS_AUTH` | (unset) | Basic auth for the /metrics endpoint and the /health detail view (format: user:pass, comma-separated for multiple). Secret. |
 
 ### Logging
 
@@ -123,8 +124,8 @@ Backend for web-search-augmented generation. Disabled when unset.
 
 | Variable | Default | Description |
 |---|---|---|
-| `WEB_SEARCH_PROVIDER` | (unset) | Web search backend. When unset, web search is disabled. One of `searxng`, `google`, `bing`, `brave`, `serper`, `tavily`. Can be set to `@dynamic` to take its value from the dashboard. |
-| `WEB_SEARCH_CREDENTIAL` | (unset) | Provider credential: searxng=instance URL, google=apikey:cx, bing/brave/serper/tavily=API key. Secret. Can be set to `@dynamic` to take its value from the dashboard. |
+| `WEB_SEARCH_PROVIDER` | (unset) | Web search backend. When unset, web search is disabled. One of `searxng`, `google`, `bing`, `brave`, `serper`, `tavily`, `keenable`. Can be set to `@dynamic` to take its value from the dashboard. |
+| `WEB_SEARCH_CREDENTIAL` | (unset) | Provider credential: searxng=instance URL, google=apikey:cx, bing/brave/serper/tavily/keenable=API key. Secret. Can be set to `@dynamic` to take its value from the dashboard. |
 | `WEB_SEARCH_ENGINE_URL` | (unset) | @deprecated Use WEB_SEARCH_PROVIDER + WEB_SEARCH_CREDENTIAL instead. SearXNG search engine URL. |
 
 ### Inference backends
@@ -148,6 +149,7 @@ How the gateway picks a node, how long it waits, and how it trusts one.
 
 | Variable | Default | Description |
 |---|---|---|
+| `MAX_MEDIA_SIZE_MB` | `40` | Largest image or audio file a request may carry, in MB. |
 | `XINITY_SECRET_KEY` | (required) | 32 bytes of base64 (openssl rand -base64 32) encrypting dashboard-managed secrets at rest. The same value on every host that sets or reads one. Secret. |
 | `XINITY_SECRET_KEY_PREVIOUS` | (unset) | The key XINITY_SECRET_KEY replaced, accepted for decryption only. Set during a rotation, removed once every value has been re-sealed. Secret. |
 

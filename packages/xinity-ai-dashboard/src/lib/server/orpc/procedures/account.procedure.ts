@@ -1,16 +1,17 @@
 import { rootOs, withUserSession, auditMiddleware } from "../root";
 import { z } from "zod";
-import { auth, getGreenlitCallId } from "$lib/server/auth-server";
+import { auth, getGreenlitCallId, INTERNAL_SIGNIN_DISABLED_MESSAGE } from "$lib/server/auth-server";
+import { config } from "$lib/server/config";
 import { rootLogger } from "$lib/server/logging";
 import { getDB } from "$lib/server/db";
-import { memberT, userT, sql } from "common-db";
-import { betterAuthErrorBody } from "$lib/server/lib/auth/better-auth-errors";
+import { memberT, sql } from "common-db";
+import { betterAuthErrorMessage } from "$lib/server/lib/auth/better-auth-errors";
 
 const log = rootLogger.child({ name: "account.procedure" });
 const tags = ["Auth"];
 
 const changePassword = rootOs
-  .meta({ mcp: false, audit: { action: "account.change_password", resource: "account" } })
+  .meta({ mcp: false, allowTemporaryPassword: true, audit: { action: "account.change_password", resource: "account" } })
   .use(withUserSession)
   .use(auditMiddleware)
   .route({ path: "/change-password", method: "POST", tags, summary: "Change Password" })
@@ -20,6 +21,9 @@ const changePassword = rootOs
   }))
   .handler(async ({ context, input, errors }) => {
     const rlog = log.child({ traceId: context.traceId });
+    if (!config.auth.internalSigninEnabled()) {
+      throw errors.FORBIDDEN({ message: INTERNAL_SIGNIN_DISABLED_MESSAGE });
+    }
     try {
       await auth.api.changePassword({
         headers: context.request.headers,
@@ -30,11 +34,8 @@ const changePassword = rootOs
       });
     } catch (error) {
       rlog.error({ err: error }, "Error during password change");
-      const detail = betterAuthErrorBody(error)?.message
-        ?? (error instanceof Error ? error.message : null);
-      throw errors.UNAUTHORIZED({ message: detail ?? "Failed to change password" });
+      throw errors.UNAUTHORIZED({ message: betterAuthErrorMessage(error) ?? "Failed to change password" });
     }
-    await getDB().update(userT).set({ temporaryPassword: false }).where(sql`${userT.id} = ${context.session.user.id}`);
     return { success: true };
   });
 

@@ -1,6 +1,7 @@
 import type { ApiCallInputMessage, InferenceEndpoint } from "common-db";
 import { recordInferenceCalls, type InferenceCallRecord } from "./inference-call-store";
 import { rootLogger } from "./logger";
+import { isRowRejection } from "./db-errors";
 
 const log = rootLogger.child({ name: "call-logger" });
 
@@ -77,19 +78,40 @@ const CALL_FLUSH_INTERVAL_MS = 200;
 
 let callQueue: InferenceCallRecord[] = [];
 let callTimer: ReturnType<typeof setTimeout> | null = null;
+const pendingCallInserts = new Set<Promise<unknown>>();
 
 export async function flushCallLog(): Promise<void> {
   if (callTimer) {
     clearTimeout(callTimer);
     callTimer = null;
   }
-  if (callQueue.length === 0) return;
+  if (callQueue.length > 0) {
+    const batch = callQueue;
+    callQueue = [];
+    const insert = insertCallBatch(batch);
+    pendingCallInserts.add(insert);
+    void insert.finally(() => pendingCallInserts.delete(insert));
+  }
+  await Promise.all(pendingCallInserts);
+}
 
-  const batch = callQueue;
-  callQueue = [];
-
-  await recordInferenceCalls(batch)
-    .catch((err) => log.error({ err, count: batch.length }, "Inference call batch insert failed"));
+async function insertCallBatch(batch: InferenceCallRecord[]): Promise<void> {
+  try {
+    await recordInferenceCalls(batch);
+  } catch (batchErr) {
+    if (!isRowRejection(batchErr)) {
+      log.error({ err: batchErr, count: batch.length }, "Inference call batch insert failed");
+      return;
+    }
+    log.warn({ err: batchErr, count: batch.length }, "Inference call batch rejected, falling back to individual inserts");
+    for (const call of batch) {
+      try {
+        await recordInferenceCalls([call]);
+      } catch (rowErr) {
+        log.error({ err: rowErr, organizationId: call.organizationId, id: call.id }, "Inference call individual insert failed");
+      }
+    }
+  }
 }
 
 async function enqueueCalls(calls: InferenceCallRecord[]): Promise<void> {
@@ -157,6 +179,24 @@ export async function logChatSync(input: ChatSyncInput) {
     return;
   }
   await enqueueCalls(calls);
+}
+
+export async function logImageCall(input: ChatLogFields & { outputMediaDigests: string[]; requestParams: Record<string, unknown> }) {
+  await enqueueCalls([{
+    id: input.inferenceCallId ?? undefined,
+    organizationId: input.organizationId,
+    apiKeyId: input.keyId,
+    applicationId: input.applicationId,
+    endpoint: input.endpoint,
+    servedModel: input.servedModel,
+    publicSpecifier: input.publicSpecifier,
+    durationMs: input.durationInMS,
+    metadata: input.metadata ? sanitizeForPg(input.metadata) as Record<string, unknown> : undefined,
+    inputMessages: sanitizeForPg(input.inputMessages) as ApiCallInputMessage[],
+    outputMessages: [],
+    outputMediaDigests: input.outputMediaDigests,
+    imageRequestParams: sanitizeForPg(input.requestParams) as Record<string, unknown>,
+  }]);
 }
 
 export async function logChatStream(input: ChatStreamInput) {

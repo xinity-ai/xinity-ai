@@ -1,6 +1,6 @@
 import { config } from "../../config";
 import { rootLogger } from "../../logger";
-import { mkdir, open, rename, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rename, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import { buildRules, selectFiles } from "./file-filter";
 import { ensureCacheSpace, getDirSize } from "./cache-eviction";
@@ -14,7 +14,7 @@ export function hfUrl(pathname: string): string {
 type HfFileEntry = {
   path: string;
   size: number;
-  lfs: { size: number } | null;
+  lfs: { size: number; oid?: string } | null;
 }
 
 function authHeaders(): Record<string, string> {
@@ -56,8 +56,9 @@ export async function downloadModel(
   model: string,
   onProgress: (progress: number) => Promise<void>,
   userPatterns: readonly string[] = [],
+  { stallMs = 60_000, source }: { stallMs?: number; source?: FileSource } = {},
 ): Promise<void> {
-  const repoDir = path.join(config.vllm.hfCacheDir, "hub", `models--${model.replace("/", "--")}`);
+  const repoDir = cachedRepoDir(model);
   const blobsDir = path.join(repoDir, "blobs");
   const refsDir = path.join(repoDir, "refs");
 
@@ -97,7 +98,7 @@ export async function downloadModel(
 
   for (const file of files) {
     let streamedBytes = 0;
-    const etag = await downloadFileToCache(model, file.path, blobsDir, commitHash, fileSize(file), (bytes) => {
+    const etag = await downloadFileToCache(model, file.path, blobsDir, commitHash, fileSize(file), { stallMs, source, sha256: file.lfs?.oid }, (bytes) => {
       streamedBytes += bytes;
       return onProgress((completedBytes + streamedBytes) / totalBytes);
     });
@@ -110,6 +111,25 @@ export async function downloadModel(
 
   await writeFile(path.join(refsDir, "main"), commitHash);
   log.info({ model }, "Model download complete");
+}
+
+export function cachedRepoDir(model: string): string {
+  return path.join(config.vllm.hfCacheDir, "hub", `models--${model.replace("/", "--")}`);
+}
+
+const WEIGHT_FILE = /\.(safetensors|bin|pth?)$/;
+
+export async function largestWeightFileBytes(model: string): Promise<number> {
+  const listed = await listRepoFiles(model).then(({ files }) => files, () => undefined);
+  if (listed) {
+    return Math.max(0, ...listed.filter((file) => WEIGHT_FILE.test(file.path)).map(fileSize));
+  }
+  const repoDir = cachedRepoDir(model);
+  const commitHash = await readFile(path.join(repoDir, "refs", "main"), "utf8").catch(() => "");
+  const snapshotDir = path.join(repoDir, "snapshots", commitHash.trim());
+  const files = commitHash ? await readdir(snapshotDir, { recursive: true }).catch(() => []) : [];
+  const sizes = await Promise.all(files.filter((file) => WEIGHT_FILE.test(file)).map((file) => getFileSize(path.join(snapshotDir, file))));
+  return Math.max(0, ...sizes);
 }
 
 async function linkSnapshot(snapshotDir: string, filePath: string, blobPath: string): Promise<void> {
@@ -141,6 +161,7 @@ async function downloadFileToCache(
   blobsDir: string,
   commitHash: string,
   expectedSize: number,
+  { stallMs, source, sha256 }: { stallMs: number; source?: FileSource; sha256?: string },
   onBytes: (bytes: number) => Promise<void>,
 ): Promise<string> {
   const resolveUrl = hfUrl(`/${model}/resolve/${commitHash}/${filePath}`);
@@ -156,48 +177,101 @@ async function downloadFileToCache(
   if (await Bun.file(blobPath).exists()) return etag;
 
   const incompletePath = `${blobPath}.incomplete`;
-  const existingBytes = await getFileSize(incompletePath);
-
-  if (existingBytes > 0 && existingBytes === expectedSize) {
+  if (source && (await source.fetch({ model, etag, sha256, incompletePath, expectedSize, stallMs, onBytes }))) {
     await rename(incompletePath, blobPath);
     return etag;
   }
+  let attemptsWithoutBytes = 0;
 
-  const { response: dlRes, existingBytes: resumeBytes } = await fetchBlobResumable(
-    resolveUrl,
-    incompletePath,
-    existingBytes,
-  );
+  for (;;) {
+    const existingBytes = await getFileSize(incompletePath);
+    if (existingBytes > 0 && existingBytes === expectedSize) {
+      await rename(incompletePath, blobPath);
+      return etag;
+    }
 
-  if (!dlRes.body) throw new Error(`No response body for ${filePath}`);
-
-  await streamToFile(incompletePath, dlRes.body, resumeBytes > 0 && dlRes.status === 206, onBytes);
-  await rename(incompletePath, blobPath);
-
-  return etag;
-}
-
-async function fetchBlobResumable(
-  resolveUrl: string,
-  incompletePath: string,
-  existingBytes: number,
-): Promise<{ response: Response; existingBytes: number }> {
-  let response = await hfFetch(resolveUrl, {
-    headers: existingBytes > 0 ? { Range: `bytes=${existingBytes}-` } : {},
-    redirect: "follow",
-  });
-
-  if (response.status === 416) {
-    await response.body?.cancel();
-    await unlink(incompletePath);
-    existingBytes = 0;
-    response = await hfFetch(resolveUrl, { redirect: "follow" });
+    const outcome = await streamResumed(incompletePath, stallMs, onBytes, (fromByte, signal) => fetchBlobFrom(resolveUrl, fromByte, signal));
+    if (outcome === "written") {
+      await rename(incompletePath, blobPath);
+      return etag;
+    }
+    if (outcome !== "stalled") {
+      throw new Error(`No response body for ${filePath}`);
+    }
+    // A connection that dies without closing never ends the read, so only a timeout notices it.
+    attemptsWithoutBytes = (await getFileSize(incompletePath)) > existingBytes ? 0 : attemptsWithoutBytes + 1;
+    if (attemptsWithoutBytes >= STALLED_ATTEMPTS) {
+      throw new Error(`Download of ${filePath} stalled: no data for ${stallMs / 1000}s, ${STALLED_ATTEMPTS} times in a row`);
+    }
+    log.warn({ model, filePath, stallMs }, "Download stalled, resuming");
   }
-
-  return { response, existingBytes };
 }
 
-async function getFileSize(filePath: string): Promise<number> {
+export type FileRequest = { model: string; etag: string; sha256?: string; incompletePath: string; expectedSize: number; stallMs: number; onBytes: (bytes: number) => Promise<void> };
+
+// Tried for every file before HuggingFace. It either leaves the whole file in incompletePath and says so, or declines.
+export type FileSource = { name: string; fetch: (request: FileRequest) => Promise<boolean> };
+
+const STALLED_ATTEMPTS = 5;
+
+function stallWatchdog(stallMs: number) {
+  const controller = new AbortController();
+  let timer = setTimeout(() => controller.abort(), stallMs);
+  return {
+    signal: controller.signal,
+    reset: () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => controller.abort(), stallMs);
+    },
+    stop: () => clearTimeout(timer),
+  };
+}
+
+// A range the server cannot serve starts the file over, which a 200 answer then overwrites.
+async function fetchBlobFrom(resolveUrl: string, fromByte: number, signal: AbortSignal): Promise<Response> {
+  const response = await hfFetch(resolveUrl, {
+    headers: fromByte > 0 ? { Range: `bytes=${fromByte}-` } : {},
+    redirect: "follow",
+    signal,
+  });
+  if (response.status !== 416) {
+    return response;
+  }
+  await response.body?.cancel();
+  return hfFetch(resolveUrl, { redirect: "follow", signal });
+}
+
+// Asks for the bytes after what incompletePath holds and appends them, or writes the file anew when the
+// answer is the whole file. An answer without a body to write is handed back unread.
+export async function streamResumed(
+  incompletePath: string,
+  stallMs: number,
+  onBytes: (bytes: number) => Promise<void>,
+  request: (fromByte: number, signal: AbortSignal) => Promise<Response>,
+): Promise<"written" | "stalled" | Response> {
+  const existingBytes = await getFileSize(incompletePath);
+  const stall = stallWatchdog(stallMs);
+  try {
+    const response = await request(existingBytes, stall.signal);
+    if (!response.ok || !response.body) {
+      return response;
+    }
+    await streamToFile(incompletePath, response.body, existingBytes > 0 && response.status === 206, stall.signal, (bytes) => {
+      stall.reset();
+      return onBytes(bytes);
+    });
+    return "written";
+  } catch (err) {
+    if (stall.signal.aborted) {
+      return "stalled";
+    }
+    throw err;
+  } finally {
+    stall.stop();
+  }
+}
+
+export async function getFileSize(filePath: string): Promise<number> {
   try { return (await stat(filePath)).size; }
   catch { return 0; }
 }
@@ -206,16 +280,25 @@ async function streamToFile(
   filePath: string,
   body: ReadableStream<Uint8Array>,
   append: boolean,
+  signal: AbortSignal,
   onBytes: (bytes: number) => Promise<void>,
 ): Promise<void> {
   const file = await open(filePath, append ? "a" : "w");
+  const reader = body.getReader();
+  const cancel = () => void reader.cancel(signal.reason).catch(() => {});
+  signal.addEventListener("abort", cancel, { once: true });
+  if (signal.aborted) {
+    cancel();
+  }
   try {
-    for await (const chunk of body) {
-      const buf = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+    for (let read = await reader.read(); !read.done; read = await reader.read()) {
+      const buf = read.value instanceof Uint8Array ? read.value : new Uint8Array(read.value);
       await file.write(buf);
       await onBytes(buf.byteLength);
     }
+    signal.throwIfAborted();
   } finally {
+    signal.removeEventListener("abort", cancel);
     await file.close();
   }
 }

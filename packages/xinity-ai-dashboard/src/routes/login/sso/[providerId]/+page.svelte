@@ -2,26 +2,18 @@
   import { page } from "$app/state";
   import { signIn } from "$lib/auth";
   import { friendlySsoError } from "../../friendly-error";
-  import { Button } from "$lib/components/ui/button";
+  import { ssoProviderLabel } from "../../sso-provider-label";
+  import PendingButton from "$lib/components/PendingButton.svelte";
   import * as Card from "$lib/components/ui/card";
-  import { Loader2 } from "@lucide/svelte";
 
   const providerId = $derived(page.params.providerId ?? "");
-  const providerLabel = $derived(formatProviderId(providerId));
+  const providerLabel = $derived(ssoProviderLabel(providerId));
   const hasProvider = $derived(providerId.length > 0);
-  const callbackURL = "/";
 
   let errorMessage = $state(
-    friendlySsoError(page.url.searchParams.get("error") ?? undefined) ?? "",
+    friendlySsoError(page.url.searchParams.get("error") ?? undefined, page.data.providerDomains) ?? "",
   );
   let isLoading = $state(false);
-
-  function formatProviderId(id: string) {
-    if (!id) return "your provider";
-    return id
-      .replace(/[-_]+/g, " ")
-      .replace(/\b\w/g, (char) => char.toUpperCase());
-  }
 
   async function handleSignIn() {
     if (!hasProvider || isLoading) return;
@@ -32,12 +24,12 @@
     try {
       const { error } = await signIn.sso({
         providerId,
-        callbackURL,
-        errorCallbackURL: `/login/sso/${providerId}/`,
+        callbackURL: page.data.callbackUrl,
+        errorCallbackURL: `/login/sso/${providerId}/?callbackUrl=${encodeURIComponent(page.data.callbackUrl)}`,
       });
 
       if (error?.message) {
-        errorMessage = error.message;
+        errorMessage = friendlySsoError(error.message) ?? error.message;
       }
     } catch (err) {
       errorMessage =
@@ -68,18 +60,15 @@
     </Card.Header>
     <Card.Content class="space-y-6">
       <div class="space-y-4">
-        <Button
+        <PendingButton
           class="w-full"
           onclick={handleSignIn}
-          disabled={!hasProvider || isLoading}
+          disabled={!hasProvider}
+          pending={isLoading}
+          pendingLabel="Connecting..."
         >
-          {#if isLoading}
-            <Loader2 class="w-4 h-4 animate-spin" />
-            Connecting...
-          {:else}
-            Continue with {providerLabel}
-          {/if}
-        </Button>
+          Continue with {providerLabel}
+        </PendingButton>
 
         {#if errorMessage}
           <div role="alert" class="p-3 text-sm text-destructive bg-destructive/10 border border-destructive/30 rounded-lg">

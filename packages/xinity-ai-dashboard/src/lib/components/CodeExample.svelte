@@ -5,6 +5,7 @@
   import "prismjs/components/prism-javascript.min.js";
   import "prismjs/components/prism-bash.min.js";
   import "prismjs/components/prism-json.min.js";
+  import "prismjs/themes/prism.min.css";
   import CopyIcon from "$lib/components/icons/CopyIcon.svelte";
 
   const {
@@ -28,13 +29,6 @@
   });
 </script>
 
-<svelte:head>
-  <link
-    rel="stylesheet"
-    href="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/themes/prism.min.css"
-  />
-</svelte:head>
-
 <div class="relative">
   {#if withCopy}
     <button
@@ -47,7 +41,8 @@
     </button>
   {/if}
   <pre
-    class="bg-[#f5f2f0] text-gray-100 p-4 rounded-lg overflow-x-auto text-sm"><code
+    class="bg-[#f5f2f0] text-gray-100 p-4 rounded-lg overflow-x-auto text-sm"
+    class:pr-14={withCopy}><code
       bind:this={codeEl}
       class="language-{language}">{code}</code
     ></pre>

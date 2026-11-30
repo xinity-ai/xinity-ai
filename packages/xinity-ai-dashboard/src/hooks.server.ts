@@ -1,13 +1,12 @@
 import "zod/compile";
 
-import type { Handle, HandleServerError } from "@sveltejs/kit";
 import { redirect } from "@sveltejs/kit";
-import { sequence } from "@sveltejs/kit/hooks";
+import { sequence, type Handle, type HandleServerError } from "@sveltejs/kit/hooks";
 import { rootLogger } from "$lib/server/logging";
 import { httpMetrics } from "$lib/server/metrics";
 import { auth } from "$lib/server/auth-server";
 import { svelteKitHandler } from "better-auth/svelte-kit";
-import { building } from "$app/environment";
+import { building } from "$app/env";
 import { startDeploymentSyncService } from "$lib/server/lib/deployments/orchestration";
 import { startNotificationScheduler } from "$lib/server/notifications/scheduler";
 import { config, configStore } from "$lib/server/config";
@@ -16,11 +15,13 @@ import { DYNAMIC_CONFIG_CHANNEL, logMigrationFailureFatal, readDynamicConfig } f
 import { createDbConfigFeed, createSecretUnsealer } from "common-env";
 import { getDB, subscribe } from "$lib/server/db";
 import { loadDeploymentId } from "$lib/server/lib/instance/deployment-id";
-import { stampClientAddress } from "$lib/server/lib/auth/client-address";
+import { createClientAddressResolver, stampClientAddress } from "$lib/server/lib/auth/client-address";
 import { flushAuditEvents } from "$lib/server/audit/audit-forwarder";
 import { onShutdown, installShutdownHandlers } from "$lib/server/shutdown";
+import { startHealthProbe } from "$lib/server/lib/instance/health";
 
 const log = rootLogger.child({ name: "hooks" });
+const resolveClientAddress = createClientAddressResolver(config.proxy);
 
 const migrationState = await checkMigrationState();
 
@@ -51,13 +52,14 @@ const MIGRATION_ERROR_ALLOWED_PATH_PREFIXES = [
   "/api/",
   "/rpc/",
   "/metrics",
+  "/health",
   "/log",
   "/_app/",
 ];
 
 /**
  * Redirects all page requests to /migration-error/ when migrations are outdated.
- * API, RPC, metrics, and static asset paths are allowed through.
+ * API, RPC, metrics, health, and static asset paths are allowed through.
  */
 const migrationGuard: Handle = ({ event, resolve }) => {
   if (!isMigrationOk()) {
@@ -78,12 +80,13 @@ const migrationGuard: Handle = ({ event, resolve }) => {
  */
 const fillLocals: Handle = ({ event, resolve }) => {
   event.locals.request = event.request;
-  let clientAddress = "";
+  let socketAddress: string | undefined;
   try {
-    clientAddress = event.getClientAddress();
+    socketAddress = event.getClientAddress();
   } catch {
     // getClientAddress throws when the address is unavailable
   }
+  const clientAddress = resolveClientAddress(event.request, socketAddress);
   event.locals.clientAddress = clientAddress;
   stampClientAddress(event.request, clientAddress);
   const incoming = event.request.headers.get("x-trace-id");
@@ -113,10 +116,14 @@ export const handle: Handle = sequence(migrationGuard, fillLocals, handleAuth, r
 /**
  * Catch unexpected errors so they don't crash the process.
  */
-export const handleError: HandleServerError = ({ error, event, status, message }) => {
+export const handleError: HandleServerError = ({ kind, error, event }) => {
+  if (kind === "app" || kind === "validation") {
+    return;
+  }
   const traceId = event.locals.traceId;
+  const status = kind === "framework" ? error.status : 500;
   log.error({ err: error, path: event?.url?.pathname, status, traceId }, "Unhandled server error");
-  return { message: message ?? "Internal error", traceId };
+  return { message: kind === "framework" ? error.message : "Internal error", traceId };
 };
 
 /**
@@ -162,6 +169,9 @@ configStore.watch(
  * suppress the default termination and leave the process running after a stop.
  */
 onShutdown("notifications", () => stopNotifications?.());
+if (!building) {
+  onShutdown("health-probe", startHealthProbe());
+}
 onShutdown("dynamic-config", () => configStore.stop());
 onShutdown("audit-forwarder", flushAuditEvents);
 installShutdownHandlers();

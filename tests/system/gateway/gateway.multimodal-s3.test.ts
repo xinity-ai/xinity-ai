@@ -120,7 +120,7 @@ beforeAll(async () => {
     stderr: "pipe",
   });
 
-  const healthUrl = gatewayUrl("/healthCheck");
+  const healthUrl = gatewayUrl("/health");
   const exitWait = gatewayProcess.exited.then(async (code) => {
     const output = await readProcessOutput(gatewayProcess!);
     throw new Error(
@@ -180,7 +180,7 @@ describe("multimodal image storage (SeaweedFS S3)", () => {
     const publicSpecifier = `model-s3-test-${randomUUID()}`;
     const internalModel = `internal-s3-${randomUUID()}`;
 
-    await createModelDeployment({ orgId, publicSpecifier, specifier: internalModel });
+    const deployment = await createModelDeployment({ orgId, publicSpecifier, specifier: internalModel });
 
     const mockServer = await startMockChatCompletionServer({
       id: "chatcmpl_s3test",
@@ -192,7 +192,7 @@ describe("multimodal image storage (SeaweedFS S3)", () => {
     });
 
     const node = await createAiNode({ port: mockServer.port });
-    await createModelInstallation({ nodeId: node.id, specifier: internalModel, port: mockServer.port, lifecycleState: "ready" });
+    await createModelInstallation({ deploymentId: deployment.id, nodeId: node.id, specifier: internalModel, port: mockServer.port, lifecycleState: "ready" });
 
     const messages = [
       {
@@ -261,11 +261,11 @@ describe("multimodal image storage (SeaweedFS S3)", () => {
     const publicSpecifier = `model-dedup-${randomUUID()}`;
     const internalModel = `internal-dedup-${randomUUID()}`;
 
-    await createModelDeployment({ orgId, publicSpecifier, specifier: internalModel });
+    const deployment = await createModelDeployment({ orgId, publicSpecifier, specifier: internalModel });
 
     const mockServer = await startMockChatCompletionServer();
     const node = await createAiNode({ port: mockServer.port });
-    await createModelInstallation({ nodeId: node.id, specifier: internalModel, port: mockServer.port, lifecycleState: "ready" });
+    await createModelInstallation({ deploymentId: deployment.id, nodeId: node.id, specifier: internalModel, port: mockServer.port, lifecycleState: "ready" });
 
     // Send two requests with the same image
     const makeRequest = () =>
@@ -326,17 +326,17 @@ describe("multimodal image storage (SeaweedFS S3)", () => {
         const out = await readProcessOutput(noS3Gateway);
         throw new Error(`Gateway (no-S3) exited (code ${code}): ${out.stderr}`);
       });
-      await Promise.race([waitForHttp(noS3Url("/healthCheck"), { timeoutMs: 15_000 }), exitWait]);
+      await Promise.race([waitForHttp(noS3Url("/health"), { timeoutMs: 15_000 }), exitWait]);
 
       const { orgId, appId } = await createOrganizationAndApp();
       const { fullKey } = await createApiKey({ orgId, appId });
       const publicSpecifier = `model-nos3-${randomUUID()}`;
       const internalModel = `internal-nos3-${randomUUID()}`;
 
-      await createModelDeployment({ orgId, publicSpecifier, specifier: internalModel });
+      const deployment = await createModelDeployment({ orgId, publicSpecifier, specifier: internalModel });
       const mockServer = await startMockChatCompletionServer();
       const node = await createAiNode({ port: mockServer.port });
-      await createModelInstallation({ nodeId: node.id, specifier: internalModel, port: mockServer.port, lifecycleState: "ready" });
+      await createModelInstallation({ deploymentId: deployment.id, nodeId: node.id, specifier: internalModel, port: mockServer.port, lifecycleState: "ready" });
 
       const res = await fetch(noS3Url("/v1/chat/completions"), {
         method: "POST",

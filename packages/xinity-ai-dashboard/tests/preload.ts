@@ -1,8 +1,12 @@
+import { plugin } from "bun";
 import { mock } from "bun:test";
+import { SveltePlugin } from "bun-plugin-svelte";
 import { resolveConfig } from "common-env";
 import { dashboardConfig, type DashboardConfig } from "../src/lib/server/config-schema";
 
-mock.module("$app/environment", () => ({
+plugin(SveltePlugin({ forceSide: "server" }));
+
+mock.module("$app/env", () => ({
   building: false,
   dev: false,
   browser: false,

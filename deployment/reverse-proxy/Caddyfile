@@ -22,10 +22,9 @@
 
 	# Security headers
 	header {
-		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "SAMEORIGIN"
-		X-XSS-Protection "1; mode=block"
 		Referrer-Policy "strict-origin-when-cross-origin"
 	}
 
@@ -60,14 +59,15 @@
 	}
 
 	# Multimodal requests carry base64 images (up to ~54 MB encoded) and
-	# transcription uploads are multipart.
+	# transcription uploads are multipart. Raise this together with the
+	# gateway's MAX_MEDIA_SIZE_MB.
 	request_body {
 		max_size 64MB
 	}
 
 	# Security headers
 	header {
-		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options "nosniff"
 	}
 
@@ -86,11 +86,17 @@
 
 # Infoserver
 {$INFOSERVER_SUBDOMAIN}.{$DOMAIN} {
+	# /metrics is only password protected when METRICS_AUTH is set on the
+	# infoserver, and is public when it is not. Scrape it over the internal
+	# network instead.
+	@metrics path /metrics
+	respond @metrics 403
+
 	reverse_proxy infoserver:{$INFOSERVER_PORT}
 
 	# Security headers
 	header {
-		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options "nosniff"
 	}
 

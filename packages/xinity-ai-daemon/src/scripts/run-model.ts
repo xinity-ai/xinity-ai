@@ -9,12 +9,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
 import { z } from "zod";
-import { quoteShellArgv } from "common-env";
+import { chargedAgainstCards, freeMemberAddress, maxNumSeqs, quoteShellArgv, sharesHostMemory } from "common-env";
 import {
   ModelFileSchema,
   estimateThroughput,
   estimateConcurrency,
-  normalizePep440,
   type ConcurrencyEstimate,
 } from "common-env/model-catalog";
 import {
@@ -22,13 +21,16 @@ import {
   checkVllmCompatibility,
   describeIncompatibility,
   RunModelError,
+  chargeOnNode,
   type ResolvedVllmModel,
   type VllmDriverState,
 } from "./lib/vllm-run";
-import type { VllmInstanceConfig } from "../modules/model-installation/vllm-ops";
+import type { NodeGroup, VllmInstanceConfig } from "../modules/model-installation/vllm-ops";
 import type { HardwareProfile } from "../modules/hardware-detect";
+import type { CardShare, NodeCharge } from "../modules/model-installation/vllm";
 
 const DEFAULT_PORT = 8000;
+const DEFAULT_MASTER_PORT = 29500;
 
 let jsonMode = false;
 
@@ -41,7 +43,6 @@ function die(msg: string, code?: string): never {
   process.exit(1);
 }
 
-/** Prints a structured record on stdout. A no-op outside --json mode. */
 function emit(record: Record<string, unknown>): void {
   if (jsonMode) console.log(JSON.stringify(record));
 }
@@ -72,6 +73,11 @@ const HELP = [
   "  --id <id>           Instance id for container name / pidfile (default `dev`).",
   "  --force             Start even if the compatibility gate fails.",
   "  --json              Emit machine-readable JSON on stdout (progress/diagnostics stay on stderr).",
+  "",
+  "Across coupled nodes (run once per node, rank 0 serves):",
+  "  --nnodes <n>        Number of nodes the model spans (default 1).",
+  "  --node-rank <r>     This node's rank, 0 to n-1.",
+  `  --master-port <n>   Rendezvous port on rank 0 (default ${DEFAULT_MASTER_PORT}).`,
 ].join("\n");
 
 const { values } = parseArgs({
@@ -92,6 +98,9 @@ const { values } = parseArgs({
     id: { type: "string" },
     force: { type: "boolean" },
     json: { type: "boolean" },
+    nnodes: { type: "string" },
+    "node-rank": { type: "string" },
+    "master-port": { type: "string" },
     help: { type: "boolean", short: "h" },
   },
   strict: true,
@@ -125,6 +134,22 @@ if (gpuUtilOverride !== undefined && (!(gpuUtilOverride > 0) || gpuUtilOverride 
   die(`--gpu-util must be in (0, 1], got "${values["gpu-util"]}"`);
 }
 
+const nodeCount = values.nnodes ? Number(values.nnodes) : 1;
+if (!Number.isInteger(nodeCount) || nodeCount < 1) {
+  die(`--nnodes must be a positive integer, got "${values.nnodes}"`);
+}
+const nodeRank = values["node-rank"] ? Number(values["node-rank"]) : 0;
+if (!Number.isInteger(nodeRank) || nodeRank < 0 || nodeRank >= nodeCount) {
+  die(`--node-rank must be between 0 and ${nodeCount - 1}, got "${values["node-rank"]}"`);
+}
+const masterPort = values["master-port"] ? Number(values["master-port"]) : DEFAULT_MASTER_PORT;
+if (!Number.isInteger(masterPort) || masterPort <= 0) {
+  die(`--master-port must be a positive integer, got "${values["master-port"]}"`);
+}
+if (nodeCount === 1 && (values["node-rank"] || values["master-port"])) {
+  die("--node-rank and --master-port need --nnodes above 1");
+}
+
 const backend: "docker" | "bare" = values.image ? "docker" : "bare";
 const bareVllmPath = backend === "bare" ? (values["vllm-path"] ?? Bun.which("vllm") ?? undefined) : undefined;
 
@@ -139,15 +164,19 @@ if (values["cache-dir"]) process.env.VLLM_HF_CACHE_DIR = values["cache-dir"];
 if (values["hf-token"]) process.env.VLLM_HF_TOKEN = values["hf-token"];
 
 const [
-  { buildDockerRunArgs, buildSystemdServeArgv, ensureVllmNetwork, VLLM_NETWORK },
-  { computeGpuUtilization, buildVllmExtraArgs, concurrencyCap },
+  { buildDockerRunArgs, buildSystemdServeArgv, couplingNetworkCreateArgs, ensureCouplingNetworks, ensureVllmNetwork, groupTensorParallelSize, pathCidr, SINGLE_NODE, VLLM_NETWORK },
+  { launchConfig, loadingAllowanceGb, perCardSizing },
   { detectHardwareProfile },
   { detectVllmFeatures },
+  { readHostDevices, unpinnedDevicesFor },
+  { addressInUse, coupledPaths },
 ] = await Promise.all([
   import("../modules/model-installation/vllm-ops"),
   import("../modules/model-installation/vllm"),
   import("../modules/hardware-detect"),
   import("../modules/vllm-features"),
+  import("../modules/model-installation/gpu-devices"),
+  import("../modules/model-installation/coupling-network"),
 ]);
 
 const modelFileSchema = z.object({ models: z.record(z.string(), z.any()) });
@@ -167,43 +196,61 @@ async function loadModelFile(path: string): Promise<{ models: Record<string, any
 
 /** Undefined if unprobeable. The docker probe uses --pull=never so it never triggers a
  * multi-GB image pull; an image not present locally simply reports as undetectable. */
-async function detectVllmVersion(): Promise<string | undefined> {
+async function detectVllmVersion(deviceArgs: string[]): Promise<string | undefined> {
   const run =
     backend === "docker"
-      ? // --gpus all: `vllm --version` needs a visible GPU or it aborts -> version_unknown.
-        () => $`docker run --rm --pull=never --gpus all --entrypoint ${process.env.VLLM_PATH ?? "vllm"} ${values.image} --version`.throws(false).text()
+      ? // `vllm --version` needs a visible GPU or it aborts -> version_unknown.
+        () => $`docker run --rm --pull=never ${deviceArgs} --entrypoint ${process.env.VLLM_PATH || "vllm"} ${values.image} --version`.throws(false).text()
       : () => $`${bareVllmPath ?? "vllm"} --version`.throws(false).text();
   try {
     const out = await run();
     const match = out.match(/(\d+\.\d+\.\d+\S*)/)?.[1];
-    return match ? normalizePep440(match) : undefined;
+    return match;
   } catch {
     return undefined;
   }
 }
 
-function buildConfig(resolved: ResolvedVllmModel, profile: HardwareProfile): VllmInstanceConfig {
-  const gpuMemoryUtilization =
-    gpuUtilOverride ?? computeGpuUtilization({ specifier: resolved.vllmProviderName, estCapacity: resolved.estCapacity }, profile);
-  return {
-    model: resolved.vllmProviderName,
-    port,
-    kvCacheBytes: `${resolved.kvCacheGb}g`,
-    trustRemoteCode: resolved.trustRemoteCode,
-    gpuMemoryUtilization,
-    extraArgs: buildVllmExtraArgs(
-      resolved.modelType,
-      resolved.hasToolsTag,
-      resolved.args,
-      concurrencyCap(resolved.model.sizing, profile.gpus, resolved.kvCacheGb),
-    ),
-  };
+function memberAddress(subnet: string, rank: number): string {
+  // Rank r takes the r-th free address from the top, as the scheduler hands them out.
+  const taken = new Set<string>();
+  for (let earlier = 0; earlier < rank; earlier++) {
+    taken.add(freeMemberAddress(subnet, taken)!);
+  }
+  return freeMemberAddress(subnet, taken)!;
+}
+
+async function resolveGroup(): Promise<NodeGroup> {
+  if (nodeCount === 1) {
+    return SINGLE_NODE;
+  }
+  const local = await coupledPaths();
+  if (local.length === 0) {
+    die("this node has no coupled RDMA port, `xinity stack doctor` shows why");
+  }
+  // Sorted, so every rank meets rank 0 on the same subnet whatever order its own ports list in.
+  const paths = local
+    .map((path) => ({ ...path, address: memberAddress(path.subnet, nodeRank) }))
+    .sort((a, b) => a.subnet.localeCompare(b.subnet));
+  return { kind: "member", size: nodeCount, rank: nodeRank, masterAddr: memberAddress(paths[0]!.subnet, 0), masterPort, paths };
 }
 
 function serveArgv(config: VllmInstanceConfig): string[] {
   if (backend !== "docker") return buildSystemdServeArgv(config);
   return buildDockerRunArgs(id, config, "preview");
 }
+
+const EGRESS_BLOCKED_SETUP = `docker network create -o com.docker.network.bridge.enable_ip_masquerade=false ${VLLM_NETWORK}  # once (egress-blocked)`;
+
+const DOCKER_NETWORKS: { [Kind in NodeGroup["kind"]]: { note: string; setup: (group: Extract<NodeGroup, { kind: Kind }>) => string[] } } = {
+  single: { note: "no egress: internet blocked, published port only", setup: () => [EGRESS_BLOCKED_SETUP] },
+  member: {
+    note: "no egress: the other members over the coupling, published port only",
+    setup: (group) => [EGRESS_BLOCKED_SETUP, ...group.paths.map((path) => `docker ${quoteShellArgv(couplingNetworkCreateArgs(path))}  # once per coupled port`)],
+  },
+};
+
+const dockerNetworksOf = (group: NodeGroup) => DOCKER_NETWORKS[group.kind] as { note: string; setup: (group: NodeGroup) => string[] };
 
 const followLogsCommand = `docker logs -f vllm-${id}`;
 const stopCommand = `docker stop vllm-${id} && docker rm vllm-${id}`;
@@ -227,10 +274,20 @@ async function ensureDownloaded(resolved: ResolvedVllmModel): Promise<void> {
 async function startServer(config: VllmInstanceConfig): Promise<never> {
   const argv = serveArgv(config);
 
+  const memberPaths = config.group.kind === "member" ? config.group.paths : [];
+  for (const { address } of memberPaths) {
+    if (await addressInUse(address)) {
+      die(`${address} is already in use on the coupling, so this member cannot take it`);
+    }
+  }
+
   // docker run -d returns once the container is created; print the follow/stop hints and exit.
   if (backend === "docker") {
     await ensureVllmNetwork();
-    console.error(`Starting (docker, no egress):\n  ${quoteShellArgv(argv)}\n`);
+    if (memberPaths.length > 0) {
+      await ensureCouplingNetworks(memberPaths);
+    }
+    console.error(`Starting (docker, ${dockerNetworksOf(config.group).note}):\n  ${quoteShellArgv(argv)}\n`);
     const proc = Bun.spawn(argv, { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
     const code = await proc.exited;
     if (code !== 0) process.exit(code);
@@ -239,6 +296,11 @@ async function startServer(config: VllmInstanceConfig): Promise<never> {
     console.error(`Stop & remove:    ${stopCommand}`);
     emit({ ok: true, event: "started", backend, id, container: `vllm-${id}`, followLogsCommand, stopCommand });
     process.exit(0);
+  }
+
+  const memberAddresses = memberPaths.map((path) => ({ address: pathCidr(path), device: path.interface }));
+  for (const { address, device } of memberAddresses) {
+    await $`ip addr replace ${address} dev ${device}`;
   }
 
   console.error(`Starting (bare):\n  ${quoteShellArgv(argv)}\n`);
@@ -252,6 +314,9 @@ async function startServer(config: VllmInstanceConfig): Promise<never> {
 
   const code = await proc.exited;
   await $`rm -f ${pidFile}`.nothrow();
+  for (const { address, device } of memberAddresses) {
+    await $`ip addr del ${address} dev ${device}`.nothrow();
+  }
   process.exit(code);
 }
 
@@ -324,7 +389,16 @@ function describeConcurrency(estimate: ConcurrencyEstimate | undefined, gpuCount
     + `${Math.round(estimate.aggregateTps)} of ${Math.round(estimate.maxAggregateTps)} tok/s total`;
 }
 
-function printPlan(resolved: ResolvedVllmModel, profile: HardwareProfile, driver: VllmDriverState, config: VllmInstanceConfig): void {
+const GROUP_SUMMARIES: { [Kind in NodeGroup["kind"]]: (group: Extract<NodeGroup, { kind: Kind }>) => string } = {
+  single: () => "this node only",
+  member: (group) =>
+    `rank ${group.rank} of ${group.size} (${group.rank === 0 ? "serves" : "headless"}), `
+    + `rendezvous ${group.masterAddr}:${group.masterPort} over ${group.paths[0]!.interface}, RDMA over ${group.paths.map((path) => path.rdmaDevice).join(", ")}`,
+};
+
+const summarizeGroup = (group: NodeGroup) => (GROUP_SUMMARIES[group.kind] as (group: NodeGroup) => string)(group);
+
+function printPlan(resolved: ResolvedVllmModel, profile: HardwareProfile, driver: VllmDriverState, config: VllmInstanceConfig, share: CardShare, charge: NodeCharge | undefined): void {
   const reason = checkVllmCompatibility(resolved, profile, driver, { requireKnownVersion: true });
   const speed = estimateThroughput(resolved.model, { gpus: profile.gpus });
   const concurrency = estimateConcurrency(resolved.model, { gpus: profile.gpus }, { kvCacheGb: resolved.kvCacheGb });
@@ -339,7 +413,16 @@ function printPlan(resolved: ResolvedVllmModel, profile: HardwareProfile, driver
       vllmBinary: backend === "bare" ? (bareVllmPath ?? null) : undefined,
       vllm: { available: driver.available, version: driver.version ?? null, minVersion: resolved.minVersion ?? null },
       machine: { gpus: profile.gpus, capacityGb: profile.detectedCapacityGb },
-      sizing: { kvCacheGb: resolved.kvCacheGb, estCapacityGb: resolved.estCapacity, gpuMemoryUtilization: config.gpuMemoryUtilization ?? null },
+      group: config.group,
+      sizing: {
+        kvCacheGb: resolved.kvCacheGb,
+        estCapacityGb: resolved.estCapacity,
+        perCard: share,
+        gpuGbPerCard: charge?.gpuGbPerCard ?? null,
+        hostGb: charge?.hostGb ?? null,
+        hostMemoryLimitBytes: config.hostMemoryLimitBytes ?? null,
+        gpuMemoryUtilization: config.gpuMemoryUtilization ?? null,
+      },
       speed: speed?.basis === "known-gpu"
         ? { decodeTps: speed.decodeTps, prefillTps: speed.prefillTps ?? null }
         : null,
@@ -370,10 +453,12 @@ function printPlan(resolved: ResolvedVllmModel, profile: HardwareProfile, driver
   const gpus = profile.gpus.map((g) => `${g.vendor} ${g.name}`).join(", ") || "none";
 
   console.log(`Model:    ${resolved.vllmProviderName}  (type=${resolved.modelType ?? "chat"})`);
-  console.log(`Backend:  ${backend}${backend === "docker" ? ` (${values.image})  [no egress: internet blocked, published port only]` : ` (${bareVllmPath ?? "vllm not found on PATH"})`}`);
+  console.log(`Backend:  ${backend}${backend === "docker" ? ` (${values.image})  [${dockerNetworksOf(config.group).note}]` : ` (${bareVllmPath ?? "vllm not found on PATH"})`}`);
   console.log(`vLLM:     ${driver.available ? (driver.version ?? "version undetectable") : "not available"}${resolved.minVersion ? `  (model requires >= ${resolved.minVersion})` : ""}`);
   console.log(`Machine:  ${gpus}; ${profile.detectedCapacityGb}GB capacity`);
-  console.log(`Sizing:   kvCache=${resolved.kvCacheGb}GB, estCapacity=${resolved.estCapacity}GB, gpuUtil=${config.gpuMemoryUtilization ?? "n/a"}`);
+  console.log(`Group:    ${summarizeGroup(config.group)}`);
+  console.log(`Sizing:   kvCache=${resolved.kvCacheGb}GB, estCapacity=${resolved.estCapacity}GB on this node, per card weights=${share.weightGb}GB kvCache=${share.kvCacheGb}GB, gpuUtil=${config.gpuMemoryUtilization ?? "n/a"}`);
+  console.log(`Charge:   ${charge ? `${charge.gpuGbPerCard.toFixed(2)}GB per card, ${charge.hostGb.toFixed(2)}GB host, limit ${((config.hostMemoryLimitBytes ?? 0) / 1e9).toFixed(2)}GB` : "n/a"}`);
   console.log(`Speed:    ${describeSpeed(speed)}`);
   console.log(`Batch:    ${describeConcurrency(concurrency, profile.gpus.length)}`);
   console.log(`Gate:     ${reason ? `FAIL - ${describeIncompatibility(reason, resolved, profile, driver)}` : "ok"}`);
@@ -383,7 +468,9 @@ function printPlan(resolved: ResolvedVllmModel, profile: HardwareProfile, driver
   console.log();
   console.log(`# Start command`);
   if (backend === "docker") {
-    console.log(`docker network create -o com.docker.network.bridge.enable_ip_masquerade=false ${VLLM_NETWORK}  # once (egress-blocked)`);
+    for (const line of dockerNetworksOf(config.group).setup(config.group)) {
+      console.log(line);
+    }
   }
   console.log(quoteShellArgv(serveArgv(config)));
   if (backend === "docker") {
@@ -408,9 +495,10 @@ async function main(): Promise<void> {
   }
 
   const profile = await detectHardwareProfile();
+  const devices = unpinnedDevicesFor(profile.gpus, await readHostDevices());
   const source: "docker" | "binary" = backend === "docker" ? "docker" : "binary";
   const [version, features] = await Promise.all([
-    detectVllmVersion(),
+    detectVllmVersion(devices.dockerArgs),
     detectVllmFeatures(source, { dockerImage: values.image, vllmPath: bareVllmPath }),
   ]);
   const driver: VllmDriverState = {
@@ -418,10 +506,35 @@ async function main(): Promise<void> {
     version,
     features,
   };
-  const config = buildConfig(resolved, profile);
+  const group = await resolveGroup();
+  const share = perCardSizing(
+    { specifier: resolved.vllmProviderName, estCapacity: resolved.estCapacity, kvCacheCapacity: resolved.kvCacheGb },
+    resolved.model.sizing,
+    groupTensorParallelSize({ devices, group }),
+  );
+  const charge = chargeOnNode(resolved, profile.gpus, { cardsPerNode: devices.tensorParallelSize, nodes: nodeCount, node: nodeRank }, driver.version);
+  const loadingGb = await loadingAllowanceGb(resolved.vllmProviderName, driver.version);
+  const config = launchConfig({
+    model: resolved,
+    port,
+    share,
+    charge,
+    maxNumSeqs: maxNumSeqs(resolved.model, profile.gpus, resolved.kvCacheGb),
+    loadingGb,
+    profile,
+    devices,
+    group,
+    gpuMemoryUtilization: gpuUtilOverride,
+  });
+  // Every node in a group downloads the whole model but only holds its own cards' share of it.
+  const gpuOnThisNode = (charge?.gpuGbPerCard ?? share.weightGb + share.kvCacheGb) * devices.tensorParallelSize;
+  const onThisNode: ResolvedVllmModel = {
+    ...resolved,
+    estCapacity: chargedAgainstCards({ gpuGb: gpuOnThisNode, hostGb: charge?.hostGb ?? 0 }, sharesHostMemory(profile.gpus)),
+  };
 
   if (verb === "plan") {
-    printPlan(resolved, profile, driver, config);
+    printPlan(onThisNode, profile, driver, config, share, charge);
     return;
   }
 
@@ -431,9 +544,9 @@ async function main(): Promise<void> {
     return;
   }
 
-  const reason = checkVllmCompatibility(resolved, profile, driver, { requireKnownVersion: true });
+  const reason = checkVllmCompatibility(onThisNode, profile, driver, { requireKnownVersion: true });
   if (reason && !values.force) {
-    die(`${describeIncompatibility(reason, resolved, profile, driver)}\nUse --force to start anyway.`, reason);
+    die(`${describeIncompatibility(reason, onThisNode, profile, driver)}\nUse --force to start anyway.`, reason);
   }
   if (reason) console.error(`warning: starting despite failed gate (${reason}) because --force was given.`);
   await ensureDownloaded(resolved);

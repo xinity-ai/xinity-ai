@@ -134,18 +134,21 @@ describe("xinity-ai-gateway models", () => {
     const node = await createAiNode();
     await createModelInstallation({
       nodeId: node.id,
+      deploymentId: downloadingDeployment.id,
       specifier: downloadingDeployment.publicSpecifier,
       port: 19990,
       lifecycleState: "downloading",
     });
     await createModelInstallation({
       nodeId: node.id,
+      deploymentId: installingDeployment.id,
       specifier: installingDeployment.publicSpecifier,
       port: 19991,
       lifecycleState: "installing",
     });
     await createModelInstallation({
       nodeId: node.id,
+      deploymentId: failedDeployment.id,
       specifier: failedDeployment.publicSpecifier,
       port: 19992,
       lifecycleState: "failed",
@@ -180,18 +183,21 @@ describe("xinity-ai-gateway models", () => {
     const node = await createAiNode();
     await createModelInstallation({
       nodeId: node.id,
+      deploymentId: downloadingDeployment.id,
       specifier: downloadingDeployment.publicSpecifier,
       port: 19980,
       lifecycleState: "downloading",
     });
     await createModelInstallation({
       nodeId: node.id,
+      deploymentId: installingDeployment.id,
       specifier: installingDeployment.publicSpecifier,
       port: 19981,
       lifecycleState: "installing",
     });
     await createModelInstallation({
       nodeId: node.id,
+      deploymentId: failedDeployment.id,
       specifier: failedDeployment.publicSpecifier,
       port: 19982,
       lifecycleState: "failed",
@@ -218,6 +224,20 @@ describe("xinity-ai-gateway models", () => {
     await createReadyInstallationFor(deployment);
 
     const res = await fetch(gatewayUrl("/v1/models"), {
+      headers: { authorization: `Bearer ${fullKey}` },
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json() as ModelsResponse;
+    expect(body.data).toHaveLength(1);
+    expect(body.data[0]!.max_model_len).toBe(8192);
+  });
+
+  it("resolves max_model_len by the canonical specifier when the public name differs", async () => {
+    const { orgId, appId } = await createOrganizationAndApp();
+    const { fullKey } = await createApiKey({ orgId, appId });
+    await createModelDeployment({ orgId, publicSpecifier: `my-embedder-${orgId}`, specifier: "bge-m3" });
+
+    const res = await fetch(gatewayUrl("/v1/models?include_unavailable=true"), {
       headers: { authorization: `Bearer ${fullKey}` },
     });
     expect(res.status).toBe(200);

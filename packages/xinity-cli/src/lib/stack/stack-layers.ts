@@ -10,7 +10,7 @@ import {
   type StackDefinition, type FleetDefinition,
   STACK_SHARED_KEYS, sharedFields,
   applySharedResult, diffFromLayer, sharedLayerProblems, isDeferredToDeploy, fillDeferred,
-  componentLayerBase, fleetLayerBase, getHost, saveStack,
+  componentLayerBase, fleetLayerBase, getHost,
 } from "./stack.ts";
 
 export async function menuEditLayer(opts: {
@@ -38,7 +38,7 @@ export async function menuEditLayer(opts: {
 
 /** Returns false when the user cancelled; nothing is stored then. */
 export async function editSharedLayer(stack: StackDefinition, message = "Shared stack settings"): Promise<boolean> {
-  const result = await menuEditEnv(sharedFields(), { ...stack.env, ...stack.secrets }, {
+  const result = await menuEditEnv(sharedFields(stack),{ ...stack.env, ...stack.secrets }, {
     message,
     validate: (values) => sharedLayerProblems(stack, values),
   });
@@ -108,8 +108,11 @@ export async function editHostLayer(
     return null;
   }
   if (host) {
-    host.envOverrides = overrides;
-    saveStack(stack);
+    const componentKeys = new Set(componentFields(component).map((field) => field.key));
+    const otherComponentsOverrides = Object.fromEntries(
+      Object.entries(host.envOverrides ?? {}).filter(([key]) => !componentKeys.has(key)),
+    );
+    host.envOverrides = { ...otherComponentsOverrides, ...overrides };
   }
   return overrides;
 }

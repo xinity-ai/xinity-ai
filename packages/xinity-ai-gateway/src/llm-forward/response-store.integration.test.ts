@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { apiResponseT, organizationT } from "common-db";
-import { redis } from "../redis";
+import { cache } from "../cache";
 import { getDB } from "../db";
 import { deleteResponse, getResponse, saveResponse } from "./response-store";
 import type { ResponseObject } from "./responses/schemas";
@@ -39,7 +39,7 @@ describe.skipIf(!enabled)("response deletion integration (PostgreSQL + Redis)", 
   afterAll(async () => {
     if (!orgId) return;
     for (const id of [responseId, raceResponseId]) {
-      await redis.del(`response:${orgId}:${id}`).catch(() => undefined);
+      await cache.del(`response:${orgId}:${id}`).catch(() => undefined);
     }
   });
 

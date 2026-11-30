@@ -5,7 +5,7 @@ import { cancel, log } from "../core/clack.ts";
 import { cyan, dim } from "picocolors";
 import { SudoSession, checkPasswordlessSudo } from "./sudo-session.ts";
 import { quoteShellArg, quoteShellArgv } from "common-env";
-import { sshSocketPath, SUPPORTS_SSH_MULTIPLEXING } from "../core/platform.ts";
+import { hostArch, hostOs, sshSocketPath, SUPPORTS_SSH_MULTIPLEXING, type HostArch, type HostOs } from "../core/platform.ts";
 
 async function findAvailableLoopbackPort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -64,8 +64,9 @@ const FIRST_PRINTABLE_ASCII = 0x20;
 const DEFAULT_REDIS_PORT = "6379";
 const DEFAULT_POSTGRES_PORT = "5432";
 const DEFAULT_SMTP_PORT = "587";
+const DEFAULT_SMTPS_PORT = "465";
 
-function defaultPortForProtocol(protocol: string): string {
+export function defaultPortForProtocol(protocol: string): string | undefined {
   switch (protocol) {
     case "postgresql:":
     case "postgres:":
@@ -74,10 +75,11 @@ function defaultPortForProtocol(protocol: string): string {
     case "rediss:":
       return DEFAULT_REDIS_PORT;
     case "smtp:":
-    case "smtps:":
       return DEFAULT_SMTP_PORT;
+    case "smtps:":
+      return DEFAULT_SMTPS_PORT;
     default:
-      throw new Error(`No default port for protocol "${protocol}"; specify an explicit port in the URL`);
+      return undefined;
   }
 }
 
@@ -196,6 +198,7 @@ export class RemoteHost implements Host {
 
   private sudoSession: SudoSession | null = null;
   private isRootCached: boolean | null = null;
+  os: HostOs = "linux";
   private elevationDenied = false;
 
   constructor(hostname: string) {
@@ -232,13 +235,15 @@ export class RemoteHost implements Host {
       );
     }
 
-    const os = await this.runShell("uname -s");
-    if (!os.ok || os.output.trim() !== "Linux") {
+    const uname = await this.runShell("uname -s");
+    const os = uname.ok ? hostOs(uname.output.trim()) : undefined;
+    if (!os) {
       throw new Error(
-        `${this.hostname} is not a Linux host (uname: ${os.output.trim() || "unknown"}). ` +
-        `Xinity services require Linux.`,
+        `${this.hostname} is neither a Linux nor a macOS host (uname: ${uname.output.trim() || "unknown"}). ` +
+        `Xinity services require Linux, or macOS for the daemon.`,
       );
     }
+    this.os = os;
   }
 
   async run(args: string[]): Promise<RunResult> {
@@ -277,8 +282,7 @@ export class RemoteHost implements Host {
       return { success: false, output: "sudo authentication was declined" };
     }
 
-    log.step(dim(description));
-    return this.ensureSudoSessionAndExecute(command);
+    return this.ensureSudoSessionAndExecute(command, description);
   }
 
   async dispose(): Promise<void> {
@@ -290,9 +294,13 @@ export class RemoteHost implements Host {
 
   // -- sudo session helpers ---------------------------------------------------
 
-  private async ensureSudoSessionAndExecute(command: string): Promise<ElevationResult> {
+  // Output between commands breaks progress displays drawn in place, so only a possible password prompt gets context.
+  private async ensureSudoSessionAndExecute(command: string, description?: string): Promise<ElevationResult> {
     if (!this.sudoSession || !this.sudoSession.isAlive) {
       this.sudoSession = null;
+      if (description) {
+        log.step(dim(description));
+      }
 
       // Check if passwordless sudo is available.
       const passwordless = await checkPasswordlessSudo(this.ctrlArgs, this.hostname);
@@ -337,13 +345,13 @@ export class RemoteHost implements Host {
       }
     }
 
-    return this.executeViaSudoSession(command);
+    return this.executeViaSudoSession(command, description);
   }
 
-  private async executeViaSudoSession(command: string): Promise<ElevationResult> {
+  private async executeViaSudoSession(command: string, description?: string): Promise<ElevationResult> {
     if (!this.sudoSession || !this.sudoSession.isAlive) {
       // Session died, try to re-establish.
-      return this.ensureSudoSessionAndExecute(command);
+      return this.ensureSudoSessionAndExecute(command, description);
     }
 
     try {
@@ -372,15 +380,15 @@ export class RemoteHost implements Host {
   }
 
   async uploadFile(localPath: string, destPath: string): Promise<string> {
-    if (this.isLocalhost) {
-      return localPath;
-    }
-    const result = await localRun([
-      "scp",
-      ...(SUPPORTS_SSH_MULTIPLEXING ? ["-o", `ControlPath=${this.socket}`] : []),
-      localPath,
-      `${this.hostname}:${destPath}`,
-    ]);
+    const argv = this.isLocalhost
+      ? ["cp", localPath, destPath]
+      : [
+        "scp",
+        ...(SUPPORTS_SSH_MULTIPLEXING ? ["-o", `ControlPath=${this.socket}`] : []),
+        localPath,
+        `${this.hostname}:${destPath}`,
+      ];
+    const result = await localRun(argv);
     if (!result.ok) {
       throw new Error(`Failed to upload ${localPath} to ${this.hostname}:${destPath}: ${result.output}`);
     }
@@ -400,20 +408,24 @@ export class RemoteHost implements Host {
   }
 
   async computeSha256(filePath: string): Promise<string | null> {
-    const result = await this.runShell(`sha256sum ${quoteShellArg(filePath)}`);
+    const quoted = quoteShellArg(filePath);
+    const result = await this.runShell(`sha256sum ${quoted} 2>/dev/null || shasum -a 256 ${quoted}`);
     if (!result.ok) return null;
-    // sha256sum output format: "hash  filename"
+    // Both tools print "hash  filename"
     const hash = result.output.split(/\s+/)[0];
     return hash || null;
   }
 
-  async getArch(): Promise<string> {
-    const result = await this.runShell("uname -m");
-    if (!result.ok) throw new Error(`Failed to detect remote architecture: ${result.output}`);
-    const raw = result.output.trim();
-    if (raw === "aarch64" || raw === "arm64") return "arm64";
-    if (raw === "x86_64" || raw === "amd64") return "x64";
-    return raw;
+  async getArch(): Promise<HostArch> {
+    const result = await this.runShell(
+      `echo "xinity-arch=$(uname -m) avx2=$({ grep -qw avx2 /proc/cpuinfo || sysctl -n machdep.cpu.leaf7_features | grep -qw AVX2; } 2>/dev/null && echo yes)"`,
+    );
+    // Matched by marker because shell startup files on the host may print to stdout.
+    const probe = result.output.match(/^xinity-arch=(\S*) avx2=(\S*)$/m);
+    if (!result.ok || !probe) {
+      throw new Error(`Failed to detect remote architecture: ${result.output}`);
+    }
+    return hostArch(probe[1]!, probe[2] === "yes");
   }
 
   async openTunnel(url: string): Promise<TunnelResult> {
@@ -428,6 +440,9 @@ export class RemoteHost implements Host {
     }
     const remoteHost = parsed.hostname;
     const remotePort = parsed.port || defaultPortForProtocol(parsed.protocol);
+    if (!remotePort) {
+      return { ok: false, error: `No default port for protocol "${parsed.protocol}"; specify an explicit port in the URL` };
+    }
 
     // SSH local-port forwarding needs us to pick a free local port before opening
     // the tunnel; SSH can pick one with "-L 0:..." but doesn't surface which port

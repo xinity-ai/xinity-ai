@@ -43,7 +43,7 @@ graph TB
 
     subgraph "Shared Infrastructure"
         DB[("PostgreSQL")]
-        Redis[("Redis")]
+        Redis[("Redis<br/><small>optional</small>")]
         Infoserver["Info Server<br/><small>Model Catalog</small>"]
         ObjectStore[("Object Store<br/><small>S3-compatible</small>")]
     end
@@ -102,19 +102,20 @@ The gateway is the data-plane entry point for all inference traffic. It exposes 
 - `POST /v1/embeddings`: Embedding generation
 - `POST /v1/rerank`: Reranking
 - `POST /v1/audio/transcriptions`: Audio transcription
+- `GET /v1/realtime`: Realtime transcription sessions over WebSocket
 - `GET /v1/models`: List available models
 - `POST /v1/responses`: Responses API (with response caching)
 
 **Request flow:**
 
-1. **Authentication:** The `Authorization: Bearer <key>` header is parsed. The first 25 characters are used as a specifier for fast lookup (cached in Redis for 120 seconds). The full key is verified against a hash stored in the database.
+1. **Authentication:** The `Authorization: Bearer <key>` header is parsed. The first 25 characters are used as a specifier for fast lookup (cached for 120 seconds). The full key is verified against a hash stored in the database.
 2. **Model resolution:** The requested model name is resolved through the `modelDeployment` table to determine the actual model specifier. For canary deployments, the gateway probabilistically routes between the current and canary model based on time-interpolated progress.
 3. **Host selection:** Available inference nodes are fetched from `modelInstallation` joined with `aiNode` and `modelInstallationState`, filtered to installations in the `ready` state. A load balancer selects the target host using one of three strategies: random, round-robin, or least-connections (default).
 4. **Image extraction:** For multimodal requests containing image content, each image is extracted and uploaded to object storage (when configured). The SHA-256 hash of the raw bytes serves as the S3 key and deduplication identifier. A compact `xinity-media://{sha256}` reference is stored in the database log, while the inference node always receives full data URIs. External image URLs are fetched and resolved to data URIs before forwarding. Without object storage, data URIs are stripped from the database log and external URLs are stored as-is.
 5. **Forwarding:** The request is forwarded over HTTP(S) to the selected node's daemon, authenticated with the daemon's per-node token. The daemon proxies it to the local inference driver (Ollama or vLLM) via a plain HTTP passthrough. See [TLS](./security/tls.md) for the daemon proxy's auth and encryption model.
-6. **Logging:** On completion, a `usageEvent` row is always written for usage tracking, and (unless suppressed per-request or by the API key's `collectData` flag) a full `apiCall` record is also written for data labeling and review.
+6. **Logging:** On completion, a `usageEvent` row is always written for usage tracking. Chat completions, completions and the Responses API also write a full `apiCall` record for data labeling and review, when the request's `store` field or, without it, the API key's `collectData` flag allows it. See [Request Recording](./features/gateway.md#request-recording).
 
-**Redis** is used for: authentication caching, load balancer state (counters, connection gauges, affinity keys), and the responses API store.
+The gateway **cache** holds authentication lookups, load balancer state (counters, connection gauges, affinity keys), and the responses API store. It lives in the gateway process, or in Redis when `REDIS_URL` is set, so that several gateways share it.
 
 ### Tether
 
@@ -128,7 +129,7 @@ The tether is the bridge between the database and the daemon fleet. Daemons do n
 
 **Status collection (`POST /api/v1/status`):** Daemons report installation lifecycle state changes (downloading, installing, ready, failed) back to the tether, which batches and upserts them into `modelInstallationState`.
 
-**Liveness:** When a daemon disconnects or fails to respond within `LIVENESS_TIMEOUT_MS` (default 45s), the tether sets `available = false` on the node's `aiNode` row. The gateway's next query will no longer route to that node.
+**Liveness:** While connected, each daemon sends a signed heartbeat (`POST /api/v1/heartbeat`) at the keepalive interval. When a daemon disconnects, or the tether hears neither a heartbeat nor a report from it within `LIVENESS_TIMEOUT_MS` (default 45s), the tether sets `available = false` on the node's `aiNode` row. The gateway's next query will no longer route to that node. If the tether itself stalls, it restarts these timers instead of expiring nodes, so its own stall does not take healthy nodes down.
 
 **Protocol versioning:** A SHA-256 fingerprint of the Zod wire schemas is exchanged on connect. Version-mismatched daemons are rejected with HTTP 409, preventing silent deserialization failures after upgrades.
 
@@ -142,7 +143,7 @@ The daemon is a lightweight process that runs on every machine with inference ha
 
 **Model lifecycle management:** When the tether pushes a new desired state over the SSE stream, the daemon compares it against what is actually running locally:
 
-1. For **Ollama**: pulls missing models (streaming progress back to the tether), removes models no longer needed. Supports 2 concurrent pulls.
+1. For **Ollama**: pulls missing models (streaming progress back to the tether) and deletes every other model in the Ollama instance, including models the daemon did not pull, so the instance holds only what is deployed to the node. Supports 2 concurrent pulls. The daemon therefore needs an Ollama instance of its own, see [Daemon](./features/daemon.md#ollama).
 2. For **vLLM**: manages model instances via systemd template units or Docker containers. Starts new instances, stops stale ones, and polls health endpoints until the model is ready (up to 1 hour timeout). Fires a warmup request on readiness to pre-compile Triton kernels.
 3. Reports lifecycle state (`downloading` → `installing` → `ready` / `failed`) back to the tether, which writes it to `modelInstallationState`.
 
@@ -154,8 +155,8 @@ The daemon has no direct database connection. All coordination flows through the
 
 The CLI is the operator's tool for installing, configuring, and managing Xinity services on Linux hosts. Key capabilities:
 
-- **`xinity up <component>`**: Installs or updates gateway, dashboard, daemon, tether, infoserver, or database. Handles the full lifecycle: downloads the binary from GitHub Releases with SHA256 verification, prompts for environment configuration (reading each component's grouped config declaration), generates systemd unit files with security hardening, and starts the service. Supports `--target-host` for remote installation over SSH. The `db` subcommand also bundles Redis discovery after running Postgres migrations.
-- **`xinity up infra-<tool>`**: Infrastructure setup utilities for dependencies like Redis, SeaweedFS, Postgres, Prometheus, SearXNG, and Ollama. These handle detection, installation, service management, and configuration. For example, `infra-ollama` installs ollama (left on its default localhost binding, since it runs alongside the daemon on the same host) and confirms the endpoint answers. Nothing is written to the daemon env file: the daemon probes that address itself and enables the ollama driver whenever it responds.
+- **`xinity up <component>`**: Installs or updates gateway, dashboard, daemon, tether, infoserver, or database. Handles the full lifecycle: downloads the binary from GitHub Releases with signature and SHA256 verification, prompts for environment configuration (reading each component's grouped config declaration), generates systemd unit files with security hardening, and starts the service. Supports `--target-host` for remote installation over SSH. The `db` subcommand also bundles Redis discovery after running Postgres migrations.
+- **`xinity up infra-<tool>`**: Infrastructure setup utilities for dependencies like Redis, SeaweedFS, Postgres, Prometheus, SearXNG, and Ollama. These handle detection, installation, service management, and configuration. For example, `infra-ollama` installs ollama (left on its default localhost binding, since it runs alongside the daemon on the same host) and confirms the endpoint answers. Nothing is written to the daemon env file: the daemon probes that address itself at startup and enables the ollama driver if it responds. When Ollama is already installed and running, `infra-ollama` keeps that instance, and the daemon then deletes every model in it that is not deployed to the node.
 - **`xinity rm <component>`**: Cleanly removes a component (stops service, removes unit file, binary, and config). Preserves secrets that are still needed by other installed components.
 - **`xinity update`**: Self-updates the CLI binary.
 - **`xinity act [route] [data]`**: Calls any dashboard API route directly. Dynamically discovers available routes by loading the dashboard's oRPC router at runtime. Supports interactive schema-driven prompts when data is omitted.
@@ -245,7 +246,7 @@ Control-plane coordination between the gateway, dashboard, and tether flows thro
 - **Daemon → Tether → PostgreSQL → Dashboard**: The daemon reports installation lifecycle state to the tether via `POST /api/v1/status`. The tether writes it to `modelInstallationState`. The dashboard reads these for status display, orchestration planning, and notification triggers. On connect/disconnect, the tether updates the node's `available` flag in `aiNode`.
 - **Gateway → Daemon**: The gateway forwards inference requests directly to the target node's daemon (`/proxy/{model}/v1/...`), authenticated with a per-node token read from `aiNode`. The daemon proxies the request to the local driver on `127.0.0.1`. This is the only direct service-to-service call in the system; see [TLS](./security/tls.md).
 - **Gateway → Database**: The gateway reads `aiApiKey` for authentication, `modelDeployment` for model resolution, and `modelInstallation`/`aiNode`/`modelInstallationState` for host selection (filtering to `available = true` nodes with `ready` installations). It writes `usageEvent` rows for usage tracking, and (when the API key's `collectData` flag is set) `apiCall` rows for data labeling. It also listens for row-change notifications on those four tables to invalidate its routing caches.
-- **Redis** is used exclusively by the gateway for ephemeral state: auth caching, load balancer coordination, and the responses API store.
+- **Redis** (optional) is used exclusively by the gateway for ephemeral state: auth caching, load balancer coordination, and the responses API store. Without it each gateway keeps that state in process.
 - **Info server** is consumed over HTTP by the gateway and dashboard for model metadata resolution, with each consumer maintaining its own in-memory cache.
 - **Object storage** (optional) is written to by the gateway on every multimodal request and read by the dashboard for image display (presigned URLs) and call export (data URI resolution). No other services interact with it directly.
 

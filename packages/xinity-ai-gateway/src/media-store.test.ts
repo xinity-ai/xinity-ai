@@ -20,6 +20,14 @@ mock.module("./db", () => ({
   getDB: () => db,
 }));
 
+const urlSafety = await import("./llm-forward/tools/url-safety");
+const realSafeFetch = urlSafety.safeFetch;
+let safeFetchOverride: (() => Promise<Response>) | null = null;
+mock.module("./llm-forward/tools/url-safety", () => ({
+  ...urlSafety,
+  safeFetch: (...args: Parameters<typeof realSafeFetch>) => safeFetchOverride?.() ?? realSafeFetch(...args),
+}));
+
 // ─── Imports (after mocks) ────────────────────────────────────────────────────
 
 const { processMessageMedia, resolveMediaRef, restoreMessageMedia, sniffAudioFormat, sniffImageType } = await import("./media-store");
@@ -76,6 +84,30 @@ describe("processMessageMedia, S3 enabled", () => {
     const dbParts = messagesForDB[0]!.content as any[];
     expect(dbParts[0]).toEqual({ type: "text", text: "Look at this image:" });
     expect(dbParts[1]!.image_url.url).toMatch(/^xinity-media:\/\/[0-9a-f]{64}$/);
+  });
+
+  test("a failed store still logs the image's reference and keeps a media-only message", async () => {
+    const failingStore = makeMediaStore(mock(() => Promise.reject(new Error("S3 unavailable"))));
+    const messages = [
+      { role: "user", content: [{ type: "image_url", image_url: { url: TINY_PNG_DATA_URI } }] },
+    ] as any;
+
+    const { messagesForDB } = await processMessageMedia(messages, "org-1", failingStore, true);
+
+    expect(messagesForDB).toHaveLength(1);
+    expect((messagesForDB[0]!.content as any[])[0].image_url.url).toMatch(/^xinity-media:\/\/[0-9a-f]{64}$/);
+  });
+
+  test("a failed store still logs the audio's reference", async () => {
+    const failingStore = makeMediaStore(mock(() => Promise.reject(new Error("S3 unavailable"))));
+    const wav = Buffer.from("RIFF\0\0\0\0WAVEfmt ").toString("base64");
+    const messages = [
+      { role: "user", content: [{ type: "input_audio", input_audio: { data: wav, format: "wav" } }] },
+    ] as any;
+
+    const { messagesForDB } = await processMessageMedia(messages, "org-1", failingStore, true);
+
+    expect((messagesForDB[0]!.content as any[])[0].input_audio.data).toMatch(/^xinity-media:\/\/[0-9a-f]{64}$/);
   });
 
   test("data URI: INSERT targets media_object with correct values", async () => {
@@ -181,6 +213,41 @@ describe("processMessageMedia, S3 disabled (mediaStore = null)", () => {
     ] as any;
 
     await expect(processMessageMedia(messages, "org-1", null, true)).rejects.toThrow(/over the 40MB limit/);
+  });
+
+  test("rejects oversize audio", async () => {
+    const oversize = "A".repeat(56 * 1024 * 1024);
+    const messages = [
+      { role: "user", content: [{ type: "input_audio", input_audio: { data: oversize, format: "wav" } }] },
+    ] as any;
+
+    await expect(processMessageMedia(messages, "org-1", null, true)).rejects.toThrow(/Audio is \d+ bytes, over the 40MB limit/);
+  });
+
+  test("stops reading an external image without a content-length once it passes the limit", async () => {
+    const chunk = new Uint8Array(1024 * 1024);
+    let chunksServed = 0;
+    let cancelled = false;
+    safeFetchOverride = async () => new Response(new ReadableStream({
+      pull(controller) {
+        chunksServed++;
+        controller.enqueue(chunk);
+      },
+      cancel() {
+        cancelled = true;
+      },
+    }));
+    const messages = [
+      { role: "user", content: [{ type: "image_url", image_url: { url: "https://example.com/endless.png" } }] },
+    ] as any;
+
+    try {
+      await expect(processMessageMedia(messages, "org-1", null, true)).rejects.toThrow(/over the 40MB limit/);
+    } finally {
+      safeFetchOverride = null;
+    }
+    expect(cancelled).toBe(true);
+    expect(chunksServed).toBeLessThan(45);
   });
 
   test("keeps an inline image, storing its bytes in the row it references", async () => {

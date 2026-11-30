@@ -12,6 +12,7 @@ import { config } from "../../config";
 import { processMessageMedia, mediaStore } from "../../media-store";
 import { callWillBeLogged } from "../usage";
 import { backendPostJson, createIdleTimeout } from "../backend-fetch";
+import { STREAM_USAGE_OPTIONS } from "../stream-usage-options";
 import {
   forwardOpenAIResponse,
   type NonStreamSpec,
@@ -45,6 +46,9 @@ export const ChatCompletionBodySchema = z.looseObject({
   store: z.boolean().optional(),
   temperature: z.number().optional(),
   max_tokens: z.number().optional(),
+  max_completion_tokens: z.number().optional(),
+  stop: z.union([z.string(), z.array(z.string())]).optional(),
+  n: z.int().min(1).optional(),
   top_p: z.number().optional(),
   frequency_penalty: z.number().optional(),
   presence_penalty: z.number().optional(),
@@ -244,7 +248,10 @@ export const handleChatCompletion = withEndpointGuards({
       messages: messagesForLLM,
       stream: body.stream,
       temperature: body.temperature,
-      max_tokens: body.max_tokens,
+      // Sent under the older name, which every backend understands.
+      max_tokens: body.max_completion_tokens ?? body.max_tokens,
+      stop: body.stop,
+      n: body.n,
       top_p: body.top_p,
       frequency_penalty: body.frequency_penalty,
       presence_penalty: body.presence_penalty,
@@ -256,15 +263,16 @@ export const handleChatCompletion = withEndpointGuards({
       tools: body.tools,
       tool_choice: body.tool_choice,
     };
-    if (body.stream) {
-      fetchBody.stream_options = { include_usage: true };
-    }
     if (body.structured_outputs) {
       fetchBody.structured_outputs = body.structured_outputs;
     }
     const extraParams = extractAllowedRequestParams(rawBody, modelInfo.requestParams);
     if (extraParams) {
       Object.assign(fetchBody, extraParams);
+    }
+    // After the merge, so a model's request params cannot turn off the usage that recording needs.
+    if (body.stream) {
+      fetchBody.stream_options = STREAM_USAGE_OPTIONS;
     }
 
     const logFields = {

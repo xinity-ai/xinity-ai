@@ -21,7 +21,10 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: redis-server --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+    profiles: [redis]
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$(cat /run/secrets/redis_password)\""]
+    secrets:
+      - redis_password
     volumes:
       - redis-data:/data
     networks:
@@ -35,11 +38,18 @@ services:
   gateway:
     image: ghcr.io/xinity-ai/xinity-ai-gateway:${VERSION:?VERSION is required (set in .env)}
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/app/xinity-ai-gateway", "--health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+        required: false
     env_file:
       - path: .env
         required: false
@@ -47,11 +57,9 @@ services:
       HOST: 0.0.0.0
       PORT: ${GATEWAY_PORT:-4121}
       DB_CONNECTION_URL_FILE: /run/secrets/db_connection_url
-      REDIS_URL_FILE: /run/secrets/redis_url
+      REDIS_URL_FILE: ${REDIS_URL_FILE:-}
       XINITY_SECRET_KEY_FILE: /run/secrets/xinity_secret_key
       INFOSERVER_URL: ${INFOSERVER_URL:-https://sysinfo.xinity.ai}
-      WEB_SEARCH_PROVIDER: ${WEB_SEARCH_PROVIDER:-searxng}
-      WEB_SEARCH_CREDENTIAL: ${WEB_SEARCH_CREDENTIAL:-http://searxng:${SEARXNG_PORT:-8888}}
       RESPONSE_CACHE_TTL_SECONDS: ${RESPONSE_CACHE_TTL:-3600}
       METRICS_AUTH_FILE: /run/secrets/metrics_auth
     networks:
@@ -67,6 +75,12 @@ services:
   dashboard:
     image: ghcr.io/xinity-ai/xinity-ai-dashboard:${VERSION:?VERSION is required (set in .env)}
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/app/xinity-ai-dashboard", "--health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     depends_on:
       postgres:
         condition: service_healthy
@@ -88,6 +102,7 @@ services:
       INFOSERVER_URL: ${INFOSERVER_URL:-https://sysinfo.xinity.ai}
       APP_NAME: ${APP_NAME:-Xinity Admin}
       SIGNUP_ENABLED: ${SIGNUP_ENABLED:-true}
+      INTERNAL_SIGNIN_ENABLED: ${INTERNAL_SIGNIN_ENABLED:-true}
     networks:
       - xinity-network
     ports:
@@ -101,6 +116,12 @@ services:
   tether:
     image: ghcr.io/xinity-ai/xinity-tether:${VERSION:?VERSION is required (set in .env)}
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/app/xinity-tether", "--health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     depends_on:
       postgres:
         condition: service_healthy
@@ -125,12 +146,19 @@ services:
   infoserver:
     image: ghcr.io/xinity-ai/xinity-infoserver:${VERSION:?VERSION is required (set in .env)}
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/app/xinity-infoserver", "--health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     env_file:
       - path: .env
         required: false
     environment:
       PORT: ${INFOSERVER_PORT:-8090}
       MODEL_INFO_DIR: /data/models.d
+      METRICS_AUTH_FILE: /run/secrets/metrics_auth
       # Upgrading from the pre-v2 model format? Mount your old files somewhere
       # separate and point MODEL_LEGACY_DIR at it. They keep being served on the
       # v1 endpoints until 1.0.0. See the infoserver README.
@@ -139,6 +167,8 @@ services:
       - ./models.yaml:/data/models.d/models.yaml:ro
     networks:
       - xinity-network
+    secrets:
+      - metrics_auth
     profiles: [infoserver]
 
   searxng:
@@ -146,7 +176,8 @@ services:
     restart: unless-stopped
     environment:
       SEARXNG_SECRET: ${SEARXNG_SECRET:-}
-      SEARXNG_BASE_URL: http://searxng:${SEARXNG_PORT:-8888}
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
     networks:
       - xinity-network
     profiles: [searxng]
@@ -170,7 +201,7 @@ services:
       - metrics_password
 
   grafana:
-    image: grafana/grafana:11.4.0
+    image: grafana/grafana:13.0.7
     restart: unless-stopped
     profiles: [monitoring]
     depends_on:
@@ -183,6 +214,7 @@ services:
       - grafana_data:/var/lib/grafana
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ../monitoring/dashboards:/etc/grafana/xinity-dashboards:ro
+      - ../monitoring/alerting:/etc/grafana/provisioning/alerting:ro
     ports:
       - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
     networks:
@@ -230,6 +262,8 @@ networks:
 secrets:
   db_connection_url:
     file: ./secrets/db_connection_url
+  redis_password:
+    file: ./secrets/redis_password
   redis_url:
     file: ./secrets/redis_url
   better_auth_secret:

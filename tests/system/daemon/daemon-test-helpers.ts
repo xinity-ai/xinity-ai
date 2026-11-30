@@ -131,8 +131,12 @@ async function startMockTetherServer(): Promise<TetherMock> {
             driver: row.driver,
             estCapacity: row.estCapacity,
             kvCacheCapacity: row.kvCacheCapacity,
+            hostCapacity: row.hostCapacity,
+            maxNumSeqs: row.maxNumSeqs,
             port: row.port,
             settings: row.settings,
+            gpuIds: row.gpuIds,
+            group: null,
           })),
         };
 

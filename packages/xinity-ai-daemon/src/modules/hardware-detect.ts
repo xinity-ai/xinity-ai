@@ -1,20 +1,15 @@
 import { $ } from "bun";
 import { totalmem, hostname } from "node:os";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, readlink } from "node:fs/promises";
+import type { GpuInfo } from "common-env";
+import type { GpuVendor } from "common-env/model-catalog";
 import { rootLogger } from "../logger";
 
 const log = rootLogger.child({ name: "hardware-detect" });
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-export type GpuVendor = "nvidia" | "amd" | "intel";
-
-export type DetectedGpu = {
-  vendor: GpuVendor;
-  name: string;
-  /** 0 when VRAM is not separately addressable (e.g. unified memory). */
-  vramMb: number;
-};
+export type DetectedGpu = GpuInfo & { vendor: GpuVendor };
 
 export type GpuRuntimeStats = {
   name: string;
@@ -38,17 +33,36 @@ export type HardwareProfile = {
   detectedCapacityGb: number;
   /** Full physical VRAM or system RAM in GB; denominator for vLLM --gpu-memory-utilization. */
   physicalCapacityGb: number;
+  systemRamMb: number;
+  /** RAM installations may use, in decimal GB. */
+  hostMemoryGb?: number;
   source: CapacitySource;
 };
 
 // ─── Unit conversions ────────────────────────────────────────────────────────
 
 function mbToGb(mb: number): number {
-  return Math.floor(mb / 1024);
+  return Math.floor((mb * 2 ** 20) / 1e9);
 }
 
 function bytesToMb(bytes: number): number {
   return Math.floor(bytes / (1024 * 1024));
+}
+
+// nvidia-smi prints an eight-digit domain ("00000000:01:00.0"), sysfs and the other vendor tools
+// print at least four. One spelling lets a card be matched across tools.
+export function normalizePciBusId(raw: string | null | undefined): string | null {
+  const match = raw?.trim().match(/^([0-9a-f]{1,8}):([0-9a-f]{2}):([0-9a-f]{2})\.([0-7])$/i);
+  if (!match) {
+    return null;
+  }
+  const [, domain, bus, device, fn] = match;
+  return `${Number.parseInt(domain!, 16).toString(16).padStart(4, "0")}:${bus}:${device}.${fn}`.toLowerCase();
+}
+
+function pciBusIdField(raw: string | null | undefined): { pciBusId?: string } {
+  const pciBusId = normalizePciBusId(raw);
+  return pciBusId ? { pciBusId } : {};
 }
 
 function getSystemRamMb(): number {
@@ -57,14 +71,22 @@ function getSystemRamMb(): number {
 
 // ─── NVIDIA detection (nvidia-smi) ──────────────────────────────────────────
 
+// nvidia-smi refuses the whole query when it does not know one field, so the optional trailing
+// fields are dropped one by one instead of losing every card.
+const NVIDIA_QUERY_FIELDS = [
+  "index,name,memory.total,uuid,pci.bus_id",
+  "index,name,memory.total,uuid",
+  "index,name,memory.total",
+];
+
 async function detectNvidiaGpus(): Promise<DetectedGpu[]> {
-  const output = await $`nvidia-smi --query-gpu=index,name,memory.total --format=csv,noheader,nounits`
-    .throws(false)
-    .text();
-
-  if (!output.trim()) return [];
-
-  return parseNvidiaSmiOutput(output);
+  for (const fields of NVIDIA_QUERY_FIELDS) {
+    const result = await $`nvidia-smi --query-gpu=${fields} --format=csv,noheader,nounits`.quiet().nothrow();
+    if (result.exitCode === 0) {
+      return parseNvidiaSmiOutput(result.text());
+    }
+  }
+  return [];
 }
 
 function parseNvidiaCsvLines<T>(csv: string, parseLine: (line: string) => T | null): T[] {
@@ -80,13 +102,16 @@ export function parseNvidiaSmiOutput(csv: string): DetectedGpu[] {
 }
 
 function parseNvidiaSmiLine(line: string): DetectedGpu | null {
-  const [_index, name, totalMemory] = line.split(",").map((s) => s.trim());
+  const [index, name, totalMemory, uuid, busId] = line.split(",").map((s) => s.trim());
   if (!name) return null;
 
   return {
     vendor: "nvidia",
     name,
     vramMb: Number(totalMemory) || 0,
+    ...(index && Number.isInteger(Number(index)) ? { index: Number(index) } : {}),
+    ...(uuid ? { uuid } : {}),
+    ...pciBusIdField(busId),
   };
 }
 
@@ -172,12 +197,37 @@ async function readAmdGpuFromSysfs(cardPath: string): Promise<DetectedGpu | null
   const vramBytes = Number(vramBytesStr);
   if (isNaN(vramBytes) || vramBytes <= 0) return null;
 
-  const cardName = cardPath.split("/").pop() ?? "AMD GPU";
+  const [productName, pciDeviceId, uniqueId, deviceLink] = await Promise.all([
+    readSysfsFile(`${cardPath}/device/product_name`),
+    readSysfsFile(`${cardPath}/device/device`),
+    readSysfsFile(`${cardPath}/device/unique_id`),
+    readlink(`${cardPath}/device`).catch(() => null),
+  ]);
   return {
     vendor: "amd",
-    name: `AMD GPU (${cardName})`,
+    name: amdCardName(productName, pciDeviceId),
     vramMb: bytesToMb(vramBytes),
+    ...amdRocrUuidField(uniqueId),
+    ...pciBusIdField(deviceLink?.split("/").pop()),
   };
+}
+
+// Cards of one model must share a name, so the name comes from the model and never the card slot.
+export function amdCardName(productName: string | null, pciDeviceId: string | null): string {
+  if (productName) {
+    return productName;
+  }
+  return pciDeviceId ? `AMD GPU ${pciDeviceId}` : "AMD GPU";
+}
+
+// ROCr reports a card's UUID as "GPU-" and the zero-padded lowercase hex of the same 64-bit id the
+// driver prints to unique_id, and ROCR_VISIBLE_DEVICES accepts it. Cards without the id have none.
+export function amdRocrUuidField(uniqueId: string | null): { uuid?: string } {
+  const hex = uniqueId?.trim().toLowerCase().replace(/^0x/, "");
+  if (!hex || !/^[0-9a-f]{1,16}$/.test(hex) || /^0+$/.test(hex)) {
+    return {};
+  }
+  return { uuid: `GPU-${hex.padStart(16, "0")}` };
 }
 
 async function readSysfsFile(path: string): Promise<string | null> {
@@ -274,7 +324,7 @@ async function listIntelXpuDeviceIds(): Promise<number[]> {
 export function parseXpuSmiDeviceList(text: string): number[] {
   const ids: number[] = [];
   for (const line of text.split("\n")) {
-    const match = line.match(/^\s*\|\s*Device ID\s*\|\s*(\d+)/i);
+    const match = line.match(/^\s*\|\s*(\d+)\s*\|/);
     if (match) {
       ids.push(Number(match[1]));
     }
@@ -292,7 +342,14 @@ async function queryIntelGpuDetails(deviceId: number): Promise<DetectedGpu | nul
 export function parseXpuSmiDeviceDetails(text: string, deviceId: number): DetectedGpu | null {
   const name = extractXpuSmiField(text, "Device Name") ?? `Intel GPU ${deviceId}`;
   const vramMb = parseMibValue(extractXpuSmiField(text, "Memory Physical Size"));
-  return { vendor: "intel", name, vramMb };
+  // xpu-smi's UUID can be built from the PCI device id alone, so identical cards may share it.
+  return {
+    vendor: "intel",
+    name,
+    vramMb,
+    index: deviceId,
+    ...pciBusIdField(extractXpuSmiField(text, "PCI BDF Address")),
+  };
 }
 
 function parseMibValue(value: string | null): number {
@@ -303,13 +360,9 @@ function parseMibValue(value: string | null): number {
 
 function extractXpuSmiField(text: string, fieldName: string): string | null {
   for (const line of text.split("\n")) {
-    if (line.includes(fieldName)) {
-      const parts = line.split("|").map((s) => s.trim());
-      // Typical format: "| Memory Physical Size | 32768.00 MiB |"
-      const valuePart = parts.find(
-        (p) => p.length > 0 && !p.includes(fieldName)
-      );
-      if (valuePart) return valuePart;
+    const cell = line.split("|").map((s) => s.trim()).find((part) => part.startsWith(`${fieldName}:`));
+    if (cell) {
+      return cell.slice(fieldName.length + 1).trim() || null;
     }
   }
   return null;
@@ -374,8 +427,10 @@ export function classifyCapacitySource(gpus: DetectedGpu[]): CapacitySource {
 
 // ─── Public API ─────────────────────────────────────────────────────────────
 
-/** Fraction of system RAM usable for models on unified-memory GPUs; remainder keeps the OS responsive. */
-const UNIFIED_MEM_USABLE_FRACTION = 0.9;
+const USABLE_RAM_FRACTION = 0.9;
+
+const usableRamGb = (systemRamMb: number) =>
+  systemRamMb > 0 ? mbToGb(systemRamMb * USABLE_RAM_FRACTION) : undefined;
 
 export function buildHardwareProfile(gpus: DetectedGpu[], systemRamMb: number): HardwareProfile {
   const gpuCount = gpus.length;
@@ -387,6 +442,8 @@ export function buildHardwareProfile(gpus: DetectedGpu[], systemRamMb: number): 
       gpuCount,
       detectedCapacityGb: mbToGb(totalVramMb),
       physicalCapacityGb: mbToGb(totalVramMb),
+      systemRamMb,
+      hostMemoryGb: usableRamGb(systemRamMb),
       source: classifyCapacitySource(gpus),
     };
   }
@@ -396,8 +453,10 @@ export function buildHardwareProfile(gpus: DetectedGpu[], systemRamMb: number): 
     return {
       gpus,
       gpuCount,
-      detectedCapacityGb: mbToGb(Math.floor(systemRamMb * UNIFIED_MEM_USABLE_FRACTION)),
+      detectedCapacityGb: mbToGb(Math.floor(systemRamMb * USABLE_RAM_FRACTION)),
       physicalCapacityGb: mbToGb(systemRamMb),
+      systemRamMb,
+      hostMemoryGb: usableRamGb(systemRamMb),
       source: "unified-memory",
     };
   }
@@ -408,11 +467,59 @@ export function buildHardwareProfile(gpus: DetectedGpu[], systemRamMb: number): 
     gpuCount: 0,
     detectedCapacityGb: mbToGb(systemRamMb),
     physicalCapacityGb: mbToGb(systemRamMb),
+    systemRamMb,
+    hostMemoryGb: usableRamGb(systemRamMb),
     source: "system-ram",
   };
 }
 
+export function cardCapacityGib(
+  profile: Pick<HardwareProfile, "gpus" | "systemRamMb">,
+  cards: readonly number[] = [0],
+): number {
+  if (cards.length === 0) {
+    throw new Error("An instance runs on at least one card");
+  }
+  const cardMb = cards.map((card) => {
+    const gpu = profile.gpus[card];
+    if (!gpu) {
+      throw new Error(`No GPU at index ${card}`);
+    }
+    return gpu.vramMb > 0 ? gpu.vramMb : profile.systemRamMb;
+  });
+  return Math.min(...cardMb) / 1024;
+}
+
+// macOS caps GPU-wired memory at about 2/3 of RAM up to 36 GiB and 3/4 above, unless the operator raised it.
+const APPLE_DEFAULT_LIMIT_THRESHOLD_MB = 36 * 1024;
+
+function appleDefaultGpuLimitMb(systemRamMb: number): number {
+  return Math.floor(systemRamMb * (systemRamMb > APPLE_DEFAULT_LIMIT_THRESHOLD_MB ? 3 / 4 : 2 / 3));
+}
+
+export function buildAppleSiliconProfile(systemRamMb: number, wiredLimitMb: number): HardwareProfile {
+  const gpuLimitMb = wiredLimitMb > 0 ? Math.min(wiredLimitMb, systemRamMb) : appleDefaultGpuLimitMb(systemRamMb);
+  return {
+    gpus: [],
+    gpuCount: 0,
+    detectedCapacityGb: mbToGb(gpuLimitMb),
+    physicalCapacityGb: mbToGb(systemRamMb),
+    systemRamMb,
+    hostMemoryGb: usableRamGb(systemRamMb),
+    source: "unified-memory",
+  };
+}
+
+async function readAppleGpuWiredLimitMb(): Promise<number> {
+  const result = await $`sysctl -n iogpu.wired_limit_mb`.quiet().nothrow();
+  const limit = Number.parseInt(result.stdout.toString().trim(), 10);
+  return result.exitCode === 0 && Number.isFinite(limit) ? limit : 0;
+}
+
 export async function detectHardwareProfile(): Promise<HardwareProfile> {
+  if (process.platform === "darwin" && process.arch === "arm64") {
+    return buildAppleSiliconProfile(getSystemRamMb(), await readAppleGpuWiredLimitMb());
+  }
   const gpus = await detectAllGpus();
   return buildHardwareProfile(gpus, getSystemRamMb());
 }

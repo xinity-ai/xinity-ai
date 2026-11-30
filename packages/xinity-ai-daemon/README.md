@@ -15,12 +15,13 @@ If you have direnv installed, set up a `.envrc` file with `use flake .` to autom
 
 On startup, the daemon:
 
-1. Detects GPU hardware (NVIDIA via `nvidia-smi`, AMD via sysfs/`rocm-smi`, Intel via `xpu-smi`). Falls back to system RAM when no GPUs are found. Unified memory systems (e.g., DGX Spark) are detected and allocated at 90% of system RAM.
-2. Opens a persistent SSE connection to the tether, sending its hardware profile (capacity, GPU details, drivers, hostname, port) as the registration body. The tether upserts the node record in the database.
-3. Receives desired state (model installations) from the tether over the SSE stream and installs/removes models accordingly. Changes are pushed immediately when the dashboard updates a deployment.
-4. Reports installation lifecycle state back to the tether via `POST /api/v1/status`.
-5. Starts GPU telemetry sampling (NVIDIA only, every `METRICS_SAMPLE_INTERVAL_MS`, default 20 seconds) for utilization, temperature, power, energy, ECC errors, and throttling.
-6. Exposes Prometheus metrics at `/metrics` and an OpenAI-compatible proxy at `/proxy/*`.
+1. Detects GPU hardware (NVIDIA via `nvidia-smi`, AMD via sysfs/`rocm-smi`, Intel via `xpu-smi`). Falls back to system RAM when no GPUs are found. Unified memory systems (e.g., DGX Spark) are detected and allocated at 90% of system RAM. On Apple Silicon Macs, capacity is the memory macOS lets the GPU use, see [macOS](#macos).
+2. Detects RDMA-capable network ports and the nodes on the other end of each, re-checks them every 30 seconds and reports changes via `POST /api/v1/interconnect`. See [Node Coupling](../../docs/features/node-coupling.md).
+3. Opens a persistent SSE connection to the tether, sending its hardware profile (capacity, GPU details, interconnect ports, drivers, hostname, port) as the registration body. The tether upserts the node record in the database.
+4. Receives desired state (model installations) from the tether over the SSE stream and installs/removes models accordingly. Changes are pushed immediately when the dashboard updates a deployment.
+5. Reports installation lifecycle state back to the tether via `POST /api/v1/status`.
+6. Starts GPU telemetry sampling (NVIDIA only, every `METRICS_SAMPLE_INTERVAL_MS`, default 20 seconds) for utilization, temperature, power, energy, ECC errors, and throttling.
+7. Exposes Prometheus metrics at `/metrics` and an OpenAI-compatible proxy at `/proxy/*`.
 
 On disconnect, the tether marks the node as offline in the database.
 
@@ -30,9 +31,15 @@ The driver needs no configuration: the daemon probes `OLLAMA_URL` (default `http
 
 Models are pulled from the Ollama registry with progress tracking. Up to 2 concurrent pull/delete operations.
 
+**The daemon deletes every model in its Ollama instance that is not deployed to the node**, including models you pulled yourself. On a machine where you already use Ollama, run a separate instance for Xinity and point `OLLAMA_URL` at it:
+
+```bash
+OLLAMA_HOST=127.0.0.1:11435 OLLAMA_MODELS="$HOME/.xinity-ollama/models" ollama serve
+```
+
 ### vLLM Driver
 
-Models go through: download from HuggingFace (resumable, with file filtering), start as a systemd unit or Docker container, health check polling (default timeout: 1 hour), and warmup request. GPU memory utilization is computed automatically with a 10% overhead factor, capped at 90%.
+Models go through: download from HuggingFace (resumable, with file filtering), start as a systemd unit or Docker container, health check polling (default timeout: 1 hour), and warmup request. Each installation runs within the card and host memory the scheduler charged it, see [the daemon docs](../../docs/features/daemon.md#vllm).
 
 Failed processes are restarted up to `VLLM_MAX_RESTART_COUNT` times. A number of fatal log patterns (e.g. GPU OOM, CUDA errors) trigger immediate failure without retries.
 
@@ -64,9 +71,24 @@ curl -fsSL https://ollama.com/install.sh | sh
 
 Or use `xinity up infra-ollama`.
 
+The daemon deletes every model in this instance that is not deployed to the node, see [Ollama Driver](#ollama-driver).
+
 ### vLLM
 
-Set `VLLM_BACKEND` to choose the backend explicitly (`systemd`, the default, or `docker`); it is not inferred from which of `VLLM_PATH`/`VLLM_DOCKER_IMAGE` is set. Then set `VLLM_PATH` (path to binary, for the systemd backend) or `VLLM_DOCKER_IMAGE` (for the Docker backend) in the daemon's environment.
+Set `VLLM_BACKEND` to choose the backend (`docker`, the default, or `systemd`). It is not inferred from which of `VLLM_PATH`/`VLLM_DOCKER_IMAGE` is set. Then set `VLLM_DOCKER_IMAGE` (for the Docker backend) or `VLLM_PATH` (path to binary, for the systemd backend) in the daemon's environment. `VLLM_DOCKER_IMAGE` accepts any vLLM image. For DGX Spark and other GB10 devices, `timothystewart6/vllm-gb10:v0.31.0-gb10.1` is a recommended choice. Image models need an image that includes vllm-omni, for example `vllm/vllm-omni:v0.34.0`.
+
+### Node Coupling
+
+To couple nodes over an RDMA link (for example two DGX Sparks on their ConnectX cable), set up the cabled ports as described in [Node Coupling](../../docs/features/node-coupling.md#setting-up-the-link).
+
+### macOS
+
+A Mac runs the daemon with the Ollama driver. vLLM and node coupling are not available.
+
+1. Install [Ollama for macOS](https://ollama.com/download/mac) and start it. If you already use Ollama on this Mac, give Xinity a separate instance, see [Ollama Driver](#ollama-driver).
+2. Install the daemon with `xinity up daemon`, see the [CLI deployment guide](../../deployment/cli/README.md#macos). To run it by hand instead, download `xinity-ai-daemon-darwin-arm64.tar.gz` (or `darwin-x64` on an Intel Mac) from the release, set `TETHER_URL` and `TETHER_SECRET` (see [Configuration](#configuration)) and start `./xinity-ai-daemon`.
+
+On Apple Silicon the node's capacity is the memory macOS lets the GPU use, about 2/3 of RAM up to 36 GB and about 3/4 above. To give models more room, raise the limit with `sudo sysctl iogpu.wired_limit_mb=<MB>` and restart the daemon. The setting resets on reboot. Ollama runs on the CPU on an Intel Mac, so its capacity is the system RAM.
 
 ## Configuration
 
@@ -110,7 +132,7 @@ The control plane this node reports to.
 
 | Variable | Default | Description |
 |---|---|---|
-| `METRICS_AUTH` | (unset) | Basic auth for the /metrics endpoint (format: user:pass, comma-separated for multiple). Secret. |
+| `METRICS_AUTH` | (unset) | Basic auth for the /metrics endpoint and the /health detail view (format: user:pass, comma-separated for multiple). Secret. |
 | `METRICS_SAMPLE_INTERVAL_MS` | `20000` | GPU telemetry sampling interval in milliseconds. |
 
 ### vLLM
@@ -119,11 +141,11 @@ How this node runs vLLM models.
 
 | Variable | Default | Description |
 |---|---|---|
-| `VLLM_BACKEND` | `systemd` | vLLM backend type. One of `systemd`, `docker`. |
+| `VLLM_BACKEND` | `docker` | vLLM backend type. One of `systemd`, `docker`. |
 | `VLLM_ENV_DIR` | `/etc/vllm` | vLLM environment config directory. |
 | `VLLM_TEMPLATE_UNIT_PATH` | `/etc/systemd/system/vllm-driver@.service` | vLLM systemd template unit path. |
 | `VLLM_PATH` | (unset) | Path to the vllm binary. With VLLM_BACKEND=systemd it is executed directly; with VLLM_BACKEND=docker it is the entrypoint used inside the image (default: vllm on the image PATH). Install: https://docs.vllm.ai/en/latest/getting_started/installation/index.html. |
-| `VLLM_DOCKER_IMAGE` | (unset) | vLLM Docker image (enables vllm-docker driver). Options: vllm/vllm-openai (https://hub.docker.com/r/vllm/vllm-openai), timothystewart6/vllm-gb10 (https://hub.docker.com/r/timothystewart6/vllm-gb10, for DGX Spark / GB10 devices), vllm/vllm-openai:cu130-nightly (for DGX Spark / Blackwell devices). |
+| `VLLM_DOCKER_IMAGE` | (unset) | vLLM Docker image (enables vllm-docker driver). Options: vllm/vllm-openai (https://hub.docker.com/r/vllm/vllm-openai), timothystewart6/vllm-gb10:v0.31.0-gb10.1 (https://hub.docker.com/r/timothystewart6/vllm-gb10, recommended for DGX Spark / GB10 devices), vllm/vllm-openai:cu130-nightly (CUDA 13 nightly for the newest NVIDIA GPUs), vllm/vllm-omni:v0.34.0 (https://hub.docker.com/r/vllm/vllm-omni, vLLM with vllm-omni, needed for image models). |
 | `VLLM_HF_CACHE_DIR` | `/var/lib/vllm/hf-cache` | HuggingFace cache directory. |
 | `VLLM_TRITON_CACHE_DIR` | `/var/lib/vllm/triton-cache` | Triton cache directory. |
 | `VLLM_HF_TOKEN` | (unset) | HuggingFace token for downloading private or gated models. Secret. Can be set to `@dynamic` to take its value from the dashboard. |
@@ -153,7 +175,7 @@ Off unless all of `XINITY_TLS_CERT`, `XINITY_TLS_KEY` are set.
 
 | Variable | Default | Description |
 |---|---|---|
-| `OLLAMA_URL` | `http://localhost:11434` | Ollama API endpoint. The ollama driver is enabled whenever this endpoint answers, so it only needs setting when ollama does not listen on its default local port. |
+| `OLLAMA_URL` | `http://localhost:11434` | Ollama API endpoint. The ollama driver is enabled if this endpoint answers when the daemon starts, so it only needs setting when ollama does not listen on its default local port. |
 | `HF_ENDPOINT` | `https://huggingface.co` | Base URL of the Hugging Face Hub, or of a mirror of it, that models are downloaded from. |
 | `XINITY_SECRET_KEY` | (required) | 32 bytes of base64 (openssl rand -base64 32) encrypting dashboard-managed secrets at rest. The same value on every host that sets or reads one. Secret. |
 | `XINITY_SECRET_KEY_PREVIOUS` | (unset) | The key XINITY_SECRET_KEY replaced, accepted for decryption only. Set during a rotation, removed once every value has been re-sealed. Secret. |

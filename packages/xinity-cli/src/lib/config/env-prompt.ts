@@ -3,7 +3,7 @@ import { bold, cyan, dim, yellow, green } from "picocolors";
 import { promptOrExit, cancelAndExit } from "../core/output.ts";
 import { parseEnvString } from "./env-file.ts";
 import { analyzeConfig, delegate, parseDelegation, type ConfigProblem, type EnvField, type EnvFieldGroup } from "common-env";
-import { type Component, COMPONENTS, COMPONENT_CONFIGS, ENV_DIR, SECRETS_DIR } from "../core/component-meta.ts";
+import { type Component, COMPONENTS, COMPONENT_CONFIGS, ENV_DIR, SECRETS_DIR, attentionKeysFor, checkComponentConfig } from "../core/component-meta.ts";
 import { readSecrets, type Host } from "../core/host.ts";
 import { readManifest } from "../up/manifest.ts";
 
@@ -280,7 +280,9 @@ async function promptField(
 function displayValue(field: EnvField, value: string | undefined, required: boolean): string {
   const delegation = parseDelegation(value);
   if (delegation) {
-    const fallback = delegation.fallback ?? String(field.defaultValue ?? "unset");
+    const fallback = delegation.fallback && field.isSecret
+      ? "••••••"
+      : delegation.fallback ?? String(field.defaultValue ?? "unset");
     return `${green("dashboard")} ${dim(`(falls back to ${fallback})`)}`;
   }
   if (value !== undefined && value !== "") {
@@ -415,6 +417,9 @@ export async function menuEditEnv(
     }
   };
 
+  const togglableHere = (group: MenuGroup) =>
+    group.definition.activation.some((key) => group.fields.some((field) => field.key === key));
+
   /** Turning a group on asks for exactly the keys that decide whether it is on. */
   const enableGroup = async (group: MenuGroup): Promise<void> => {
     for (const key of group.definition.activation) {
@@ -435,7 +440,7 @@ export async function menuEditEnv(
       if (hidden > 0 && !showExpert) {
         options.push({ value: "__expert__", label: dim(`Show advanced settings (${hidden} more)…`), hint: undefined });
       }
-      if (group.definition.activation.length > 0 && groupState(group, values) !== "off") {
+      if (togglableHere(group) && groupState(group, values) !== "off") {
         options.push({ value: "__clear__", label: dim(`Turn off ${group.definition.title}`), hint: undefined });
       }
       options.push({ value: "__back__", label: green("Back"), hint: undefined });
@@ -471,7 +476,7 @@ export async function menuEditEnv(
    */
   const askWhatMustBeSet = async (): Promise<void> => {
     const pending = (field: EnvField) =>
-      values[field.key] === undefined && (isRequired(field, values) || attentionKeys.has(field.key));
+      requiredUnset(field) || (values[field.key] === undefined && attentionKeys.has(field.key));
     if (!editable.some(pending)) {
       return;
     }
@@ -554,6 +559,10 @@ export async function menuEditEnv(
     if (choice.startsWith(GROUP_PREFIX)) {
       const group = groups.find((g) => `${GROUP_PREFIX}${g.definition.id}` === choice)!;
       if (groupState(group, values) === "off") {
+        if (!togglableHere(group)) {
+          log.info(`${group.definition.title} is switched on in the shared stack settings.`);
+          continue;
+        }
         const enable = await confirm({ message: `Enable ${group.definition.title}?`, initialValue: false });
         if (isCancel(enable) || !enable) {
           continue;
@@ -654,6 +663,10 @@ export async function collectEnv(
     changes: diffEnv({ config: existingConfig, secrets: existingSecrets }, result),
   });
   const useExisting = () => withChanges(splitValuesByCategory(fields, existing));
+  const editOptions = {
+    attentionKeys: attentionKeysFor(component),
+    validate: (values: Record<string, string | undefined>) => checkComponentConfig(component, values),
+  };
 
   const isInstalled = !!(await readManifest(host)).components[component];
 
@@ -667,13 +680,13 @@ export async function collectEnv(
         ],
       }));
       if (action === "skip") return useExisting();
-      const result = await menuEditEnv(fields, existing);
+      const result = await menuEditEnv(fields, existing, editOptions);
       return result ? withChanges(result) : useExisting();
     } else {
       log.info(
         `${missingRequired.length} new variable(s) need to be set. Edit any other values too if you like.`,
       );
-      const result = await menuEditEnv(fields, existing);
+      const result = await menuEditEnv(fields, existing, editOptions);
       if (result === null) cancelAndExit();
       return withChanges(result);
     }

@@ -1,14 +1,18 @@
 <script lang="ts">
-  import type { NodeSummary } from "$lib/compute/format";
+  import type { NodeInterconnect, NodeSummary } from "$lib/compute/format";
   import UtilizationRing from "./UtilizationRing.svelte";
   import AnimatedNumber from "./AnimatedNumber.svelte";
+  import { humanDate } from "$lib/util";
   import { formatTokens, formatPercent, formatEnergy, formatRelativeTime, gpuSummary, totalVramGb } from "$lib/compute/format";
-  import { Zap, ArrowRightLeft, CircleCheck, Trash2, Cpu, Lock, MemoryStick } from "@lucide/svelte";
+  import { Zap, ArrowRightLeft, CircleCheck, Trash2, Cpu, Lock, MemoryStick, Cable, TriangleAlert, Info } from "@lucide/svelte";
+  import { experimentalGpuVendors, GPU_VENDOR_SUPPORT } from "common-env/model-catalog";
+  import { GROUP_MEMBER_FEATURE } from "common-env/node-coupling";
 
-  let { node, rangeLabel, metrics = null, onRemove }: {
+  let { node, rangeLabel, metrics = null, interconnect, onRemove }: {
     node: NodeSummary;
     rangeLabel: string;
     metrics?: { utilizationAvg: number; energyWh: number } | null;
+    interconnect: NodeInterconnect;
     onRemove: (node: NodeSummary) => void;
   } = $props();
 
@@ -18,8 +22,12 @@
       : null,
   );
   const vramGb = $derived(totalVramGb(node.gpus));
+  const experimentalVendorLabels = $derived(experimentalGpuVendors(node.gpus).map((vendor) => GPU_VENDOR_SUPPORT[vendor].label));
   const drivers = $derived(Object.entries(node.driverVersions));
+  const servesCoupled = $derived(node.driverFeatures.vllm?.includes(GROUP_MEMBER_FEATURE) ?? false);
   const lastSeen = $derived(formatRelativeTime(node.lastSeenMs, Date.now()));
+  const shortName = (model: NodeSummary["models"][number]) => model.name.split("/").pop();
+  const groupPeers = (model: NodeSummary["models"][number]) => model.groupMachines.filter((machine) => machine.nodeId !== node.id).map((machine) => machine.name);
   const lifecycleBadge: Record<string, string> = {
     ready: "bg-gray-100 text-gray-700",
     downloading: "bg-xinity-purple/10 text-xinity-purple animate-pulse",
@@ -41,6 +49,12 @@
           {/if}
         </span>
         <h3 class="font-semibold text-gray-800 truncate">{node.machineName ?? node.host}</h3>
+        {#if experimentalVendorLabels.length > 0}
+          <span
+            class="shrink-0 rounded-full px-2 py-0.5 text-xs font-medium bg-amber-50 text-amber-700"
+            title="{experimentalVendorLabels.join(" and ")} GPU support is experimental and not thoroughly tested"
+          >Experimental</span>
+        {/if}
       </div>
       <p class="text-xs text-gray-400 mt-0.5 truncate" title={gpuSummary(node.gpus)}>
         {node.machineName ? `${node.host} · ` : ""}{gpuSummary(node.gpus) || `${node.gpuCount || "no"} GPU`}
@@ -103,8 +117,8 @@
       <span class="inline-flex items-center gap-1">
         <Cpu class="w-3 h-3 text-xinity-purple shrink-0" />
         <span class="font-medium text-gray-700">{driver}</span>
-        <span class="font-mono">{version}</span>
-        {#each node.driverFeatures[driver] ?? [] as feature}
+        <span class="font-mono" title={version}>{version.split("+")[0]}</span>
+        {#each (node.driverFeatures[driver] ?? []).filter((feature) => feature !== GROUP_MEMBER_FEATURE) as feature}
           <span class="rounded bg-gray-100 px-1 py-px text-[10px] uppercase tracking-wide text-gray-600">{feature}</span>
         {/each}
       </span>
@@ -117,10 +131,36 @@
         <Lock class="w-3 h-3 text-emerald-500 shrink-0" />TLS
       </span>
     {/if}
-    <span class="ml-auto whitespace-nowrap" title="First seen {new Date(node.firstSeenMs).toLocaleString()}">
+    <span class="ml-auto whitespace-nowrap" title="First seen {humanDate(new Date(node.firstSeenMs))}">
       seen {lastSeen}
     </span>
   </div>
+
+  {#if interconnect.coupledWith.length > 0 || interconnect.issues.length > 0}
+    <div class="flex flex-col gap-1 pt-1 border-t border-gray-100 text-xs">
+      {#if interconnect.coupledWith.length > 0}
+        <span
+          class="inline-flex items-center gap-1 text-gray-600"
+          title={servesCoupled ? "Can serve a model together with the machines it is coupled with" : undefined}
+        >
+          <Cable class="w-3 h-3 text-xinity-purple shrink-0" />Coupled with {interconnect.coupledWith.join(", ")}
+        </span>
+        {#if !servesCoupled}
+          <span class="inline-flex items-start gap-1 text-amber-700">
+            <TriangleAlert class="w-3 h-3 mt-px shrink-0" />Can't serve a model with the machines it is coupled with: needs RDMA devices, and Docker as root when models run in Docker
+          </span>
+        {/if}
+      {/if}
+      {#each interconnect.issues as issue}
+        <span class="inline-flex items-start gap-1 text-amber-700">
+          <TriangleAlert class="w-3 h-3 mt-px shrink-0" />{issue.text}
+          <a href={issue.docsUrl} target="_blank" rel="noopener noreferrer" title="How to fix this" aria-label="How to fix this" class="text-muted-foreground hover:text-amber-700">
+            <Info class="w-3 h-3 mt-px shrink-0" />
+          </a>
+        </span>
+      {/each}
+    </div>
+  {/if}
 
   {#if node.models.length > 0}
     <div class="flex flex-wrap gap-1.5 pt-1 border-t border-gray-100">
@@ -129,7 +169,11 @@
           class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium {lifecycleBadge[model.lifecycleState ?? 'ready'] ?? lifecycleBadge.ready}"
           title="{model.name} ({model.driver}){model.lifecycleState && model.lifecycleState !== 'ready' ? ` · ${model.lifecycleState}` : ''}"
         >
-          {model.name.split("/").pop()}
+          {shortName(model)}
+          {#if groupPeers(model).length > 0}
+            <Cable class="w-3 h-3 ml-1 shrink-0 opacity-70" aria-hidden="true" />
+            <span class="ml-0.5 opacity-70">with {groupPeers(model).join(", ")}</span>
+          {/if}
         </span>
       {/each}
     </div>

@@ -16,7 +16,7 @@ type ActiveConnection = {
   id: number;
   controller: ReadableStreamDefaultController;
   connectedAt: number;
-  lastWriteAt: number;
+  lastSeenAt: number;
   publicKey: string;
 };
 
@@ -31,7 +31,6 @@ function sseEncode(event: string, data: string): string {
 function tryWrite(conn: ActiveConnection, chunk: string): boolean {
   try {
     conn.controller.enqueue(new TextEncoder().encode(chunk));
-    conn.lastWriteAt = Date.now();
     return true;
   } catch {
     return false;
@@ -42,15 +41,32 @@ function recordClose(conn: ActiveConnection, reason: DisconnectReason): void {
   observeConnectionDuration(reason, (Date.now() - conn.connectedAt) / 1000);
 }
 
-async function markNodeUnavailable(nodeId: string): Promise<void> {
+const pendingAvailabilityWrites = new Map<string, Promise<void>>();
+
+async function writeAvailability(nodeId: string): Promise<void> {
+  const available = connections.has(nodeId);
   try {
     await getDB()
       .update(aiNodeT)
-      .set({ available: false })
+      .set({ available })
       .where(sql`${aiNodeT.id} = ${nodeId}`);
   } catch (err) {
-    log.error({ err, nodeId }, "Failed to mark node unavailable");
+    log.error({ err, nodeId, available }, "Failed to update node availability");
   }
+}
+
+// Writes for one node run in order and each reads the connection map only when it runs, so a slow
+// write from a closed connection can never land after, and undo, the write of the connection replacing it.
+function syncAvailability(nodeId: string): Promise<void> {
+  const previous = pendingAvailabilityWrites.get(nodeId) ?? Promise.resolve();
+  const next = previous.then(() => writeAvailability(nodeId));
+  pendingAvailabilityWrites.set(nodeId, next);
+  void next.then(() => {
+    if (pendingAvailabilityWrites.get(nodeId) === next) {
+      pendingAvailabilityWrites.delete(nodeId);
+    }
+  });
+  return next;
 }
 
 export async function addConnection(
@@ -73,7 +89,7 @@ export async function addConnection(
     id: connId,
     controller,
     connectedAt: Date.now(),
-    lastWriteAt: Date.now(),
+    lastSeenAt: Date.now(),
     publicKey,
   };
   connections.set(nodeId, conn);
@@ -81,6 +97,7 @@ export async function addConnection(
   incSSEConnections();
 
   log.info({ nodeId, connId }, "Daemon connected");
+  void syncAvailability(nodeId);
   return connId;
 }
 
@@ -103,7 +120,7 @@ export async function removeConnection(nodeId: string, reason: DisconnectReason,
   } catch {}
 
   log.info({ nodeId, connId: conn.id, reason }, "Daemon disconnected");
-  await markNodeUnavailable(nodeId);
+  await syncAvailability(nodeId);
 }
 
 export function pushConfig(nodeId: string, values: Record<string, string>): void {
@@ -137,12 +154,32 @@ export function pushDesiredState(nodeId: string, state: DesiredState): boolean {
   return ok;
 }
 
+export function markSeen(nodeId: string): void {
+  const conn = connections.get(nodeId);
+  if (conn) {
+    conn.lastSeenAt = Date.now();
+  }
+}
+
+// A tick this late means the tether itself was stalled, so daemon silence during it proves nothing.
+const STALLED_TICK_FACTOR = 2;
+
 export function runKeepaliveLoop(intervalMs: number, livenessTimeoutMs: () => number): Timer {
+  let lastTickAt = Date.now();
   return setInterval(() => {
     const now = Date.now();
+    const stalledMs = now - lastTickAt;
+    lastTickAt = now;
+    if (stalledMs > intervalMs * STALLED_TICK_FACTOR) {
+      log.warn({ stalledMs }, "Keepalive loop ran late, restarting every liveness timer instead of expiring nodes");
+      for (const conn of connections.values()) {
+        conn.lastSeenAt = now;
+      }
+    }
+
     for (const [nodeId, conn] of connections) {
-      if (now - conn.lastWriteAt > livenessTimeoutMs()) {
-        log.warn({ nodeId, silentMs: now - conn.lastWriteAt }, "Liveness timeout");
+      if (now - conn.lastSeenAt > livenessTimeoutMs()) {
+        log.warn({ nodeId, silentMs: now - conn.lastSeenAt }, "Liveness timeout");
         void removeConnection(nodeId, "liveness_timeout");
         continue;
       }

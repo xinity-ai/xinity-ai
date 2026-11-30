@@ -3,7 +3,7 @@
  * falls back to the deprecated one, so deployments created before the per-engine
  * format keep being placed.
  */
-import { building } from "$app/environment";
+import { building } from "$app/env";
 import {
   createCatalogClient,
   createInfoserverClient,
@@ -17,6 +17,7 @@ import {
   resolveRequiredPlatformsForDriver,
   type Provider,
 } from "common-env/model-catalog";
+import type { FootprintEntry } from "common-env";
 import { config } from "$lib/server/config";
 import { rootLogger } from "$lib/server/logging";
 
@@ -35,10 +36,14 @@ export type SchedulableModel = {
   type: string | undefined;
   weight: number;
   minKvCache: number;
+  attentionHeads?: number;
+  kvHeads?: number;
+  mlaAttention?: boolean;
   minVersion: string | undefined;
   blockedVersions?: BlockedVersion[];
   requiredPlatforms: string[];
   requiredFeatures: string[];
+  footprint?: FootprintEntry;
 };
 
 export type CatalogResolution =
@@ -72,10 +77,14 @@ export async function resolveSchedulable(
         type: model.type,
         weight: model.sizing.weightGb,
         minKvCache: model.sizing.minKvCacheGb,
+        attentionHeads: model.sizing.attentionHeads,
+        kvHeads: model.sizing.kvHeads,
+        mlaAttention: model.sizing.mlaAttention,
         minVersion: model.engineVersions?.min,
         blockedVersions: blockedVersionRules(model),
         requiredPlatforms: model.platforms ?? [],
         requiredFeatures: requiredFeaturesForEngine(model.engine, model.type),
+        footprint: { sizing: model.sizing, tags: model.tags, engineArgs: model.engineArgs, placement: model.placement },
       },
     };
   }

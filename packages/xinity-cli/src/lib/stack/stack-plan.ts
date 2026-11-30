@@ -17,16 +17,17 @@ import { applyComponentAction } from "../up/installer.ts";
 import { buildLocalArtifact, localVersionString } from "../up/local-build.ts";
 import { runSteps, createSilentProgress, collectSteps } from "../term/step-runner.ts";
 import { removeComponent } from "../up/install-remove.ts";
-import { readManifest, saveStackMembership, type StackMembership } from "../up/manifest.ts";
+import { manifestWriteFailure, readManifest, saveStackMembership, type StackMembership } from "../up/manifest.ts";
 import { describeMigrationStep, migrationScriptComment, runMigrations } from "../up/migrator.ts";
 import { connectHost } from "../remote/remote-host.ts";
 import { type ComponentAction, describeComponentAction, planComponentAction, reviewGate, scriptComponentSection } from "../up/up-plan.ts";
+import { deprecationGate } from "../up/deprecation-gate.ts";
 import { componentFields, splitValuesByCategory, readExistingEnvState, diffEnv, missingRequiredFields } from "../config/env-prompt.ts";
 import {
   type StackDefinition, type StackHost, type FleetDefinition,
   resolveEnv, saveStack, getFleetForHost, hostLabel,
-  componentLayerSeed, fleetLayerSeed,
-  sharedFields,
+  componentLayerSeed, fleetLayerSeed, hostLayerBase,
+  sharedFields, stackComponents,
   inStackComponentUrl,
 } from "./stack.ts";
 import { editSharedLayer, editComponentLayer, editFleetLayer, editHostLayer } from "./stack-layers.ts";
@@ -69,6 +70,12 @@ type StackPlanOutcome =
   | { status: "failed" };
 
 function stackMigrateUrl(stack: StackDefinition): string | undefined {
+  const usesDatabase = stackComponents(stack).some((component) =>
+    componentFields(component).some((field) => field.key === "DB_CONNECTION_URL"),
+  );
+  if (!usesDatabase) {
+    return undefined;
+  }
   return stack.secrets.DB_CONNECTION_URL ?? stack.env.DB_CONNECTION_URL;
 }
 
@@ -122,7 +129,7 @@ function deriveTetherUrl(stack: StackDefinition): void {
  * values are missing; edits are stored as diffs against the layer below.
  */
 async function ensureStackLevelConfig(stack: StackDefinition, deployments: Deployment[]): Promise<boolean> {
-  if (missingRequiredFields(sharedFields(), { ...stack.env, ...stack.secrets }).length > 0) {
+  if (missingRequiredFields(sharedFields(stack),{ ...stack.env, ...stack.secrets }).length > 0) {
     heading("shared settings");
     if (!(await editSharedLayer(stack, "Shared stack settings (new required values)"))) {
       return false;
@@ -177,16 +184,16 @@ async function resolveHostEnv(
 ): Promise<{ env: import("../config/env-prompt.ts").EnvBundle; envChanges: import("../config/env-prompt.ts").EnvChange[] } | null> {
   const fields = componentFields(component);
   const { existingConfig, existingSecrets } = await readExistingEnvState(component, host);
-  const resolved = resolveEnv(stack, component, address);
-  let merged: Record<string, string> = { ...existingConfig, ...existingSecrets, ...resolved };
+  const belowHost = { ...existingConfig, ...existingSecrets, ...hostLayerBase(stack, component, address) };
+  let merged: Record<string, string> = { ...existingConfig, ...existingSecrets, ...resolveEnv(stack, component, address) };
 
   const missing = missingRequiredFields(fields, merged);
   if (missing.length > 0) {
-    const overrides = await editHostLayer(stack, address, component, merged);
+    const overrides = await editHostLayer(stack, address, component, belowHost);
     if (overrides === null) {
       return null;
     }
-    merged = { ...merged, ...overrides };
+    merged = { ...belowHost, ...overrides };
   }
 
   return {
@@ -490,13 +497,14 @@ async function applyStackPlan(
       for (const action of localActions) {
         const hostForAction = active.find((hp) => hp.actions.includes(action));
         const host = hosts.get(hostForAction!.address) ?? orphanHosts.get(hostForAction!.address);
-        const arch = await host!.getArch() as "x64" | "arm64";
-        const cacheKey = `${action.component}:${arch}`;
+        const arch = await host!.getArch();
+        const target = `${host!.os}/${arch}`;
+        const cacheKey = `${action.component}:${target}`;
         if (!buildCache.has(cacheKey)) {
-          log.info(`Building ${cyan(action.component)} for ${arch}…`);
-          const result = await runSteps(buildLocalArtifact(action.component, action.localRepoPath!, arch), createSilentProgress());
+          log.info(`Building ${cyan(action.component)} for ${target}…`);
+          const result = await runSteps(buildLocalArtifact(action.component, action.localRepoPath!, host!.os, arch), createSilentProgress());
           if (!result) {
-            fail(action.component, `Local build failed for ${arch}`);
+            fail(action.component, `Local build failed for ${target}`);
             return false;
           }
           buildCache.set(cacheKey, { archivePath: result.archivePath, version: result.version });
@@ -531,8 +539,8 @@ async function applyStackPlan(
           errors.push({ component: action.component, messages: result.errors });
         }
       }
-      if (hostPlan.membership) {
-        await saveStackMembership(hostPlan.membership, host);
+      if (hostPlan.membership && !(await saveStackMembership(hostPlan.membership, host))) {
+        errors.push({ component: "manifest", messages: [manifestWriteFailure(host)] });
       }
       if (errors.length > 0) {
         slot.fail(`${errors.length} component(s) failed`);
@@ -559,8 +567,12 @@ async function applyStackPlan(
     for (const { hostPlan, errors } of hostResults) {
       if (hostPlan.evacuate && errors.length === 0) {
         const host = (hosts.get(hostPlan.address) ?? orphanHosts.get(hostPlan.address))!;
-        await saveStackMembership(null, host);
-        unmarkHostManaged(stack.name, hostPlan.address);
+        if (await saveStackMembership(null, host)) {
+          unmarkHostManaged(stack.name, hostPlan.address);
+        } else {
+          fail("manifest", `${hostPlan.address}: ${manifestWriteFailure(host)}`);
+          failures++;
+        }
       }
       failures += errors.length;
     }
@@ -627,6 +639,14 @@ export async function runStackFlow(
     renderStackPlan(plan);
     if (stackPlanIsEmpty(plan)) {
       pass("Stack", "Everything is current and configured; nothing to apply");
+      return true;
+    }
+    const gateTargets = plan.hostPlans.flatMap((hp) => {
+      const host = hosts.get(hp.address);
+      return host ? hp.actions.map((action) => ({ host, action, where: hp.address })) : [];
+    });
+    if (!(await deprecationGate(gateTargets, { dryRun: !!opts.dryRun }))) {
+      cancel("Cancelled, nothing was changed on the hosts.");
       return true;
     }
     if (opts.dryRun) {

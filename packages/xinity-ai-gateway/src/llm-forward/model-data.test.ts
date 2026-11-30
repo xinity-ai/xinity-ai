@@ -1,30 +1,14 @@
 import { describe, test, expect, mock, jest, beforeEach, afterEach, spyOn } from "bun:test";
-import { drizzle, modelDeploymentT } from "common-db";
-import { redis } from "../redis";
+import { drizzle, deploymentT } from "common-db";
+import { cache } from "../cache";
 import type { LegacyModel, Model } from "common-env/model-catalog";
 import type { ModelInfo, ModelLookup } from "./model-data";
-
-mock.module("../env", () => ({
-  env: {
-    HOST: "localhost",
-    PORT: 4010,
-    DB_CONNECTION_URL: "postgresql://localhost/test",
-    REDIS_URL: "redis://localhost:6379",
-    INFOSERVER_URL: "http://localhost:3000",
-    INFOSERVER_CACHE_TTL_MS: 30000,
-    LOAD_BALANCE_STRATEGY: "random",
-    BACKEND_TIMEOUT_MS: 300000,
-    LOG_LEVEL: "silent",
-    LOG_DIR: undefined,
-    METRICS_AUTH: undefined,
-  },
-}));
 
 const db = drizzle.mock();
 const queryQueue: Record<string, unknown>[][] = [];
 let executeCount = 0;
 let gatedExecute: { at: number; entered: () => void; released: Promise<void> } | null = null;
-const preparedProto = Object.getPrototypeOf(db.select().from(modelDeploymentT).prepare("_spy"));
+const preparedProto = Object.getPrototypeOf(db.select().from(deploymentT).prepare("_spy"));
 jest.spyOn(preparedProto, "execute").mockImplementation(async function () {
   executeCount += 1;
   if (gatedExecute?.at === executeCount) {
@@ -65,22 +49,33 @@ mock.module("common-env/model-catalog", () => ({
   BLOCKED_REQUEST_PARAM_PREFIXES: ["chat_template", "tokenize", "prompt", "api_key"],
 }));
 
-const { getModelInfo, invalidateModelSources, invalidateDeployments, _deps } = await import("./model-data");
-const mockSelectHost = jest.fn<() => Promise<{ host: string; useFinalModel: boolean; release: () => void } | null>>();
+const { getModelInfo } = await import("./model-data");
+const { invalidateModelSources, _deps } = await import("./installations");
+const mockSelectHost = jest.fn<(strategy: unknown, input: { hosts: string[] }) => Promise<{ host: string; useFinalModel: boolean; release: () => void } | null>>();
 _deps.selectHost = mockSelectHost as any;
+const mockAdmit = jest.fn<(installationId: string, maxNumSeqs: number | null) => Promise<(() => void) | undefined>>(async () => () => {});
+_deps.admit = mockAdmit;
 
-function deploymentResult(d: {
+function pushDeployment(d: {
   specifier: string;
   earlySpecifier?: string | null;
   progress?: number;
-}): Record<string, unknown> {
-  return {
+}): void {
+  queryQueue.push([{
     id: "dep-id",
     organizationId: "org-1",
     name: "Test Deployment",
     description: null,
     enabled: true,
     publicSpecifier: "my-model",
+    type: "legacy",
+    legacyId: "dep-id",
+    deletedAt: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  }]);
+  queryQueue.push([{
+    id: "dep-id",
     specifier: d.specifier,
     earlySpecifier: d.earlySpecifier ?? null,
     replicas: 1,
@@ -91,14 +86,13 @@ function deploymentResult(d: {
     kvCacheSize: null,
     earlyKvCacheSize: null,
     preferredDriver: null,
-    deletedAt: null,
     createdAt: new Date(),
     updatedAt: new Date(),
-  };
+  }]);
 }
 
-function installationResult(r: { host: string; nodePort: number; modelPort: number; driver: string }): Record<string, unknown> {
-  return { host: r.host, nodePort: r.nodePort, modelPort: r.modelPort, driver: r.driver };
+function installationResult(r: { host: string; nodePort: number; modelPort: number; driver: string; installationId?: string }): Record<string, unknown> {
+  return { installationId: r.installationId ?? "inst-1", host: r.host, nodePort: r.nodePort, modelPort: r.modelPort, driver: r.driver };
 }
 
 const noop = () => {};
@@ -108,16 +102,16 @@ function infoOf(lookup: ModelLookup): ModelInfo | undefined {
   return lookup.status === "found" ? lookup.info : undefined;
 }
 
-let mockRedisGet: ReturnType<typeof spyOn>;
-let mockRedisSet: ReturnType<typeof spyOn>;
-const redisStore = new Map<string, string>();
+let mockCacheGet: ReturnType<typeof spyOn>;
+let mockCacheSet: ReturnType<typeof spyOn>;
+const cacheStore = new Map<string, string>();
 
 beforeEach(() => {
   invalidateModelSources();
   queryQueue.length = 0;
   executeCount = 0;
   gatedExecute = null;
-  redisStore.clear();
+  cacheStore.clear();
   mockSelectHost.mockReset();
   mockLookup.mockReset();
   // The legacy specifiers these tests use are absent from the current catalog.
@@ -127,18 +121,18 @@ beforeEach(() => {
     return { type: "chat", tags: ["tools"], providers: { ollama: specifier, vllm: specifier } };
   });
 
-  mockRedisGet = spyOn(redis, "get").mockImplementation(async (key: string) => {
-    return redisStore.get(key) ?? null;
+  mockCacheGet = spyOn(cache, "get").mockImplementation(async (key: string) => {
+    return cacheStore.get(key) ?? null;
   });
-  mockRedisSet = spyOn(redis, "set").mockImplementation(async (key: string, val: string) => {
-    redisStore.set(key, val);
-    return "OK" as any;
+  mockCacheSet = spyOn(cache, "set").mockImplementation(async (key: string, val: string) => {
+    cacheStore.set(key, val);
+    return;
   });
 });
 
 afterEach(() => {
-  mockRedisGet.mockRestore();
-  mockRedisSet.mockRestore();
+  mockCacheGet.mockRestore();
+  mockCacheSet.mockRestore();
 });
 
 describe("getModelInfo", () => {
@@ -149,7 +143,7 @@ describe("getModelInfo", () => {
   });
 
   test("reports an unavailable model when selectHost finds no ready hosts", async () => {
-    queryQueue.push([deploymentResult({ specifier: "llama3:latest" })]);
+    pushDeployment({ specifier: "llama3:latest" });
     queryQueue.push([]);
     mockSelectHost.mockResolvedValue(null);
 
@@ -157,8 +151,27 @@ describe("getModelInfo", () => {
     expect(result.status).toBe("unavailable");
   });
 
+  test("routes past a replica that holds its limit, and reports a busy model once every replica does", async () => {
+    pushDeployment({ specifier: "llama3:latest" });
+    queryQueue.push([
+      installationResult({ host: "192.168.1.10", nodePort: 11434, modelPort: 11434, driver: "vllm", installationId: "full" }),
+      installationResult({ host: "192.168.1.11", nodePort: 11434, modelPort: 11434, driver: "vllm", installationId: "free" }),
+    ]);
+    mockSelectHost.mockImplementation(async (_strategy: unknown, input: { hosts: string[] }) =>
+      input.hosts.length > 0 ? { host: input.hosts[0]!, useFinalModel: true, release: noop } : null);
+    mockAdmit.mockImplementation(async (installationId) => (installationId === "full" ? undefined : noop));
+    expect(infoOf(await getModelInfo("org-1", "my-model"))!.installationId).toBe("free");
+
+    mockAdmit.mockImplementation(async () => undefined);
+    invalidateModelSources();
+    pushDeployment({ specifier: "llama3:latest" });
+    queryQueue.push([installationResult({ host: "192.168.1.10", nodePort: 11434, modelPort: 11434, driver: "vllm", installationId: "full" })]);
+    expect((await getModelInfo("org-1", "my-model")).status).toBe("busy");
+    mockAdmit.mockImplementation(async () => noop);
+  });
+
   test("resolves model info for a simple deployment (no canary)", async () => {
-    queryQueue.push([deploymentResult({ specifier: "llama3:latest", earlySpecifier: null })]);
+    pushDeployment({ specifier: "llama3:latest", earlySpecifier: null });
     queryQueue.push([installationResult({ host: "192.168.1.10", nodePort: 11434, modelPort: 11434, driver: "ollama" })]);
     mockSelectHost.mockResolvedValue({ host: "192.168.1.10:11434", useFinalModel: true, release: noop });
 
@@ -173,8 +186,20 @@ describe("getModelInfo", () => {
     expect(typeof result!.release).toBe("function");
   });
 
+  test("takes the installation of the picked side when both sides run on one node", async () => {
+    pushDeployment({ specifier: "llama3:latest", earlySpecifier: "llama2:latest", progress: 30 });
+    queryQueue.push([installationResult({ host: "node-a", nodePort: 11434, modelPort: 11434, driver: "vllm", installationId: "final-inst" })]);
+    queryQueue.push([installationResult({ host: "node-a", nodePort: 11434, modelPort: 11434, driver: "ollama", installationId: "early-inst" })]);
+    mockSelectHost.mockResolvedValue({ host: "node-a:11434", useFinalModel: false, release: noop });
+
+    const result = infoOf(await getModelInfo("org-1", "my-model"));
+
+    expect(result!.installationId).toBe("early-inst");
+    expect(result!.driver).toBe("ollama");
+  });
+
   test("resolves early model when canary routes to it", async () => {
-    queryQueue.push([deploymentResult({ specifier: "llama3:latest", earlySpecifier: "llama2:latest", progress: 30 })]);
+    pushDeployment({ specifier: "llama3:latest", earlySpecifier: "llama2:latest", progress: 30 });
     queryQueue.push([installationResult({ host: "node-a", nodePort: 11434, modelPort: 11434, driver: "ollama" })]);
     queryQueue.push([installationResult({ host: "node-b", nodePort: 11434, modelPort: 11434, driver: "ollama" })]);
     mockSelectHost.mockResolvedValue({ host: "node-b:11434", useFinalModel: false, release: noop });
@@ -186,19 +211,31 @@ describe("getModelInfo", () => {
     expect(result!.host).toBe("node-b:11434");
   });
 
-  test("falls back to 'ollama' driver when host not in either driver map", async () => {
-    queryQueue.push([deploymentResult({ specifier: "llama3:latest" })]);
+  test("reports unavailable when the chosen host serves none of the deployment's installations", async () => {
+    pushDeployment({ specifier: "llama3:latest" });
     queryQueue.push([installationResult({ host: "192.168.1.10", nodePort: 11434, modelPort: 11434, driver: "vllm" })]);
-    mockSelectHost.mockResolvedValue({ host: "unknown-host:8000", useFinalModel: true, release: noop });
+    const release = mock(() => {});
+    mockSelectHost.mockResolvedValue({ host: "unknown-host:8000", useFinalModel: true, release });
 
-    const result = infoOf(await getModelInfo("org-1", "my-model"));
+    const lookup = await getModelInfo("org-1", "my-model");
 
-    expect(result).toBeDefined();
-    expect(result!.driver).toBe("ollama");
+    expect(lookup.status).toBe("unavailable");
+    expect(release).toHaveBeenCalled();
+  });
+
+  test("routes to the installation serving the chosen host", async () => {
+    pushDeployment({ specifier: "mistral:latest" });
+    queryQueue.push([
+      installationResult({ host: "gpu-a", nodePort: 8000, modelPort: 8000, driver: "vllm", installationId: "inst-a" }),
+      installationResult({ host: "gpu-b", nodePort: 8000, modelPort: 8000, driver: "vllm", installationId: "inst-b" }),
+    ]);
+    mockSelectHost.mockResolvedValue({ host: "gpu-b:8000", useFinalModel: true, release: noop });
+
+    expect(infoOf(await getModelInfo("org-1", "my-model"))!.installationId).toBe("inst-b");
   });
 
   test("correctly resolves vllm driver from driver map", async () => {
-    queryQueue.push([deploymentResult({ specifier: "mistral:latest" })]);
+    pushDeployment({ specifier: "mistral:latest" });
     queryQueue.push([installationResult({ host: "gpu-node", nodePort: 8000, modelPort: 8000, driver: "vllm" })]);
     mockSelectHost.mockResolvedValue({ host: "gpu-node:8000", useFinalModel: true, release: noop });
 
@@ -209,7 +246,7 @@ describe("getModelInfo", () => {
   });
 
   test("passes canary progress and host lists to selectHost", async () => {
-    queryQueue.push([deploymentResult({ specifier: "llama3:latest", earlySpecifier: "llama2:latest", progress: 50 })]);
+    pushDeployment({ specifier: "llama3:latest", earlySpecifier: "llama2:latest", progress: 50 });
     queryQueue.push([installationResult({ host: "final-node", nodePort: 11434, modelPort: 11434, driver: "ollama" })]);
     queryQueue.push([installationResult({ host: "early-node", nodePort: 11434, modelPort: 11434, driver: "ollama" })]);
     mockSelectHost.mockResolvedValue({ host: "final-node:11434", useFinalModel: true, release: noop });
@@ -228,7 +265,7 @@ describe("getModelInfo", () => {
   });
 
   test("deduplicates hosts from installations", async () => {
-    queryQueue.push([deploymentResult({ specifier: "llama3:latest" })]);
+    pushDeployment({ specifier: "llama3:latest" });
     queryQueue.push([
       installationResult({ host: "node-a", nodePort: 11434, modelPort: 11434, driver: "ollama" }),
       installationResult({ host: "node-a", nodePort: 11434, modelPort: 11434, driver: "ollama" }),
@@ -242,7 +279,7 @@ describe("getModelInfo", () => {
   });
 
   test("queries infoserver for model metadata", async () => {
-    queryQueue.push([deploymentResult({ specifier: "llama3:latest" })]);
+    pushDeployment({ specifier: "llama3:latest" });
     queryQueue.push([installationResult({ host: "node-a", nodePort: 11434, modelPort: 11434, driver: "ollama" })]);
     mockSelectHost.mockResolvedValue({ host: "node-a:11434", useFinalModel: true, release: noop });
     mockFetchModel.mockResolvedValueOnce({
@@ -261,7 +298,7 @@ describe("getModelInfo", () => {
   });
 
   test("passes the specifier through when the model is not in the infoserver catalog", async () => {
-    queryQueue.push([deploymentResult({ specifier: "llama3:latest" })]);
+    pushDeployment({ specifier: "llama3:latest" });
     queryQueue.push([installationResult({ host: "node-a", nodePort: 11434, modelPort: 11434, driver: "ollama" })]);
     mockSelectHost.mockResolvedValue({ host: "node-a:11434", useFinalModel: true, release: noop });
     mockFetchModel.mockResolvedValueOnce(undefined);
@@ -277,7 +314,7 @@ describe("getModelInfo", () => {
   });
 
   test("uses providerTags for the resolved driver when present", async () => {
-    queryQueue.push([deploymentResult({ specifier: "mistral:latest" })]);
+    pushDeployment({ specifier: "mistral:latest" });
     queryQueue.push([installationResult({ host: "gpu-node", nodePort: 8000, modelPort: 8000, driver: "vllm" })]);
     mockSelectHost.mockResolvedValue({ host: "gpu-node:8000", useFinalModel: true, release: noop });
     mockFetchModel.mockResolvedValueOnce({
@@ -294,7 +331,7 @@ describe("getModelInfo", () => {
   });
 
   test("reads metadata off a current-format entry without consulting the legacy catalog", async () => {
-    queryQueue.push([deploymentResult({ specifier: "gemma-4-27b-vllm" })]);
+    pushDeployment({ specifier: "gemma-4-27b-vllm" });
     queryQueue.push([installationResult({ host: "gpu-node", nodePort: 8000, modelPort: 8000, driver: "vllm" })]);
     mockSelectHost.mockResolvedValue({ host: "gpu-node:8000", useFinalModel: true, release: noop });
     mockLookup.mockResolvedValue({
@@ -319,7 +356,7 @@ describe("getModelInfo", () => {
   });
 
   test("releases the selected host when the catalog lookup fails", async () => {
-    queryQueue.push([deploymentResult({ specifier: "llama3:latest" })]);
+    pushDeployment({ specifier: "llama3:latest" });
     queryQueue.push([installationResult({ host: "node-a", nodePort: 11434, modelPort: 11434, driver: "ollama" })]);
     const release = jest.fn();
     mockSelectHost.mockResolvedValue({ host: "node-a:11434", useFinalModel: true, release });
@@ -330,7 +367,7 @@ describe("getModelInfo", () => {
   });
 
   test("skips early model lookup when earlySpecifier is null", async () => {
-    queryQueue.push([deploymentResult({ specifier: "llama3:latest", earlySpecifier: null })]);
+    pushDeployment({ specifier: "llama3:latest", earlySpecifier: null });
     queryQueue.push([installationResult({ host: "node-a", nodePort: 11434, modelPort: 11434, driver: "ollama" })]);
     mockSelectHost.mockResolvedValue({ host: "node-a:11434", useFinalModel: true, release: noop });
 
@@ -341,8 +378,8 @@ describe("getModelInfo", () => {
     expect(call[1].hasEarlyModel).toBe(false);
   });
 
-  test("uses Redis-cached deployment and source data on subsequent calls without querying DB", async () => {
-    queryQueue.push([deploymentResult({ specifier: "llama3:latest", earlySpecifier: null })]);
+  test("uses cached deployment and source data on subsequent calls without querying DB", async () => {
+    pushDeployment({ specifier: "llama3:latest", earlySpecifier: null });
     queryQueue.push([installationResult({ host: "192.168.1.10", nodePort: 11434, modelPort: 11434, driver: "ollama" })]);
     mockSelectHost.mockResolvedValue({ host: "192.168.1.10:11434", useFinalModel: true, release: noop });
 
@@ -358,13 +395,17 @@ describe("getModelInfo", () => {
   });
 
   test("a sources query already in flight does not repopulate the cache it raced", async () => {
-    // Served from redis so the only database query is the sources lookup we gate.
-    redisStore.set("gateway:dep:org-1:my-model", JSON.stringify({
-      specifier: "llama3:latest",
-      earlySpecifier: null,
-      progress: 100,
-      canaryProgressFrom: null,
-      canaryProgressUntil: null,
+    // Served from the cache so the only database query is the sources lookup we gate.
+    cacheStore.set("gateway:deployment-entry:org-1:my-model", JSON.stringify({
+      type: "legacy",
+      payload: {
+        id: "dep-id",
+        specifier: "llama3:latest",
+        earlySpecifier: null,
+        progress: 100,
+        canaryProgressFrom: null,
+        canaryProgressUntil: null,
+      },
     }));
 
     let release!: () => void;
@@ -390,36 +431,52 @@ describe("getModelInfo", () => {
   });
 });
 
-describe("invalidateDeployments", () => {
-  test("follows the scan cursor to the end and deletes every page", async () => {
-    const deleted: string[][] = [];
-    const sendSpy = spyOn(redis, "send").mockImplementation(async (cmd: string, args: string[]) => {
-      if (cmd === "SCAN") {
-        return args[0] === "0"
-          ? ["7", ["gateway:dep:org-1:a"]]
-          : ["0", ["gateway:dep:org-2:b"]];
-      }
-      deleted.push(args);
-      return 1 as any;
-    });
+describe("getModelInfo for a canary deployment", () => {
+  function pushCanary(progress: number): void {
+    queryQueue.push([{
+      id: "dep-id",
+      organizationId: "org-1",
+      name: "Canary",
+      description: null,
+      enabled: true,
+      publicSpecifier: "my-model",
+      type: "canary",
+      legacyId: null,
+      managedId: null,
+      canaryId: "canary-id",
+      deletedAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }]);
+    queryQueue.push([{ id: "canary-id", fromId: "from-id", toId: "to-id", replicas: 2, progress, advance: { type: "manual", version: 1 } }]);
+    queryQueue.push([{ id: "from-id", specifier: "llama2:latest" }]);
+    queryQueue.push([{ id: "to-id", specifier: "llama3:latest" }]);
+  }
 
-    await invalidateDeployments();
-
-    expect(deleted).toEqual([["gateway:dep:org-1:a"], ["gateway:dep:org-2:b"]]);
-    sendSpy.mockRestore();
+  beforeEach(() => {
+    mockSelectHost.mockImplementation(async (_strategy: unknown, input: { hosts: string[] }) =>
+      input.hosts.length > 0 ? { host: input.hosts[0]!, useFinalModel: true, release: noop } : null);
+    mockAdmit.mockImplementation(async () => noop);
   });
 
-  test("skips the delete when a page is empty", async () => {
-    let dels = 0;
-    const sendSpy = spyOn(redis, "send").mockImplementation(async (cmd: string) => {
-      if (cmd === "SCAN") return ["0", []];
-      dels += 1;
-      return 1 as any;
-    });
+  test("a member with nothing ready gives the request to the other member", async () => {
+    pushCanary(100);
+    queryQueue.push([]);
+    queryQueue.push([installationResult({ host: "node-b", nodePort: 11434, modelPort: 11434, driver: "ollama" })]);
 
-    await invalidateDeployments();
+    const result = infoOf(await getModelInfo("org-1", "my-model"));
 
-    expect(dels).toBe(0);
-    sendSpy.mockRestore();
+    expect(result!.model).toBe("llama2:latest");
+    expect(result!.host).toBe("node-b:11434");
+  });
+
+  test("a busy member keeps the request rather than handing it to the other member", async () => {
+    pushCanary(100);
+    queryQueue.push([installationResult({ host: "node-a", nodePort: 11434, modelPort: 11434, driver: "ollama" })]);
+    queryQueue.push([installationResult({ host: "node-b", nodePort: 11434, modelPort: 11434, driver: "ollama" })]);
+    mockAdmit.mockImplementation(async () => undefined);
+
+    expect((await getModelInfo("org-1", "my-model")).status).toBe("busy");
+    expect(queryQueue).toHaveLength(1);
   });
 });

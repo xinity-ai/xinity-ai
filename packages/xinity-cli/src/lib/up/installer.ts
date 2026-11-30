@@ -2,78 +2,29 @@
  * Component installer: the apply half of the up flow. Executes decisions
  * already made and reviewed during planning (up-plan.ts); nothing prompts.
  */
-import { log, note, spinner } from "../core/clack.ts";
-import { bold, cyan, yellow } from "picocolors";
+import { basename } from "node:path";
+import { cyan } from "picocolors";
 
-import { fetchRelease, type Release } from "./github.ts";
 import { buildLocalArtifact } from "./local-build.ts";
-import { readManifest, updateManifestEntry } from "./manifest.ts";
-import { unitName } from "./systemd.ts";
-import { parseEnvString } from "../config/env-file.ts";
-import { pass, fail, warn, info } from "../core/output.ts";
-import { type Host, commandExistsOn, isUnitActiveOn } from "../core/host.ts";
+import { manifestWriteFailure, updateManifestEntry } from "./manifest.ts";
+import { pass } from "../core/output.ts";
+import { type Host, commandExistsOn, httpOk } from "../core/host.ts";
+import type { HostOs } from "../core/platform.ts";
+import { isServiceActiveOn, serviceManagerOf } from "./service-manager.ts";
 import { isOllamaRunning } from "../infra/ollama-setup.ts";
-import { heredoc, writeEnvConfig, writeSystemdUnit, stopService, startService, restartService } from "./service.ts";
+import { heredoc, writeEnvConfig, writeServiceDefinition, stopService, startService, restartService } from "./service.ts";
 import { runSteps, createProgress, type Progress } from "../term/step-runner.ts";
 import {
   type Component, type InstallResult,
-  ENV_DIR, SECRETS_DIR, BIN_DIR, UNIT_DIR,
+  ENV_DIR, SECRETS_DIR, BIN_DIR, UNIT_DIR, DEFAULT_OLLAMA_URL,
   binaryBaseName,
 } from "../core/component-meta.ts";
-import type { ComponentAction } from "./up-plan.ts";
+import type { ComponentAction, ComponentActionKind } from "./up-plan.ts";
 // @ts-expect-error Bun text import
 import vllmTemplateUnit from "xinity-ai-daemon/src/assets/vllm-driver@.service" with { type: "text" };
 
 import { installBinary, downloadAndVerifyOnHost } from "./install-download.ts";
 import type { EnvBundle } from "../config/env-prompt.ts";
-
-// ─── Pre-checks ────────────────────────────────────────────────────────────
-
-export type PreflightIssue = {
-  tool: string;
-  reason: string;
-  hint?: string;
-}
-
-/**
- * Check all tool requirements upfront for the given components.
- * Returns a list of missing tools with install hints.
- * Deduplicates across components so each tool is only reported once.
- */
-export async function preflightCheck(
-  components: readonly string[],
-  host: Host,
-): Promise<PreflightIssue[]> {
-  const issues: PreflightIssue[] = [];
-  const checked = new Set<string>();
-
-  const check = async (tool: string, reason: string, hint?: string) => {
-    if (checked.has(tool)) return;
-    checked.add(tool);
-    if (!(await commandExistsOn(host, tool))) {
-      issues.push({ tool, reason, hint });
-    }
-  };
-
-  // systemd is required for any service component
-  const serviceComponents: string[] = ["gateway", "dashboard", "daemon", "infoserver", "tether"];
-  if (components.some((c) => serviceComponents.includes(c) || c === "all")) {
-    await check("systemctl", "systemd is required to manage services");
-  }
-
-  const needsExtractor = components.some(
-    (c) => c === "all" || serviceComponents.includes(c),
-  );
-  if (needsExtractor) {
-    await check("tar", "required on the target host for binary extraction", "apt install tar / dnf install tar / pacman -S tar");
-  }
-
-  if (components.some((c) => serviceComponents.includes(c) || c === "all" || c === "db")) {
-    await check("curl", "required on the target host for downloading release assets");
-  }
-
-  return issues;
-}
 
 // ─── vLLM systemd template install ─────────────────────────────────────────
 
@@ -115,7 +66,7 @@ async function startOllama(host: Host, progress: Progress): Promise<void> {
  * counts as a driver whenever its binary is on the host; a stopped service is
  * started. vLLM stays derived from the configured env values.
  */
-async function checkDriverTools(
+async function checkLinuxDriverTools(
   config: Record<string, string>,
   secrets: Record<string, string>,
   host: Host,
@@ -200,184 +151,188 @@ async function checkDriverTools(
   }
 }
 
-// ─── Version resolution (planning phase, read-only) ────────────────────────
-
-export type VersionResult =
-  | { status: "proceed"; release: Release; isUpdate: boolean; installedVersion?: string }
-  | { status: "current"; version: string }
-  | { status: "failed" };
-
-export async function resolveVersion(
-  component: Component,
-  targetVersion: string,
+// On macOS Ollama is an app the user installs and runs, and vLLM is not available.
+async function checkMacDriverTools(
+  config: Record<string, string>,
+  _secrets: Record<string, string>,
   host: Host,
-): Promise<VersionResult> {
-  let release: Release;
-  try {
-    release = await fetchRelease(targetVersion);
-  } catch (err) {
-    fail("GitHub API", (err as Error).message);
-    return { status: "failed" };
+  progress: Progress,
+): Promise<void> {
+  const ollamaUrl = config.OLLAMA_URL || DEFAULT_OLLAMA_URL;
+  if (await httpOk(host, `${ollamaUrl}/api/version`)) {
+    progress.update(`ollama answers at ${ollamaUrl}`);
+    return;
   }
-
-  const manifest = await readManifest(host);
-  const installedEntry = manifest.components[component];
-  const installedVersion = installedEntry?.version;
-  const isUpdate = !!installedVersion;
-
-  if (installedVersion === release.tagName) {
-    // Verify the installed binary is intact before deciding.
-    if (installedEntry?.binaryChecksum && installedEntry.binaryPath) {
-      const checksumSpinner = spinner();
-      checksumSpinner.start(`Verifying installed ${component} binary…`);
-      const currentHash = await host.computeSha256(installedEntry.binaryPath);
-      if (currentHash === installedEntry.binaryChecksum) {
-        checksumSpinner.stop(`${component} ${release.tagName} installed and verified`);
-        return { status: "current", version: release.tagName };
-      }
-      checksumSpinner.stop(`${component}: checksum mismatch, binary may be corrupted. Reinstalling`);
-      return { status: "proceed", release, isUpdate: true, installedVersion };
-    }
-
-    // No stored checksum (legacy install): treat as current.
-    info("Version", `${component} already installed (no checksum recorded to verify)`);
-    return { status: "current", version: release.tagName };
-  }
-
-  if (isUpdate) {
-    info("Version", `${component}: update available ${installedVersion} → ${release.tagName}`);
-  }
-  return { status: "proceed", release, isUpdate, installedVersion };
+  progress.warn(
+    "Drivers",
+    `Ollama does not answer at ${ollamaUrl}, so the node will offer no driver`,
+    "  Install and start Ollama for macOS: https://ollama.com/download/mac",
+  );
 }
 
+const DRIVER_CHECKS: Record<HostOs, typeof checkLinuxDriverTools> = {
+  linux: checkLinuxDriverTools,
+  darwin: checkMacDriverTools,
+};
+
 // ─── Apply ──────────────────────────────────────────────────────────────────
+
+type ApplyableKind = Exclude<ComponentActionKind, "none">;
+
+const KIND_BEHAVIOUR: Record<ApplyableKind, {
+  replacesBinary: boolean;
+  backsUp: boolean;
+  summary: (component: Component, version: string) => string;
+}> = {
+  install: {
+    replacesBinary: true,
+    backsUp: false,
+    summary: (component, version) => `${component} ${version} installed, service active`,
+  },
+  update: {
+    replacesBinary: true,
+    backsUp: true,
+    summary: (component, version) => `${component} updated to ${version}, service active`,
+  },
+  reconfigure: {
+    replacesBinary: false,
+    backsUp: true,
+    summary: (component) => `${component} reconfigured, service restarted`,
+  },
+};
+
+function binaryPath(component: Component): string {
+  return `${BIN_DIR}/${binaryBaseName(component)}`;
+}
+
+type Artifact = { archivePath: string; version: string };
+
+async function uploadArtifact(localPath: string, host: Host, progress: Progress): Promise<string | null> {
+  progress.update("Uploading artifact…");
+  try {
+    return await host.uploadFile(localPath, `/tmp/xinity-local-${Date.now()}.tar.gz`);
+  } catch (err) {
+    progress.fail("Upload", (err as Error).message);
+    return null;
+  }
+}
 
 async function buildAndUploadLocalArtifact(
   component: Component,
   repoPath: string,
   host: Host,
   progress: Progress,
-): Promise<{ archivePath: string; version: string } | null> {
+): Promise<Artifact | null> {
   const hostArch = await host.getArch();
-  const buildResult = await runSteps(buildLocalArtifact(component, repoPath, hostArch as "x64" | "arm64"), progress);
+  const buildResult = await runSteps(buildLocalArtifact(component, repoPath, host.os, hostArch), progress);
   if (!buildResult) return null;
 
-  const remoteTmp = `/tmp/xinity-local-${Date.now()}.tar.gz`;
-  progress.update("Uploading artifact…");
-  let effectivePath: string;
-  try {
-    effectivePath = await host.uploadFile(buildResult.archivePath, remoteTmp);
-  } catch (err) {
-    progress.fail("Upload", (err as Error).message);
-    return null;
-  }
+  const archivePath = await uploadArtifact(buildResult.archivePath, host, progress);
+  if (!archivePath) return null;
 
-  const hostHash = await host.computeSha256(effectivePath);
+  const hostHash = await host.computeSha256(archivePath);
   if (hostHash && hostHash !== buildResult.sha256) {
     progress.fail("Verify", `Checksum mismatch after upload (local: ${buildResult.sha256}, host: ${hostHash})`);
     return null;
   }
   progress.update("Upload checksum matched");
-  return { archivePath: effectivePath, version: buildResult.version };
+  return { archivePath, version: buildResult.version };
 }
 
-async function uploadPrebuiltArtifact(
-  localPath: string,
+async function obtainArtifact(action: ComponentAction, host: Host, progress: Progress): Promise<Artifact | { error: string }> {
+  if (action.localArchivePath) {
+    const archivePath = await uploadArtifact(action.localArchivePath, host, progress);
+    return archivePath ? { archivePath, version: action.toVersion } : { error: "Upload failed" };
+  }
+  if (action.localRepoPath) {
+    const built = await buildAndUploadLocalArtifact(action.component, action.localRepoPath, host, progress);
+    return built ?? { error: "Local build failed" };
+  }
+  const archivePath = await runSteps(downloadAndVerifyOnHost(action.release!, action.assetName!, host), progress);
+  return archivePath ? { archivePath, version: action.toVersion } : { error: "Download failed" };
+}
+
+type Backup = { includesBinary: boolean; restore(): Promise<boolean> };
+
+/**
+ * Copies the component's env file, the shared secrets directory, its service
+ * definition and, when the binary is about to be replaced, the binary to a
+ * .bak copy. A path that does not exist leaves no .bak, so restore never
+ * brings back an older backup.
+ */
+async function backUpInstallation(
+  component: Component,
+  includesBinary: boolean,
   host: Host,
   progress: Progress,
-): Promise<string | null> {
-  const remoteTmp = `/tmp/xinity-local-${Date.now()}.tar.gz`;
-  progress.update("Uploading pre-built artifact…");
-  try {
-    return await host.uploadFile(localPath, remoteTmp);
-  } catch (err) {
-    progress.fail("Upload", (err as Error).message);
-    return null;
+): Promise<Backup> {
+  const manager = serviceManagerOf(host);
+  const definition = manager.definitionPath(component);
+  // launchd loads every file in its directory, so the definition's copy lives with the config.
+  const copies = [
+    ...[`${ENV_DIR}/${component}.env`, SECRETS_DIR, ...(includesBinary ? [binaryPath(component)] : [])]
+      .map((path) => ({ path, backup: `${path}.bak` })),
+    { path: definition, backup: `${ENV_DIR}/${basename(definition)}.bak` },
+  ];
+  const result = await host.withElevation(
+    copies.map(({ path, backup }) => `rm -rf ${backup} && if [ -e ${path} ]; then cp -a ${path} ${backup}; fi`).join("\n"),
+    `Back up ${component}`,
+  );
+  if (result.success) {
+    progress.update(`Previous ${includesBinary ? "binary and configuration" : "configuration"} saved to .bak`);
+  }
+  return {
+    includesBinary,
+    restore: async () => {
+      const result = await host.withElevation(
+        [
+          ...copies.map(({ path, backup }) => `if [ -e ${backup} ]; then rm -rf ${path} && cp -a ${backup} ${path}; fi`),
+          manager.afterDefinitionWrite(component),
+        ].join("\n"),
+        `Restore ${component}`,
+      );
+      return result.success;
+    },
+  };
+}
+
+async function hardResetService(component: Component, host: Host, progress: Progress): Promise<void> {
+  const manager = serviceManagerOf(host);
+  const unit = manager.serviceName(component);
+  await stopService(component, host);
+  progress.update(`Cleaning state for ${unit}…`);
+  const result = await host.withElevation(manager.resetStateCommand(component), `Clean state for ${unit}`);
+  if (result.success) {
+    progress.update(`State cleaned for ${unit}`);
+  } else {
+    progress.warn("Hard reset", `Failed to clean state: ${result.output}`);
   }
 }
 
-function printServiceFailureDiagnostics(unit: string): void {
-  log.warn(yellow("Service failed to start. Diagnostic commands:"));
-  log.info(`  ${cyan(`systemctl status ${unit}`)}`);
-  log.info(`  ${cyan(`journalctl -u ${unit} -e --no-pager`)}`);
-}
-
-/** Move the current binary aside to <path>.bak before installing the new one. */
-async function backupCurrentBinary(component: Component, host: Host, progress: Progress): Promise<void> {
-  const binPath = `${BIN_DIR}/${binaryBaseName(component)}`;
-  const result = await host.withElevation(
-    `[ -f ${binPath} ] && mv -f ${binPath} ${binPath}.bak || true`,
-    `Back up ${component} binary`,
-  );
-  if (result.success) progress.update(`Previous binary saved to ${binPath}.bak`);
-}
-
-/** Copy the current env file and secrets aside to .bak before reconfiguring. */
-async function backupCurrentConfig(component: Component, host: Host, progress: Progress): Promise<void> {
-  const envPath = `${ENV_DIR}/${component}.env`;
-  const result = await host.withElevation(
-    [
-      `[ -f ${envPath} ] && cp -p ${envPath} ${envPath}.bak || true`,
-      `[ -d ${SECRETS_DIR} ] && cp -ap ${SECRETS_DIR} ${SECRETS_DIR}.bak 2>/dev/null || true`,
-    ].join(" && "),
-    `Back up ${component} configuration`,
-  );
-  if (result.success) progress.update(`Previous configuration saved to ${envPath}.bak`);
-}
-
 async function bringServiceUp(component: Component, host: Host, progress: Progress): Promise<boolean> {
-  return (await isUnitActiveOn(host, unitName(component)))
+  return (await isServiceActiveOn(host, component))
     ? runSteps(restartService(component, host), progress)
     : runSteps(startService(component, host), progress);
 }
 
-/** Restore the .bak binary and configuration, then bring the service back up. */
-async function performRollback(component: Component, host: Host, progress: Progress, restoreBinary = true): Promise<void> {
-  const binPath = `${BIN_DIR}/${binaryBaseName(component)}`;
-  const envPath = `${ENV_DIR}/${component}.env`;
-  const unit = unitName(component);
-
-  info("Rollback", restoreBinary ? "Restoring previous version…" : "Restoring previous configuration…");
-  if (restoreBinary) {
-    await host.withElevation(
-      `[ -f ${binPath}.bak ] && cp -p ${binPath}.bak ${binPath} && chmod +x ${binPath} || true`,
-      `Restore ${component} binary`,
-    );
-  }
-  await host.withElevation(
-    [
-      `[ -f ${envPath}.bak ] && cp -p ${envPath}.bak ${envPath} || true`,
-      `[ -d ${SECRETS_DIR}.bak ] && cp -ap ${SECRETS_DIR}.bak/. ${SECRETS_DIR}/ 2>/dev/null || true`,
-    ].join(" && "),
-    `Restore ${component} configuration`,
-  );
-  pass("Rollback", restoreBinary ? "Previous binary and configuration restored" : "Previous configuration restored");
-
-  if (await bringServiceUp(component, host, progress)) {
-    pass("Rollback", restoreBinary ? `${unit} is back on the previous version` : `${unit} restarted with previous configuration`);
-  } else {
-    warn("Rollback", "Service did not restart after rollback. Manual intervention may be needed");
-    log.info(`  ${cyan(`systemctl start ${unit}`)}`);
-  }
-}
-
 /**
- * Write env config and systemd unit, then bring the service up. On failure
- * the outcome follows the failure policy: roll back to the .bak backups
- * (updates only) or keep the broken state for manual diagnosis.
+ * Write env config and the service definition, then bring the service up. A service
+ * that does not start is rolled back when there is a backup, otherwise
+ * disabled and left in place for manual diagnosis.
  * Returns accumulated non-fatal errors.
  */
 async function applyConfigAndStart(
   component: Component,
   env: EnvBundle,
   removeSecretKeys: string[],
+  backup: Backup | null,
   host: Host,
-  isUpdate: boolean,
   progress: Progress,
-  binaryChanged = true,
 ): Promise<string[]> {
   const errors: string[] = [];
-  const unit = unitName(component);
+  const manager = serviceManagerOf(host);
+  const unit = manager.serviceName(component);
+  const definitionLabel = manager.definitionKind[0]!.toUpperCase() + manager.definitionKind.slice(1);
 
   progress.update("Writing configuration…");
   const configResult = await writeEnvConfig(component, env.config, env.secrets, host, removeSecretKeys);
@@ -389,16 +344,16 @@ async function applyConfigAndStart(
   }
 
   if (component === "daemon") {
-    await checkDriverTools(env.config, env.secrets, host, progress);
+    await DRIVER_CHECKS[host.os](env.config, env.secrets, host, progress);
   }
 
   const secretKeys = Object.keys(env.secrets);
-  const unitResult = await writeSystemdUnit(component, secretKeys, host);
-  if (unitResult.success) {
-    progress.update("Systemd unit installed");
+  const definitionResult = await writeServiceDefinition(component, { config: env.config, secretKeys }, host);
+  if (definitionResult.success) {
+    progress.update(`${definitionLabel} installed`);
   } else {
-    progress.fail("Systemd", unitResult.error || "failed to install unit");
-    errors.push("Systemd unit not installed (may need manual setup)");
+    progress.fail(definitionLabel, definitionResult.error || `failed to install the ${manager.definitionKind}`);
+    errors.push(`${definitionLabel} not installed (may need manual setup)`);
   }
 
   if (await bringServiceUp(component, host, progress)) return errors;
@@ -406,33 +361,29 @@ async function applyConfigAndStart(
   if (!progress.hasFailed()) {
     progress.fail("Service", `${unit} did not start successfully`);
   }
-  printServiceFailureDiagnostics(unit);
+  progress.update(`Diagnose with ${manager.diagnoseCommands(component).map((command) => cyan(command)).join(" and ")}`);
 
-  if (isUpdate) {
-    await performRollback(component, host, progress, binaryChanged);
-    errors.push(binaryChanged
-      ? "Service failed to start; rolled back to the previous version"
-      : "Service failed to start; rolled back to the previous configuration");
-    return errors;
+  if (backup) {
+    const previous = backup.includesBinary ? "previous version" : "previous configuration";
+    progress.update(`Restoring the ${previous}…`);
+    if (await backup.restore()) {
+      if (await bringServiceUp(component, host, progress)) {
+        progress.update(`${unit} is back on the ${previous}`);
+        errors.push(`Service failed to start; rolled back to the ${previous}`);
+      } else {
+        progress.warn("Rollback", `${unit} did not restart after restoring the ${previous}`, `  ${cyan(manager.startCommand(component))}`);
+        errors.push(`Service failed to start; restored the ${previous}, but it did not restart either`);
+      }
+      return errors;
+    }
+    progress.fail("Rollback", `Could not restore the ${previous}`);
+    errors.push(`Service failed to start, and restoring the ${previous} failed too`);
   }
 
-  if (!isUpdate) {
-    // Disable the broken unit so it doesn't start on boot.
-    await host.withElevation(
-      `systemctl disable --now ${unit} 2>/dev/null; systemctl reset-failed ${unit} 2>/dev/null`,
-      `Disable ${unit}`,
-    );
-  }
+  // Disable the broken service so it does not start on boot.
+  await host.withElevation(`${manager.disableCommand(component)} 2>/dev/null`, `Disable ${unit}`);
   errors.push("Service did not start successfully");
   return errors;
-}
-
-function actionSummary(action: ComponentAction, versionString: string): string {
-  switch (action.kind) {
-    case "install": return `${action.component} ${versionString} installed, service active`;
-    case "update": return `${action.component} updated to ${versionString}, service active`;
-    default: return `${action.component} reconfigured, service restarted`;
-  }
 }
 
 /** Execute one reviewed component action from the plan. */
@@ -450,100 +401,63 @@ export async function applyComponentAction(
     return { success: true, version: action.toVersion, errors: [] };
   }
 
-  const isUpdate = action.kind !== "install";
-  let versionString = action.toVersion;
+  const behaviour = KIND_BEHAVIOUR[action.kind];
   const progress = externalProgress ?? createProgress(`${component}: preparing…`);
 
   try {
-    if (isUpdate) {
-      await backupCurrentConfig(component, host, progress);
+    let artifact: Artifact | null = null;
+    if (behaviour.replacesBinary) {
+      const obtained = await obtainArtifact(action, host, progress);
+      if ("error" in obtained) return { success: false, version: action.toVersion, errors: [obtained.error] };
+      artifact = obtained;
     }
+    const version = artifact?.version ?? action.toVersion;
 
-    if (action.kind !== "reconfigure") {
-      if (isUpdate) {
-        await backupCurrentBinary(component, host, progress);
+    const backup = behaviour.backsUp ? await backUpInstallation(component, behaviour.replacesBinary, host, progress) : null;
 
-        if (action.hardReset) {
-          await stopService(component, host);
-          const unit = unitName(component);
-          progress.update(`Cleaning state for ${unit}…`);
-          const result = await host.withElevation(
-            `systemctl clean --what=state ${unit}`,
-            `Clean state for ${unit}`,
-          );
-          if (result.success) {
-            progress.update(`State cleaned for ${unit}`);
-          } else {
-            progress.warn("Hard reset", `Failed to clean state: ${result.output}`);
-          }
+    if (artifact) {
+      const hardReset = backup !== null && action.hardReset;
+      if (hardReset) {
+        await hardResetService(component, host, progress);
+      }
+
+      if (!(await runSteps(installBinary(component, artifact.archivePath, host), progress))) {
+        const errors = ["Installation failed or skipped"];
+        if (backup && !(await backup.restore())) {
+          const previous = backup.includesBinary ? "previous version" : "previous configuration";
+          progress.fail("Rollback", `Could not restore the ${previous}`);
+          errors.push(`Restoring the ${previous} failed`);
         }
+        if (hardReset && action.serviceRunning) {
+          await runSteps(startService(component, host), progress);
+        }
+        return { success: false, version, errors };
       }
-
-      let archivePath: string;
-      if (action.localArchivePath) {
-        const uploaded = await uploadPrebuiltArtifact(action.localArchivePath, host, progress);
-        if (!uploaded) return { success: false, version: versionString, errors: ["Upload failed"] };
-        archivePath = uploaded;
-      } else if (action.localRepoPath) {
-        const built = await buildAndUploadLocalArtifact(component, action.localRepoPath, host, progress);
-        if (!built) return { success: false, version: versionString, errors: ["Local build failed"] };
-        archivePath = built.archivePath;
-        versionString = built.version;
-      } else {
-        const downloaded = await runSteps(downloadAndVerifyOnHost(action.release!, action.assetName!, host), progress);
-        if (!downloaded) return { success: false, version: versionString, errors: ["Download failed"] };
-        archivePath = downloaded;
-      }
-
-      const installed = await runSteps(installBinary(component, archivePath, host), progress);
-      if (!installed) return { success: false, version: versionString, errors: ["Installation failed or skipped"] };
     }
 
-    const binaryChanged = action.kind !== "reconfigure";
-    const errors = await applyConfigAndStart(component, action.env, action.secretFiles.remove, host, isUpdate, progress, binaryChanged);
+    const errors = await applyConfigAndStart(component, action.env, action.secretFiles.remove, backup, host, progress);
+    const started = errors.length === 0;
 
-    const success = errors.length === 0;
-
-    if (action.kind !== "reconfigure") {
-      const binaryPath = `${BIN_DIR}/${binaryBaseName(component)}`;
-      const binaryChecksum = (await host.computeSha256(binaryPath)) ?? undefined;
-      await updateManifestEntry(component, {
-        version: success ? versionString : (action.installedVersion ?? versionString),
+    if (artifact) {
+      const recorded = await updateManifestEntry(component, {
+        version: started ? version : (action.installedVersion ?? version),
         installedAt: new Date().toISOString(),
-        binaryPath,
-        unitName: unitName(component),
-        binaryChecksum,
+        binaryPath: binaryPath(component),
+        unitName: serviceManagerOf(host).serviceName(component),
+        binaryChecksum: (await host.computeSha256(binaryPath(component))) ?? undefined,
       }, host);
+      if (!recorded) {
+        const msg = manifestWriteFailure(host);
+        progress.fail("Manifest", msg);
+        errors.push(msg);
+      }
     }
+    const success = errors.length === 0;
     if (success) {
-      progress.done(actionSummary(action, versionString));
+      progress.done(behaviour.summary(component, version));
     }
-    return { success, version: versionString, errors };
+    return { success, version, errors };
   } finally {
     progress.ensureSettled();
   }
-}
-
-/** Show onboarding hints after a dashboard install. */
-export async function showDashboardHints(host: Host): Promise<void> {
-  const dashContent = await host.readFile(`${ENV_DIR}/dashboard.env`);
-  const origin = dashContent ? parseEnvString(dashContent).ORIGIN : undefined;
-
-  const lines: string[] = [];
-  if (origin) {
-    lines.push(`Dashboard:  ${cyan(origin)}`);
-    lines.push("");
-    lines.push(bold("Next steps:"));
-    lines.push(`  1. Connect the CLI to your dashboard:`);
-    lines.push(`     ${cyan(`xinity configure dashboardUrl ${origin}`)}`);
-    lines.push(`  2. Create your admin account from the CLI:`);
-    lines.push(`     ${cyan("xinity act onboarding.cli")}`);
-    lines.push(`     Or open ${cyan(origin)} in a browser to sign up there.`);
-  } else {
-    lines.push(bold("Next steps:"));
-    lines.push(`  1. Create your admin account via the dashboard UI`);
-    lines.push(`     Or from the CLI: ${cyan("xinity act onboarding.cli")}`);
-  }
-
-  note(lines.join("\n"), "Dashboard installed");
 }

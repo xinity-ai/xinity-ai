@@ -83,6 +83,7 @@ export function fieldRefs(config: AnyConfig): unknown {
       node[segment] ??= {};
       node = node[segment] as Record<string, unknown>;
     }
+    // codeql[js/prototype-polluting-assignment] Path segments come from config declarations in code, not from input.
     node[entry.path[entry.path.length - 1]!] = refFor(entry);
   }
   return root;

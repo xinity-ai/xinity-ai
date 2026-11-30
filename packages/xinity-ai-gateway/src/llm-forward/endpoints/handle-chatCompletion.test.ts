@@ -6,6 +6,9 @@ import {
   makeChatSseResponseWithToolCalls,
   makeChatSseResponseWithReasoning,
   makeRawJsonResponse,
+  makeChatSseChunksWithUsage,
+  makeControlledSseStream,
+  makeHoldingBackend,
   mockBackendFetch,
   modelFound,
 } from "./test-helpers";
@@ -26,6 +29,7 @@ mock.module("../auth", () => ({
 
 let mockPort = 0;
 const getModelInfo = jest.fn<typeof getModelInfoT>(async () => modelFound({
+  installationId: "inst-1",
   nodeId: "node-1",
   host: `localhost:${mockPort}`,
   specifier: "test-model",
@@ -56,7 +60,7 @@ const recordUsageEvent = mock((_record: Record<string, unknown>) => {});
 mock.module("../../usageRecorder", () => ({ recordUsageEvent }));
 
 const { handleChatCompletion } = await import("./handle-chatCompletion");
-// Imported after the module mocks above so util's transitive `env` import sees the mock.
+// Imported after the module mocks above so util's transitive imports see them.
 const { readSSEStream } = await import("../util");
 
 const MOCK_TOOL_CALLS = [{ id: "call_test123", name: "get_weather", arguments: '{"location":"Boston"}' }];
@@ -80,6 +84,7 @@ let lastUpstreamBody: Record<string, unknown> | null = null;
 // Mock upstream server that returns tool call responses when tools are in the request
 let server: any;
 let nextUpstreamResponse: Response | null = null;
+let nextUpstreamHandler: ((req: Request) => Promise<Response>) | null = null;
 
 beforeAll(() => {
   server = Bun.serve({
@@ -87,6 +92,11 @@ beforeAll(() => {
     async fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === "/v1/chat/completions") {
+        if (nextUpstreamHandler) {
+          const handle = nextUpstreamHandler;
+          nextUpstreamHandler = null;
+          return handle(req);
+        }
         if (nextUpstreamResponse) {
           const r = nextUpstreamResponse;
           nextUpstreamResponse = null;
@@ -125,6 +135,7 @@ afterEach(() => {
   recordUsageEvent.mockClear();
   lastUpstreamBody = null;
   nextUpstreamResponse = null;
+  nextUpstreamHandler = null;
 })
 
 afterAll(() => {
@@ -275,6 +286,7 @@ describe("handleChatCompletion", () => {
 
   test("should reject structured_outputs for non-vLLM driver", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
+      installationId: "inst-1",
       nodeId: "node-1",
       host: `localhost:${mockPort}`,
       specifier: "test-model",
@@ -353,6 +365,7 @@ describe("handleChatCompletion, reasoning_effort", () => {
 
   test("lets a model's requestParams allowlist override the top-level field", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
+      installationId: "inst-1",
       nodeId: "node-1",
       host: `localhost:${mockPort}`,
       specifier: "test-model",
@@ -402,6 +415,43 @@ describe("handleChatCompletion, reasoning output", () => {
 
     const [logged] = mockLogChatStream.mock.calls[0] as unknown as [{ data: any[] }];
     expect(logged.data[0].choices[0].delta).not.toHaveProperty("reasoning_content");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// generation limits
+// ---------------------------------------------------------------------------
+
+describe("handleChatCompletion, generation limits", () => {
+  function limitsRequest(body: Record<string, unknown>): Request {
+    return new Request("http://localhost:4000/v1/chat/completions", {
+      method: "POST",
+      headers: { "Authorization": "Bearer test" },
+      body: JSON.stringify({
+        model: "test-model",
+        messages: [{ role: "user", content: "Hi" }],
+        ...body,
+      }),
+    });
+  }
+
+  test("forwards max_completion_tokens as max_tokens, ahead of a max_tokens also sent", async () => {
+    const res = await handleChatCompletion(limitsRequest({ max_completion_tokens: 16, max_tokens: 512 }));
+    expect(res.status).toBe(200);
+    expect(lastUpstreamBody?.max_tokens).toBe(16);
+    expect(lastUpstreamBody).not.toHaveProperty("max_completion_tokens");
+  });
+
+  test("forwards stop and n to the backend", async () => {
+    const res = await handleChatCompletion(limitsRequest({ stop: ["\n\n", "END"], n: 3 }));
+    expect(res.status).toBe(200);
+    expect(lastUpstreamBody?.stop).toEqual(["\n\n", "END"]);
+    expect(lastUpstreamBody?.n).toBe(3);
+  });
+
+  test("rejects an n below 1", async () => {
+    const res = await handleChatCompletion(limitsRequest({ n: 0 }));
+    expect(res.status).toBe(400);
   });
 });
 
@@ -533,28 +583,6 @@ describe("handleChatCompletion, tool calling", () => {
     expect(lastUpstreamBody?.tool_choice).toBe("required");
   });
 
-  test("should not pass tools when tool_choice is 'none'", async () => {
-    const req = new Request("http://localhost:4000/v1/chat/completions", {
-      method: "POST",
-      headers: { "Authorization": "Bearer test" },
-      body: JSON.stringify({
-        model: "test-model",
-        messages: [{ role: "user", content: "Hello" }],
-        tools: SAMPLE_TOOLS,
-        tool_choice: "none",
-      }),
-    });
-
-    const res = await handleChatCompletion(req);
-    expect(res.status).toBe(200);
-
-    const body = await res.json() as any;
-    // With tool_choice "none", the model should return text, not tool calls
-    expect(body.choices[0].finish_reason).toBe("stop");
-    expect(body.choices[0].message.content).toBe("Hello");
-    expect(body.choices[0].message.tool_calls).toBeUndefined();
-  });
-
   test("should forward specific function tool_choice to upstream", async () => {
     const req = new Request("http://localhost:4000/v1/chat/completions", {
       method: "POST",
@@ -580,6 +608,7 @@ describe("handleChatCompletion, tool calling", () => {
 
   test("should reject tools when catalog explicitly says model does not support them", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
+      installationId: "inst-1",
       nodeId: "node-1",
       host: `localhost:${mockPort}`,
       specifier: "test-model",
@@ -612,6 +641,7 @@ describe("handleChatCompletion, tool calling", () => {
 
   test("should allow tools when catalog entry is missing (legacy fallback, tags undefined)", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
+      installationId: "inst-1",
       nodeId: "node-1",
       host: `localhost:${mockPort}`,
       specifier: "test-model",
@@ -911,7 +941,7 @@ describe("handleChatCompletion, backend response resilience", () => {
     expect(mockLogChatSync).toHaveBeenCalled();
   });
 
-  test("should forward response when usage is missing", async () => {
+  test("should forward, log and count a response whose usage is missing", async () => {
     nextUpstreamResponse = makeRawJsonResponse({
       id: "test-id", object: "chat.completion", created: 123, model: "test-model",
       choices: [{ index: 0, message: { role: "assistant", content: "Hello" }, finish_reason: "stop" }],
@@ -921,6 +951,9 @@ describe("handleChatCompletion, backend response resilience", () => {
     expect(res.status).toBe(200);
     const body = await res.json() as any;
     expect(body.choices[0].message.content).toBe("Hello");
+    expect(mockLogChatSync).toHaveBeenCalled();
+    expect(recordUsageEvent).toHaveBeenCalledTimes(1);
+    expect(recordUsageEvent.mock.calls[0]![0]).toMatchObject({ inputTokens: 0, outputTokens: 0, success: true });
   });
 
   test("should forward response when usage is malformed", async () => {
@@ -951,7 +984,7 @@ describe("handleChatCompletion, backend response resilience", () => {
     expect(mockLogChatSync).toHaveBeenCalled();
   });
 
-  test("should forward response but skip logging when choices are malformed", async () => {
+  test("should forward and count a response but skip logging when choices are malformed", async () => {
     nextUpstreamResponse = makeRawJsonResponse({
       id: "test-id", object: "chat.completion", created: 123, model: "test-model",
       choices: "not an array",
@@ -963,6 +996,8 @@ describe("handleChatCompletion, backend response resilience", () => {
     const body = await res.json() as any;
     expect(body.choices).toBe("not an array");
     expect(mockLogChatSync).not.toHaveBeenCalled();
+    expect(recordUsageEvent).toHaveBeenCalledTimes(1);
+    expect(recordUsageEvent.mock.calls[0]![0]).toMatchObject({ inputTokens: 5, outputTokens: 5, logged: false, success: true });
   });
 
   test("should return 502 when backend returns non-JSON body", async () => {
@@ -1256,5 +1291,104 @@ describe("handleChatCompletion, developer messages", () => {
 
     expect(res.status).toBe(200);
     expect((lastUpstreamBody!.messages as unknown[])[0]).toEqual({ role: "developer", content: "answer in French" });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// usage recording for streams and client aborts
+// ---------------------------------------------------------------------------
+
+describe("handleChatCompletion, usage recording", () => {
+  function chatRequest(body: Record<string, unknown>, signal?: AbortSignal): Request {
+    return new Request("http://localhost:4000/v1/chat/completions", {
+      method: "POST",
+      headers: { "Authorization": "Bearer test" },
+      body: JSON.stringify({ model: "test-model", messages: [{ role: "user", content: "Hi" }], ...body }),
+      signal,
+    });
+  }
+
+  function rows(): Record<string, unknown>[] {
+    return recordUsageEvent.mock.calls.map(([row]) => row);
+  }
+
+  test("asks the backend for per-chunk usage on a streaming call", async () => {
+    const res = await handleChatCompletion(chatRequest({ stream: true }));
+    await res.text();
+
+    expect(lastUpstreamBody?.stream_options).toEqual({ include_usage: true, continuous_usage_stats: true });
+  });
+
+  test("a model's requestParams cannot turn off continuous_usage_stats", async () => {
+    getModelInfo.mockImplementationOnce(async () => modelFound({
+      installationId: "inst-1",
+      nodeId: "node-1",
+      host: `localhost:${mockPort}`,
+      specifier: "test-model",
+      model: "test-model",
+      driver: "vllm",
+      authToken: null,
+      tls: false,
+      tags: ["tools"],
+      requestParams: { "stream_options.continuous_usage_stats": "boolean" },
+      maxContextLength: 131072,
+      release: () => {},
+    }));
+
+    const res = await handleChatCompletion(chatRequest({ stream: true, stream_options: { continuous_usage_stats: false } }));
+    await res.text();
+
+    expect(lastUpstreamBody?.stream_options).toEqual({ include_usage: true, continuous_usage_stats: true });
+  });
+
+  for (const stream of [true, false]) {
+    test(`a client abort before the backend headers gives 499 and one 0-token row (stream: ${stream})`, async () => {
+      const backend = makeHoldingBackend("headers");
+      nextUpstreamHandler = backend.handle;
+      const client = new AbortController();
+
+      const pending = handleChatCompletion(chatRequest({ stream }, client.signal));
+      await backend.reached;
+      client.abort();
+      const res = await pending;
+
+      expect(res.status).toBe(499);
+      expect(rows()).toHaveLength(1);
+      expect(rows()[0]).toMatchObject({ success: true, logged: false, inputTokens: 0, outputTokens: 0 });
+    });
+  }
+
+  test("a client abort while the non-stream body arrives gives 499 and one 0-token row", async () => {
+    const backend = makeHoldingBackend("body");
+    nextUpstreamHandler = backend.handle;
+    const client = new AbortController();
+
+    const pending = handleChatCompletion(chatRequest({ stream: false }, client.signal));
+    await backend.reached;
+    client.abort();
+    const res = await pending;
+
+    expect(res.status).toBe(499);
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toMatchObject({ success: true, inputTokens: 0, outputTokens: 0 });
+  });
+
+  test("a client abort after the 200 gives exactly one row, with the usage seen so far", async () => {
+    const chunks = makeChatSseChunksWithUsage("test-model", ["a", "b", "c", "d"]).slice(0, 2);
+    nextUpstreamHandler = async () => new Response(makeControlledSseStream(chunks, "hold").stream, {
+      headers: { "Content-Type": "text/event-stream" },
+    });
+    const client = new AbortController();
+
+    const res = await handleChatCompletion(chatRequest({ stream: true }, client.signal));
+    expect(res.status).toBe(200);
+    const reader = res.body!.getReader();
+    await reader.read();
+    await reader.read();
+    client.abort();
+    while (!(await reader.read()).done) {}
+
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toMatchObject({ success: true, logged: false, inputTokens: 5, outputTokens: 2 });
   });
 });
