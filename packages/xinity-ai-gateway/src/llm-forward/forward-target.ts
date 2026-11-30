@@ -7,6 +7,7 @@ import {
   type BackendSocket,
   type BackendSocketHandlers,
 } from "./backend-fetch";
+import { externalPostForm, externalPostJson, externalProvider } from "./external-fetch";
 
 /** An installation on one of our own nodes, reached through its daemon's inference proxy. */
 export type DaemonTarget = {
@@ -22,7 +23,17 @@ export type DaemonTarget = {
   tls: boolean;
 };
 
-export type ForwardTarget = DaemonTarget;
+/** An endpoint outside the cluster, reached with one of its deployment's credentials. */
+export type ExternalTarget = {
+  type: "external";
+  baseUrl: string;
+  /** Authentication for the upstream, carrying the credential's key. Never logged. */
+  headers: Record<string, string>;
+  credentialId: string;
+  credentialLabel: string;
+};
+
+export type ForwardTarget = DaemonTarget | ExternalTarget;
 
 /** What a usage event records about where a request was served. */
 export type UsageAttribution = { nodeId: string | null };
@@ -51,6 +62,17 @@ const FORWARD_TARGETS: { [K in ForwardTarget["type"]]: TargetHandlers<Extract<Fo
       signed: target.authToken !== null,
     }),
     attribution: (target) => ({ nodeId: target.nodeId }),
+  },
+  external: {
+    postJson: externalPostJson,
+    postForm: externalPostForm,
+    socket: () => {
+      throw new Error("External targets have no realtime socket");
+    },
+    provider: externalProvider,
+    acceptsStructuredOutputs: () => false,
+    logFields: (target) => ({ origin: new URL(target.baseUrl).origin, credential: target.credentialLabel }),
+    attribution: () => ({ nodeId: null }),
   },
 };
 

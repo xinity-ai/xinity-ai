@@ -3,6 +3,7 @@ import { drizzle, deploymentT } from "common-db";
 import { cache } from "../cache";
 import type { LegacyModel, Model } from "common-env/model-catalog";
 import type { ModelInfo, ModelLookup } from "./model-data";
+import type { DaemonTarget } from "./forward-target";
 
 const db = drizzle.mock();
 const queryQueue: Record<string, unknown>[][] = [];
@@ -97,9 +98,13 @@ function installationResult(r: { host: string; nodePort: number; modelPort: numb
 
 const noop = () => {};
 
-function infoOf(lookup: ModelLookup): ModelInfo | undefined {
+function infoOf(lookup: ModelLookup): (ModelInfo & { target: DaemonTarget }) | undefined {
   expect(lookup.status).toBe("found");
-  return lookup.status === "found" ? lookup.info : undefined;
+  if (lookup.status !== "found") {
+    return undefined;
+  }
+  expect(lookup.info.target.type).toBe("daemon");
+  return lookup.info as ModelInfo & { target: DaemonTarget };
 }
 
 let mockCacheGet: ReturnType<typeof spyOn>;
