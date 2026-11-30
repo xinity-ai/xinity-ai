@@ -2,8 +2,8 @@ import type { Logger } from "common-log";
 import { recordBackendError } from "../metrics";
 import { BLOCKED_REQUEST_PARAM_PREFIXES } from "common-env/model-catalog";
 import { isMediaPartInvalid, isMediaTooLarge, isMediaTypeUnsupported } from "../media-store";
-import type { ModelLookupFailure } from "./model-data";
-import { targetLogFields, type ForwardTarget } from "./forward-target";
+import type { FailedLookup, ModelLookupFailure } from "./model-data";
+import { capabilitiesKnown, targetLogFields, type ForwardTarget } from "./forward-target";
 
 export { toModelMessages } from "./message-convert";
 export { recordUsage, recordFailedRequest, logChatUsage } from "./usage";
@@ -367,15 +367,19 @@ export function errorResponse(message: string, statusCode = 500, headers?: Recor
   });
 }
 
-const MODEL_LOOKUP_FAILURES: Record<ModelLookupFailure, { message: string; statusCode: number; headers?: Record<string, string> }> = {
+type LookupFailureResponse<F extends FailedLookup> = { message: string; statusCode: number; headers?: (failure: F) => Record<string, string> };
+
+const MODEL_LOOKUP_FAILURES: { [S in ModelLookupFailure]: LookupFailureResponse<Extract<FailedLookup, { status: S }>> } = {
   unknown: { message: "Model not found", statusCode: 404 },
   unavailable: { message: "Model has no ready inference node", statusCode: 503 },
-  busy: { message: "Model is at capacity, please retry", statusCode: 503, headers: { "Retry-After": "1" } },
+  busy: { message: "Model is at capacity, please retry", statusCode: 503, headers: () => ({ "Retry-After": "1" }) },
+  blocked: { message: "Model is not available: the instance's egress policy does not allow its endpoint", statusCode: 403 },
+  cooling: { message: "The model's upstream is rate limited, please retry", statusCode: 429, headers: (failure) => ({ "Retry-After": String(failure.retryAfterSeconds) }) },
 };
 
-export function modelLookupFailureResponse(failure: ModelLookupFailure): Response {
-  const { message, statusCode, headers } = MODEL_LOOKUP_FAILURES[failure];
-  return errorResponse(message, statusCode, headers);
+export function modelLookupFailureResponse(failure: FailedLookup): Response {
+  const { message, statusCode, headers } = MODEL_LOOKUP_FAILURES[failure.status] as LookupFailureResponse<FailedLookup>;
+  return errorResponse(message, statusCode, headers?.(failure));
 }
 
 function mapBackendStatusToClient(backendStatus: number): number {
@@ -521,10 +525,10 @@ export function handleEndpointError(
 }
 
 export function validateModelType(
-  modelInfo: { type?: string },
+  modelInfo: { type?: string; target: ForwardTarget },
   expectedTypes: string[],
 ): Response | null {
-  if (modelInfo.type && !expectedTypes.includes(modelInfo.type)) {
+  if (capabilitiesKnown(modelInfo.target) && modelInfo.type && !expectedTypes.includes(modelInfo.type)) {
     return errorResponse(
       `Model type "${modelInfo.type}" is not supported for this endpoint. Expected: ${expectedTypes.join(", ")}`,
       400,

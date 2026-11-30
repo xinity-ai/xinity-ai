@@ -1,0 +1,120 @@
+import { sql, deploymentExternalT, deploymentExternalCredentialT } from "common-db";
+import {
+  createSecretKeyring,
+  egressAllowed,
+  type CredentialAuth,
+  type ExternalConnection,
+  type ExternalModelMetadata,
+  type SecretKeyring,
+} from "common-env";
+import { getDB } from "../db";
+import { config } from "../config";
+import { rootLogger } from "../logger";
+import type { ModelLookup } from "./model-data";
+import { coolingUntil } from "./credential-cooldown";
+
+const log = rootLogger.child({ name: "external-deployment" });
+
+type SealedCredential = { id: string; label: string; sealedKey: string; auth: CredentialAuth };
+
+// Cached between requests, so keys stay sealed in it and are opened per request.
+export type ExternalPayload = {
+  id: string;
+  connection: ExternalConnection;
+  model: string;
+  metadata: ExternalModelMetadata;
+  credentials: SealedCredential[];
+};
+
+const CREDENTIAL_HEADERS: Record<CredentialAuth["type"], (key: string) => Record<string, string>> = {
+  bearer: (key) => ({ authorization: `Bearer ${key}` }),
+};
+
+let keyring: SecretKeyring | undefined;
+
+function secretKeyring(): SecretKeyring {
+  keyring ??= createSecretKeyring({ current: config.secretKey, previous: config.previousSecretKey });
+  return keyring;
+}
+
+const nextCredential = new Map<string, number>();
+
+export async function loadExternalRow(id: string): Promise<ExternalPayload | undefined> {
+  const [row] = await getDB()
+    .select({
+      id: deploymentExternalT.id,
+      connection: deploymentExternalT.connection,
+      model: deploymentExternalT.model,
+      metadata: deploymentExternalT.metadata,
+    })
+    .from(deploymentExternalT)
+    .where(sql`${deploymentExternalT.id} = ${id}`)
+    .limit(1);
+  if (!row) {
+    return undefined;
+  }
+  const credentials = await getDB()
+    .select({
+      id: deploymentExternalCredentialT.id,
+      label: deploymentExternalCredentialT.label,
+      sealedKey: deploymentExternalCredentialT.sealedKey,
+      auth: deploymentExternalCredentialT.auth,
+    })
+    .from(deploymentExternalCredentialT)
+    .where(sql`${deploymentExternalCredentialT.externalId} = ${id}`)
+    .orderBy(deploymentExternalCredentialT.createdAt);
+  return { ...row, credentials };
+}
+
+function openKey(payload: ExternalPayload, credential: SealedCredential): string | undefined {
+  try {
+    return secretKeyring().open(credential.sealedKey, credential.id);
+  } catch (err) {
+    log.error({ err, externalId: payload.id, credential: credential.label }, "Skipping a credential whose key cannot be opened");
+    return undefined;
+  }
+}
+
+export async function resolveExternal(payload: ExternalPayload): Promise<ModelLookup> {
+  const policy = { mode: config.egress.mode(), allowedOrigins: config.egress.allowedOrigins() };
+  if (!egressAllowed(policy, payload.connection.baseUrl)) {
+    return { status: "blocked" };
+  }
+
+  const cooling = await coolingUntil(payload.credentials.map((credential) => credential.id));
+  const start = nextCredential.get(payload.id) ?? 0;
+  for (let offset = 0; offset < payload.credentials.length; offset++) {
+    const index = (start + offset) % payload.credentials.length;
+    const credential = payload.credentials[index]!;
+    if (cooling.has(credential.id)) {
+      continue;
+    }
+    const key = openKey(payload, credential);
+    if (key === undefined) {
+      continue;
+    }
+    nextCredential.set(payload.id, index + 1);
+    return {
+      status: "found",
+      info: {
+        target: {
+          type: "external",
+          baseUrl: payload.connection.baseUrl,
+          headers: CREDENTIAL_HEADERS[credential.auth.type](key),
+          credentialId: credential.id,
+          credentialLabel: credential.label,
+        },
+        specifier: payload.model,
+        model: payload.model,
+        type: payload.metadata.modelType,
+        maxContextLength: payload.metadata.maxContextLength,
+        release: () => {},
+      },
+    };
+  }
+  if (cooling.size > 0) {
+    const soonest = Math.min(...cooling.values());
+    return { status: "cooling", retryAfterSeconds: Math.max(1, Math.ceil((soonest - Date.now()) / 1000)) };
+  }
+  return { status: "unavailable" };
+}

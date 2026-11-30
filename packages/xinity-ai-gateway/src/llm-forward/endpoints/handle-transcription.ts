@@ -278,7 +278,7 @@ export async function handleTranscription(req: Request): Promise<Response> {
 
     const lookup = await getModelInfo(auth.orgId, originalModel);
     if (lookup.status !== "found") {
-      return modelLookupFailureResponse(lookup.status);
+      return modelLookupFailureResponse(lookup);
     }
     const modelInfo = lookup.info;
     releaseCallbacks.set(req, modelInfo.release);

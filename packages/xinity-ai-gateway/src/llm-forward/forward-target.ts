@@ -7,7 +7,7 @@ import {
   type BackendSocket,
   type BackendSocketHandlers,
 } from "./backend-fetch";
-import { externalPostForm, externalPostJson, externalProvider } from "./external-fetch";
+import { externalPostForm, externalPostJson, externalProvider, externalSocket } from "./external-fetch";
 
 /** An installation on one of our own nodes, reached through its daemon's inference proxy. */
 export type DaemonTarget = {
@@ -36,7 +36,7 @@ export type ExternalTarget = {
 export type ForwardTarget = DaemonTarget | ExternalTarget;
 
 /** What a usage event records about where a request was served. */
-export type UsageAttribution = { nodeId: string | null };
+export type UsageAttribution = { nodeId: string | null; credentialId: string | null };
 
 type TargetHandlers<T extends ForwardTarget> = {
   postJson: (target: T, path: string, body: unknown, signal: AbortSignal) => Promise<Response>;
@@ -44,6 +44,8 @@ type TargetHandlers<T extends ForwardTarget> = {
   socket: (target: T, path: string, handlers: BackendSocketHandlers) => BackendSocket;
   provider: (target: T) => OpenAICompatibleProvider;
   acceptsStructuredOutputs: (target: T) => boolean;
+  /** Whether the catalog knows what the model can do. Unknown capabilities are never refused, the upstream answers. */
+  capabilitiesKnown: boolean;
   logFields: (target: T) => Record<string, unknown>;
   attribution: (target: T) => UsageAttribution;
 };
@@ -55,24 +57,24 @@ const FORWARD_TARGETS: { [K in ForwardTarget["type"]]: TargetHandlers<Extract<Fo
     socket: backendSocket,
     provider: nodeProvider,
     acceptsStructuredOutputs: (target) => target.driver === "vllm",
+    capabilitiesKnown: true,
     logFields: (target) => ({
       nodeId: target.nodeId,
       host: target.host,
       installationId: target.installationId,
       signed: target.authToken !== null,
     }),
-    attribution: (target) => ({ nodeId: target.nodeId }),
+    attribution: (target) => ({ nodeId: target.nodeId, credentialId: null }),
   },
   external: {
     postJson: externalPostJson,
     postForm: externalPostForm,
-    socket: () => {
-      throw new Error("External targets have no realtime socket");
-    },
+    socket: externalSocket,
     provider: externalProvider,
-    acceptsStructuredOutputs: () => false,
+    acceptsStructuredOutputs: () => true,
+    capabilitiesKnown: false,
     logFields: (target) => ({ origin: new URL(target.baseUrl).origin, credential: target.credentialLabel }),
-    attribution: () => ({ nodeId: null }),
+    attribution: (target) => ({ nodeId: null, credentialId: target.credentialId }),
   },
 };
 
@@ -103,11 +105,15 @@ export function acceptsStructuredOutputs(target: ForwardTarget): boolean {
   return handlersOf(target).acceptsStructuredOutputs(target);
 }
 
+export function capabilitiesKnown(target: ForwardTarget): boolean {
+  return handlersOf(target).capabilitiesKnown;
+}
+
 /** Where a request was sent, so a failure log can be traced to it. */
 export function targetLogFields(target: ForwardTarget): Record<string, unknown> {
   return handlersOf(target).logFields(target);
 }
 
 export function usageAttribution(target: ForwardTarget | undefined): UsageAttribution {
-  return target ? handlersOf(target).attribution(target) : { nodeId: null };
+  return target ? handlersOf(target).attribution(target) : { nodeId: null, credentialId: null };
 }

@@ -36,7 +36,7 @@ export type ProviderKind = ExternalConnection["kind"];
 export const PROVIDER_KINDS: Record<ProviderKind, { label: string; operations: readonly ProviderOperation[] }> = {
   "openai-compatible": {
     label: "OpenAI compatible",
-    operations: ["chatCompletions", "completions", "responses", "embeddings", "rerank", "transcription"],
+    operations: PROVIDER_OPERATIONS,
   },
 };
 

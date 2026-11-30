@@ -305,6 +305,39 @@ describe("handleChatCompletion", () => {
     const body = await res.json() as any;
     expect(body.error?.message).toContain("structured_outputs");
   });
+
+  test("forwards tools and structured_outputs to an external endpoint, whose capabilities are unknown", async () => {
+    getModelInfo.mockImplementationOnce(async () => modelFound({
+      target: {
+        type: "external",
+        baseUrl: `http://localhost:${mockPort}/v1`,
+        headers: { authorization: "Bearer sk-test" },
+        credentialId: "cred-1",
+        credentialLabel: "team-a",
+      },
+      specifier: "upstream-model",
+      model: "upstream-model",
+      type: "chat",
+      maxContextLength: 131072,
+      release: () => {},
+    }));
+
+    const req = new Request("http://localhost:4000/v1/chat/completions", {
+      method: "POST",
+      headers: { "Authorization": "Bearer test" },
+      body: JSON.stringify({
+        model: "test-model",
+        messages: [{ role: "user", content: "Hi" }],
+        tools: [{ type: "function", function: { name: "lookup", parameters: { type: "object" } } }],
+        structured_outputs: { regex: "\\d+" },
+      })
+    });
+
+    const res = await handleChatCompletion(req);
+    expect(res.status).toBe(200);
+    expect(lastUpstreamBody?.structured_outputs).toEqual({ regex: "\\d+" });
+    expect(lastUpstreamBody?.tools).toHaveLength(1);
+  });
 });
 
 // ---------------------------------------------------------------------------

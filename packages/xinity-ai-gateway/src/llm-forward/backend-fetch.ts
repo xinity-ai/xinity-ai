@@ -33,14 +33,18 @@ export type BackendSocketHandlers = {
 
 export type BackendSocket = { send: (data: string) => void; close: () => void };
 
-/** Open a WebSocket to a daemon inference proxy. Frames sent before it connects are queued. */
+/** Open a WebSocket to a daemon inference proxy. */
 export function backendSocket(target: BackendTarget, path: string, handlers: BackendSocketHandlers): BackendSocket {
   const url = new URL(backendUrl(target.host, target.installationId, path, target.tls));
   url.protocol = target.tls ? "wss:" : "ws:";
   const headers = target.authToken
     ? { authorization: signRequest(target.authToken, { method: "GET", path: `${url.pathname}${url.search}` }) }
     : undefined;
-  const socket = new WebSocket(url, { headers, ...(tlsOptions ? { tls: tlsOptions } : {}) });
+  return queuedSocket(new WebSocket(url, { headers, ...(tlsOptions ? { tls: tlsOptions } : {}) }), handlers);
+}
+
+/** Frames sent before the socket connects are queued. */
+export function queuedSocket(socket: WebSocket, handlers: BackendSocketHandlers): BackendSocket {
   const pending: string[] = [];
 
   socket.addEventListener("open", () => {

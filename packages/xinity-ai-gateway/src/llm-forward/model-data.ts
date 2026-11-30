@@ -31,9 +31,12 @@ export type ModelLookup =
   | { status: "found"; info: ModelInfo }
   | { status: "unknown" }
   | { status: "unavailable" }
-  | { status: "busy" };
+  | { status: "busy" }
+  | { status: "blocked" }
+  | { status: "cooling"; retryAfterSeconds: number };
 
-export type ModelLookupFailure = Exclude<ModelLookup["status"], "found">;
+export type FailedLookup = Exclude<ModelLookup, { status: "found" }>;
+export type ModelLookupFailure = FailedLookup["status"];
 
 const DEPLOYMENT_CACHE_PREFIX = "gateway:deployment-entry:";
 

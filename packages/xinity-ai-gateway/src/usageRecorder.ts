@@ -17,6 +17,8 @@ type UsageRecord = {
   logged: boolean;
   /** Node that served the request; null when none was selected. */
   nodeId: string | null;
+  /** External credential that served the request. Null for requests served by the cluster. */
+  credentialId: string | null;
   success: boolean;
   modelType: ModelType | null;
 };

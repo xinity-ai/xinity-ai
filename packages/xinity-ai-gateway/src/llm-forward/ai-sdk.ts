@@ -120,7 +120,7 @@ export async function resolveModel(
   const prefixHashes = computePrefixHashes(baseModelName, body);
   const lookup = await getModelInfo(auth.orgId, baseModelName, prefixHashes.length > 0 ? prefixHashes : undefined);
   if (lookup.status !== "found") {
-    return modelLookupFailureResponse(lookup.status);
+    return modelLookupFailureResponse(lookup);
   }
   const modelInfo = lookup.info;
 

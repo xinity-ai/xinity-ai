@@ -309,6 +309,7 @@ export function mockBackendFetch(): void {
         signal,
       }),
     backendSocket: () => ({ send: () => {}, close: () => {} }),
+    queuedSocket: () => ({ send: () => {}, close: () => {} }),
     createIdleTimeout: () => ({ signal: new AbortController().signal, reset: () => {}, clear: () => {} }),
     nodeProvider: (target: { host: string; driver: string }) =>
       createOpenAICompatible({ name: target.driver, baseURL: `http://${target.host}/v1`, includeUsage: true }),

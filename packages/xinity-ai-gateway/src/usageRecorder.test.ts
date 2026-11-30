@@ -28,6 +28,7 @@ function sampleRecord(index: number) {
     duration: 100 + index,
     logged: true,
     nodeId: `node-${index}`,
+    credentialId: null,
     success: true,
     modelType: "chat" as const,
   };
