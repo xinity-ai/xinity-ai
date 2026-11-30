@@ -1,0 +1,71 @@
+import { z } from "zod";
+import { ModelTypeEnum, type ModelType } from "./model-catalog/definitions/model-primitives";
+
+export const PROVIDER_OPERATIONS = [
+  "chatCompletions",
+  "completions",
+  "responses",
+  "realtime",
+  "embeddings",
+  "rerank",
+  "transcription",
+] as const;
+export type ProviderOperation = (typeof PROVIDER_OPERATIONS)[number];
+
+const OPERATIONS_OF_MODEL_TYPE: Record<ModelType, readonly ProviderOperation[]> = {
+  chat: ["chatCompletions", "completions", "responses"],
+  embedding: ["embeddings"],
+  rerank: ["rerank"],
+  transcription: ["transcription", "realtime"],
+  image: [],
+};
+
+const httpUrl = z.url({ protocol: /^https?$/ });
+
+/** Where an external deployment sends its requests. Stored as is, so every kind carries its own version. */
+export const externalConnectionSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("openai-compatible"),
+    version: z.literal(1),
+    baseUrl: httpUrl.describe("Base URL of the OpenAI compatible API, including its version path such as /v1"),
+  }),
+]);
+export type ExternalConnection = z.infer<typeof externalConnectionSchema>;
+export type ProviderKind = ExternalConnection["kind"];
+
+export const PROVIDER_KINDS: Record<ProviderKind, { label: string; operations: readonly ProviderOperation[] }> = {
+  "openai-compatible": {
+    label: "OpenAI compatible",
+    operations: ["chatCompletions", "completions", "responses", "embeddings", "rerank", "transcription"],
+  },
+};
+
+/** How a credential authenticates. Stored as is, so every type carries its own version. */
+export const credentialAuthSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("bearer"),
+    version: z.literal(1),
+  }),
+]);
+export type CredentialAuth = z.infer<typeof credentialAuthSchema>;
+
+/** How requests are spread over a deployment's credentials. Stored as is, so every type carries its own version. */
+export const credentialBalancingSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("round-robin"),
+    version: z.literal(1),
+  }),
+]);
+export type CredentialBalancing = z.infer<typeof credentialBalancingSchema>;
+
+export const externalModelMetadataSchema = z.object({
+  version: z.literal(1),
+  modelType: ModelTypeEnum.describe("Kind of model the upstream name refers to"),
+  maxContextLength: z.number().int().positive().describe("Longest context the upstream model accepts, in tokens"),
+});
+export type ExternalModelMetadata = z.infer<typeof externalModelMetadataSchema>;
+
+export function servedOperations(kind: ProviderKind, modelType: ModelType): ProviderOperation[] {
+  const supported = PROVIDER_KINDS[kind].operations;
+  return OPERATIONS_OF_MODEL_TYPE[modelType].filter((operation) => supported.includes(operation));
+}
