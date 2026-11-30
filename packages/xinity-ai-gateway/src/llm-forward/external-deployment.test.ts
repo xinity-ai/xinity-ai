@@ -121,6 +121,17 @@ describe("resolveExternal", () => {
       expect(writeLastFailure.mock.calls[0]![1]).toMatchObject({ reason: "exhausted", status: 402 });
     });
 
+    test("keeps sending requests without authentication to an endpoint that takes no credentials", async () => {
+      const open = payload("ext-open", []);
+      const target = targetOf(await resolveExternal(open));
+      expect(target?.served.headers).toEqual({});
+
+      await refuse(target, 401);
+
+      expect(writeLastFailure).not.toHaveBeenCalled();
+      expect(headersOf(await resolveExternal(open))).toEqual({});
+    });
+
     test("keeps using a credential after an endpoint failure", async () => {
       const one = payload("ext-5xx", [credential("cred-a", "sk-a")]);
       await refuse(targetOf(await resolveExternal(one)), 500);

@@ -24,7 +24,8 @@ export type DaemonTarget = {
 };
 
 export type ExternalCredential = {
-  id: string;
+  /** Null when the endpoint takes requests without authentication. */
+  id: string | null;
   label: string;
   /** Authentication for the upstream, carrying the credential's key. Never logged. */
   headers: Record<string, string>;

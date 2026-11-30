@@ -151,9 +151,16 @@ export type ManagedDeploymentInput = z.infer<typeof ManagedDeploymentInputDto>;
 export const CanaryMemberInputDto = ManagedDeploymentInputDto.omit({ replicas: true });
 export type CanaryMemberInput = z.infer<typeof CanaryMemberInputDto>;
 
+export const ExternalDeploymentInputDto = ExternalDeploymentDto.extend({
+  model: z.string().trim().min(1).describe("Model name the upstream endpoint expects"),
+  balancing: credentialBalancingSchema.default({ type: "round-robin", version: 1 }).describe("How requests are spread over the credentials"),
+});
+export type ExternalDeploymentInput = z.infer<typeof ExternalDeploymentInputDto>;
+
 export const DeploymentInputDto = z.discriminatedUnion("type", [
   DeploymentBaseInputDto.extend({ type: z.literal("legacy"), legacy: LegacyDeploymentInputDto }),
   DeploymentBaseInputDto.extend({ type: z.literal("managed"), managed: ManagedDeploymentInputDto }),
+  DeploymentBaseInputDto.extend({ type: z.literal("external"), external: ExternalDeploymentInputDto }),
 ]);
 
 // Zod still applies a default under .optional(), so .partial() alone would reset omitted fields.
@@ -166,6 +173,8 @@ export const LegacyDeploymentPatchDto = LegacyDeploymentInputDto
   .partial();
 
 export const ManagedDeploymentPatchDto = ManagedDeploymentInputDto.extend({ replicas: ReplicasDto }).partial();
+
+export const ExternalDeploymentPatchDto = ExternalDeploymentInputDto.extend({ balancing: credentialBalancingSchema }).partial();
 
 const CanaryMemberPatchDto = CanaryMemberInputDto.partial();
 
@@ -218,6 +227,6 @@ export const DeploymentUpdateDto = DeploymentBaseInputDto.partial().extend({
   legacy: LegacyDeploymentPatchDto.optional(),
   managed: ManagedDeploymentPatchDto.optional(),
   canary: CanaryDeploymentPatchDto.optional(),
-  external: z.never().optional(),
+  external: ExternalDeploymentPatchDto.optional(),
 });
 export type DeploymentUpdate = z.infer<typeof DeploymentUpdateDto>;

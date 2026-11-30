@@ -12,6 +12,7 @@ import { modelTypeMismatch } from "$lib/server/lib/deployments/canary-deployment
 import { installationOwnersOf, uninstallOwnedBy } from "$lib/server/lib/deployments/deployment-reads";
 import { reviewRollout } from "$lib/server/lib/deployments/rollouts";
 import { createManaged } from "$lib/server/lib/deployments/managed-deployment";
+import { createExternal, egressRefusal } from "$lib/server/lib/deployments/external-deployment";
 import { DEPLOYMENT_TYPES, deploymentSettingsSchema, FOOTPRINT_PART_MEMORY, type FootprintPart, type FootprintPartKind } from "common-env";
 import { resolveSchedulable } from "$lib/server/lib/models/model-catalog";
 import { rootLogger } from "$lib/server/logging";
@@ -457,7 +458,7 @@ type DeploymentCreation = {
   specifiers: string[];
   requirements: ModelRequirementTable;
   mismatch: () => Promise<string | null>;
-  insert: (tx: Transaction) => Promise<{ legacyId: string } | { managedId: string }>;
+  insert: (tx: Transaction) => Promise<{ legacyId: string } | { managedId: string } | { externalId: string }>;
 };
 
 const CREATIONS: VariantHandlers<z.infer<typeof DeploymentInputDto>, DeploymentCreation> = {
@@ -476,13 +477,19 @@ const CREATIONS: VariantHandlers<z.infer<typeof DeploymentInputDto>, DeploymentC
     mismatch: async () => null,
     insert: async (tx) => ({ managedId: await createManaged(tx, managed) }),
   }),
+  external: ({ external }) => ({
+    specifiers: [],
+    requirements: {},
+    mismatch: async () => egressRefusal(external.connection.baseUrl),
+    insert: async (tx) => ({ externalId: await createExternal(tx, external) }),
+  }),
 };
 
 export const createDeployment = rootOs
   .use(withOrganization)
   .use(requirePermission({ modelDeployment: ["create"] }))
   .use(auditMiddleware)
-  .meta({ audit: { action: "modelDeployment.create", resource: "modelDeployment", resourceId: { fromOutput: "id" }, captureInput: ["name", "type", "legacy", "managed"] } })
+  .meta({ audit: { action: "modelDeployment.create", resource: "modelDeployment", resourceId: { fromOutput: "id" }, captureInput: ["name", "type", "legacy", "managed", "external"] } })
   .route({
     summary: "Create Deployment",
     path: "/", method: "POST", tags, description: `Endpoint to create new deployments`
@@ -492,7 +499,7 @@ export const createDeployment = rootOs
   .errors({ CONFLICT: {}, BAD_REQUEST: {}, INSUFFICIENT_CAPACITY: { status: 409 } })
   .handler(async ({ context, input, errors }) => {
     const creation = handleVariant(CREATIONS, input);
-    if (!creation.specifiers[0]) {
+    if (creation.specifiers.some((specifier) => !specifier)) {
       throw errors.BAD_REQUEST({ message: "specifier is required when creating a deployment" });
     }
 

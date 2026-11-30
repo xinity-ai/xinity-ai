@@ -12,6 +12,7 @@ import { config } from "../config";
 import { rootLogger } from "../logger";
 import type { ModelLookup } from "./model-data";
 import type { GatewayDeploymentType, ModelDescription } from "./deployment-types";
+import type { ExternalCredential } from "./forward-target";
 import { coolingUntil } from "./credential-cooldown";
 
 const log = rootLogger.child({ name: "external-deployment" });
@@ -30,6 +31,9 @@ export type ExternalPayload = {
 const CREDENTIAL_HEADERS: Record<CredentialAuth["type"], (key: string) => Record<string, string>> = {
   bearer: (key) => ({ authorization: `Bearer ${key}` }),
 };
+
+// A deployment without credentials talks to an endpoint that takes requests without authentication.
+const ANONYMOUS: ExternalCredential = { id: null, label: "none", headers: {} };
 
 let keyring: SecretKeyring | undefined;
 
@@ -85,7 +89,7 @@ export async function resolveExternal(payload: ExternalPayload): Promise<ModelLo
   const cooling = await coolingUntil(payload.credentials.map((credential) => credential.id));
   const start = nextCredential.get(payload.id) ?? 0;
   const rotated = payload.credentials.map((_, offset) => (start + offset) % payload.credentials.length);
-  const usable = rotated.flatMap((index) => {
+  const usable = payload.credentials.length === 0 ? [{ index: 0, credential: ANONYMOUS }] : rotated.flatMap((index) => {
     const credential = payload.credentials[index]!;
     const key = cooling.has(credential.id) ? undefined : openKey(payload, credential);
     return key === undefined

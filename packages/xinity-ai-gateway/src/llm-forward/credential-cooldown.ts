@@ -63,21 +63,22 @@ export async function coolingUntil(credentialIds: string[]): Promise<Map<string,
 
 /** Puts the credential on cooldown when the upstream refused it. */
 export async function noteUpstreamResponse(credential: ExternalCredential, response: Response): Promise<void> {
+  const { id } = credential;
   const rule = COOLDOWN_RULES[response.status];
-  if (!rule) {
+  if (!rule || id === null) {
     return;
   }
   const seconds = rule.seconds(response);
   const now = Date.now();
   const until = now + seconds * 1000;
   try {
-    const alreadyCooling = (await coolingUntil([credential.id])).has(credential.id);
-    await cache.set(`${COOLDOWN_PREFIX}${credential.id}`, String(until), seconds);
+    const alreadyCooling = (await coolingUntil([id])).has(id);
+    await cache.set(`${COOLDOWN_PREFIX}${id}`, String(until), seconds);
     if (alreadyCooling) {
       return;
     }
     log.warn({ credential: credential.label, status: response.status, seconds }, "Credential cooling down after the upstream refused it");
-    await _deps.writeLastFailure(credential.id, {
+    await _deps.writeLastFailure(id, {
       version: 1,
       reason: rule.reason,
       status: response.status,
