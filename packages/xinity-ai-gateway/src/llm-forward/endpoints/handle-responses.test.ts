@@ -71,6 +71,22 @@ afterAll(() => {
   server.stop();
 });
 
+function modelReleasingTo(release: () => void) {
+  return modelFound({
+    installationId: "inst-1",
+    nodeId: "node-1",
+    host: `localhost:${server.port}`,
+    specifier: "test-model",
+    model: "test-model",
+    driver: "vllm",
+    authToken: null,
+    tls: false,
+    tags: [],
+    maxContextLength: 131072,
+    release,
+  });
+}
+
 describe("handleResponses", () => {
   test("should create a non-streaming response", async () => {
     const req = new Request("http://localhost:4000/v1/responses", {
@@ -178,23 +194,43 @@ describe("handleResponses", () => {
     expect(stored?.output?.[0]?.content?.[0]?.text).toBe("Hello");
   });
 
+  test("does not write a deleted background response back when generation finishes", async () => {
+    let answerBackend = () => {};
+    backendAnswers = new Promise((resolve) => { answerBackend = resolve; });
+    let generationEnded = () => {};
+    const ended = new Promise<void>((resolve) => { generationEnded = resolve; });
+    getModelInfo.mockImplementationOnce(async () => modelReleasingTo(generationEnded));
+
+    const handler = withMetrics("responses", handleCreateResponseRequest);
+    const res = await handler(new Request("http://localhost:4000/v1/responses", {
+      method: "POST",
+      headers: { "Authorization": "Bearer test" },
+      body: JSON.stringify({ model: "test-model", input: "Hi", background: true }),
+    }), server);
+    expect(res.status).toBe(202);
+    const { id } = (await res.json()) as { id: string };
+
+    const deleteRes = await handleGetOrDeleteResponseRequest(requestWithParams(
+      new Request(`http://localhost:4000/v1/responses/${id}`, {
+        method: "DELETE",
+        headers: { "Authorization": "Bearer test" },
+      }),
+      { responseId: id },
+    ));
+    expect(deleteRes.status).toBe(200);
+    const writesBeforeDelete = saveResponse.mock.calls.length;
+
+    answerBackend();
+    await ended;
+
+    expect(saveResponse.mock.calls.slice(writesBeforeDelete)).toEqual([]);
+  });
+
   test("keeps the backend slot of a background response until generation ends, not until the 202", async () => {
     let answerBackend = () => {};
     backendAnswers = new Promise((resolve) => { answerBackend = resolve; });
     let releases = 0;
-    getModelInfo.mockImplementationOnce(async () => modelFound({
-      installationId: "inst-1",
-      nodeId: "node-1",
-      host: `localhost:${server.port}`,
-      specifier: "test-model",
-      model: "test-model",
-      driver: "vllm",
-      authToken: null,
-      tls: false,
-      tags: [],
-      maxContextLength: 131072,
-      release: () => { releases++; },
-    }));
+    getModelInfo.mockImplementationOnce(async () => modelReleasingTo(() => { releases++; }));
 
     const handler = withMetrics("responses", handleCreateResponseRequest);
     const res = await handler(new Request("http://localhost:4000/v1/responses", {

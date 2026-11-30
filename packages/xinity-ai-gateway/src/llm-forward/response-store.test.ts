@@ -14,6 +14,7 @@ const db = drizzle.mock();
 const capturedQueries: Array<{ sql: string; params: unknown[] }> = [];
 /** Rows the next select should yield, standing in for a row the cache no longer has. */
 let selectRows: unknown[] = [];
+let settleRows: unknown[] = [];
 let failNextQuery = false;
 
 const preparedProto = Object.getPrototypeOf(db.select().from(apiResponseT).prepare("_spy"));
@@ -26,7 +27,13 @@ jest.spyOn(preparedProto, "execute").mockImplementation(async function (this: { 
   if (/^\s*insert/i.test(this.queryString)) {
     return [{ id: UUID_A }];
   }
-  return /^\s*select/i.test(this.queryString) ? selectRows : [];
+  if (/^\s*select/i.test(this.queryString)) {
+    return selectRows;
+  }
+  if (/^\s*update/i.test(this.queryString)) {
+    return settleRows;
+  }
+  return [];
 });
 
 mock.module("../db", () => ({ getDB: () => db }));
@@ -42,6 +49,7 @@ const sqlOf = (pattern: RegExp) => capturedQueries.filter((q) => pattern.test(q.
 beforeEach(() => {
   capturedQueries.length = 0;
   selectRows = [];
+  settleRows = [{ id: UUID_A }];
   failNextQuery = false;
   cacheGet.mockClear().mockResolvedValue(null);
   cacheSet.mockClear().mockResolvedValue();
@@ -102,6 +110,31 @@ describe("saveResponse", () => {
     await saveResponse("org-1", RESP_A, makeResponse());
     expect(cacheSet).toHaveBeenCalled();
     expect(capturedQueries).toHaveLength(0);
+  });
+
+  test("does not cache a settled response when no in-progress row was updated", async () => {
+    settleRows = [];
+
+    await saveResponse("org-1", RESP_A, makeResponse({ status: "completed" }));
+
+    expect(sqlOf(/^\s*update/i)).toHaveLength(1);
+    expect(cacheSet).not.toHaveBeenCalled();
+  });
+
+  test("settles in Postgres before caching a response", async () => {
+    cacheSet.mockImplementation(async () => {
+      expect(sqlOf(/^\s*update/i)).toHaveLength(1);
+    });
+
+    await saveResponse("org-1", RESP_A, makeResponse({ status: "completed" }));
+
+    expect(cacheSet).toHaveBeenCalled();
+  });
+
+  test("still caches a settled response when settling in Postgres fails", async () => {
+    failNextQuery = true;
+    await saveResponse("org-1", RESP_A, makeResponse({ status: "completed" }));
+    expect(cacheSet).toHaveBeenCalled();
   });
 
   test.each(["completed", "failed", "incomplete", "cancelled"] as const)("settles on %s", async (status) => {

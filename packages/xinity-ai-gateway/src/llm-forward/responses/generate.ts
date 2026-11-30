@@ -15,7 +15,7 @@ const log = rootLogger.child({ name: "response-generate" });
 
 async function checkCancelled(orgId: string, responseId: string): Promise<boolean> {
   const stored = await getResponse(orgId, responseId) as { status?: string } | null;
-  return stored?.status === "cancelled";
+  return !stored || stored.status === "cancelled";
 }
 
 export async function createAndSaveInProgressResponse(
@@ -46,8 +46,14 @@ export async function saveFailedResponse(
     createResponseObject({ responseId, createdAt, model: originalModel, status: "failed", body }),
     clientFacingErrorMessage(error),
   );
-  await saveResponse(orgId, responseId, failedResponse)
-    .catch((err) => log.error({ err, responseId }, "Failed to persist failed response"));
+  try {
+    if (await checkCancelled(orgId, responseId)) {
+      return;
+    }
+    await saveResponse(orgId, responseId, failedResponse);
+  } catch (err) {
+    log.error({ err, responseId }, "Failed to persist failed response");
+  }
 }
 
 

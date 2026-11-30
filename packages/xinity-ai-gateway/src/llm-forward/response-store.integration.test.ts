@@ -1,0 +1,59 @@
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { organizationT } from "common-db";
+import { cache } from "../cache";
+import { getDB } from "../db";
+import { deleteResponse, getResponse, saveResponse } from "./response-store";
+import type { ResponseObject } from "./responses/schemas";
+import { CreateResponseBodySchema } from "./responses/schemas";
+import { createResponseObject } from "./responses/response-object";
+
+// eslint-disable-next-line no-restricted-properties -- opt-in integration test gate
+const enabled = Boolean(Bun.env.DB_CONNECTION_URL && Bun.env.REDIS_URL);
+const responseId = `resp_${crypto.randomUUID()}`;
+let orgId: string | undefined;
+
+function makeResponse(status: ResponseObject["status"]): ResponseObject {
+  return createResponseObject({
+    responseId,
+    createdAt: Math.floor(Date.now() / 1000),
+    model: "integration-test-model",
+    status,
+    body: CreateResponseBodySchema.parse({
+      model: "integration-test-model",
+      input: "integration test",
+    }),
+  });
+}
+
+describe.skipIf(!enabled)("response deletion integration (PostgreSQL + Redis)", () => {
+  beforeAll(async () => {
+    const [org] = await getDB().select({ id: organizationT.id }).from(organizationT).limit(1);
+    if (!org) {
+      throw new Error("Integration test requires an existing organization in PostgreSQL");
+    }
+    orgId = org.id;
+  });
+
+  afterAll(async () => {
+    if (!orgId) {
+      return;
+    }
+    await cache.del(`response:${orgId}:${responseId}`).catch(() => undefined);
+  });
+
+  it("does not resurrect a response after deletion when late completion arrives", async () => {
+    if (!orgId) {
+      throw new Error("Organization setup did not complete");
+    }
+
+    await saveResponse(orgId, responseId, makeResponse("in_progress"), {
+      apiKeyId: null, applicationId: null, inferenceCallId: null, inputMessages: [],
+    });
+    expect(await getResponse(orgId, responseId)).not.toBeNull();
+
+    expect(await deleteResponse(orgId, responseId)).toBe(true);
+    await saveResponse(orgId, responseId, makeResponse("completed"));
+
+    expect(await getResponse(orgId, responseId)).toBeNull();
+  });
+});
