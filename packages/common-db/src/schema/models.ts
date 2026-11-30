@@ -145,15 +145,20 @@ export const deploymentExternalCredentialT = pgTable("deployment_external_creden
   id: uuid().primaryKey().defaultRandom(),
   externalId: uuid("external_id").notNull().references(() => deploymentExternalT.id, { onDelete: "cascade" }),
   label: text().notNull(),
-  /** Sealed with XINITY_SECRET_KEY under the credential's id as context. */
-  sealedKey: text("sealed_key").notNull(),
+  /** Sealed with XINITY_SECRET_KEY under the credential's id as context. Wiped when the credential is removed. */
+  sealedKey: text("sealed_key"),
+  /** The key's last characters, to recognise it by. */
+  keyHint: text("key_hint").notNull(),
   auth: jsonb().notNull().$type<CredentialAuth>().default({ type: "bearer", version: 1 }),
   lastFailure: jsonb("last_failure").$type<CredentialFailure>(),
 
   createdAt,
   updatedAt,
+  deletedAt,
 }, table => [
-  uniqueIndex("deployment_external_credential_external_id_label_idx").on(table.externalId, table.label),
+  uniqueIndex("deployment_external_credential_external_id_label_idx").on(table.externalId, table.label)
+    .where(sql`${table.deletedAt} IS NULL`),
+  check("deployment_external_credential_key_check", sql`(${table.deletedAt} IS NULL) = (${table.sealedKey} IS NOT NULL)`),
 ]);
 export type DeploymentExternalCredential = InferSelectModel<typeof deploymentExternalCredentialT>;
 

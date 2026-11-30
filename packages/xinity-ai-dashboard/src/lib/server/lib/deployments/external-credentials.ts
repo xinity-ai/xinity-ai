@@ -1,0 +1,94 @@
+import { randomUUID } from "node:crypto";
+import { deploymentExternalCredentialT, sql } from "common-db";
+import type { CredentialAuth, SecretKeyring } from "common-env";
+import { getDB } from "$lib/server/db";
+import { secretKeyring } from "$lib/server/lib/instance/secret-keyring";
+import type { ResealOutcome } from "$lib/server/lib/instance/secret-rotation";
+
+// Below this length the last characters give away too much of the key.
+const MIN_HINTED_KEY_LENGTH = 12;
+const HINT_CHARS = 4;
+
+function keyHintOf(key: string): string {
+  return key.length >= MIN_HINTED_KEY_LENGTH ? key.slice(-HINT_CHARS) : "";
+}
+
+const listed = {
+  id: deploymentExternalCredentialT.id,
+  label: deploymentExternalCredentialT.label,
+  keyHint: deploymentExternalCredentialT.keyHint,
+  auth: deploymentExternalCredentialT.auth,
+  lastFailure: deploymentExternalCredentialT.lastFailure,
+  createdAt: deploymentExternalCredentialT.createdAt,
+};
+
+const live = (externalId: string, id?: string) => sql`
+  ${deploymentExternalCredentialT.externalId} = ${externalId}
+  AND ${deploymentExternalCredentialT.deletedAt} IS NULL
+  ${id === undefined ? sql`` : sql`AND ${deploymentExternalCredentialT.id} = ${id}`}
+`;
+
+export async function listCredentials(externalId: string) {
+  return getDB().select(listed).from(deploymentExternalCredentialT)
+    .where(live(externalId))
+    .orderBy(deploymentExternalCredentialT.createdAt);
+}
+
+export async function addCredential(externalId: string, input: { label: string; key: string; auth: CredentialAuth }) {
+  const id = randomUUID();
+  const [credential] = await getDB().insert(deploymentExternalCredentialT).values({
+    id,
+    externalId,
+    label: input.label,
+    sealedKey: secretKeyring().seal(input.key, id),
+    keyHint: keyHintOf(input.key),
+    auth: input.auth,
+  }).returning(listed);
+  return credential;
+}
+
+export async function relabelCredential(externalId: string, id: string, label: string) {
+  const [credential] = await getDB().update(deploymentExternalCredentialT)
+    .set({ label })
+    .where(live(externalId, id))
+    .returning(listed);
+  return credential;
+}
+
+/** Keeps the row, so usage it served still names it, and wipes the key. */
+export async function removeCredential(externalId: string, id: string): Promise<boolean> {
+  const removed = await getDB().update(deploymentExternalCredentialT)
+    .set({ deletedAt: new Date(), sealedKey: null })
+    .where(live(externalId, id))
+    .returning({ id: deploymentExternalCredentialT.id });
+  return removed.length > 0;
+}
+
+export async function resealCredentials(ring: SecretKeyring): Promise<ResealOutcome> {
+  const rows = await getDB()
+    .select({ id: deploymentExternalCredentialT.id, sealedKey: deploymentExternalCredentialT.sealedKey, updatedAt: deploymentExternalCredentialT.updatedAt })
+    .from(deploymentExternalCredentialT)
+    .where(sql`${deploymentExternalCredentialT.sealedKey} IS NOT NULL`);
+
+  let resealed = 0;
+  const unreadable: string[] = [];
+  for (const row of rows) {
+    if (row.sealedKey === null || !ring.needsReseal(row.sealedKey)) {
+      continue;
+    }
+    let key: string;
+    try {
+      key = ring.open(row.sealedKey, row.id);
+    } catch {
+      unreadable.push(row.id);
+      continue;
+    }
+    const updated = await getDB()
+      .update(deploymentExternalCredentialT)
+      .set({ sealedKey: ring.seal(key, row.id), updatedAt: row.updatedAt })
+      .where(sql`${deploymentExternalCredentialT.id} = ${row.id} AND ${deploymentExternalCredentialT.sealedKey} = ${row.sealedKey}`)
+      .returning({ id: deploymentExternalCredentialT.id });
+    resealed += updated.length;
+  }
+  return { resealed, unreadable };
+}

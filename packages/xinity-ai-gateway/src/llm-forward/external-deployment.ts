@@ -58,7 +58,7 @@ export async function loadExternalRow(id: string): Promise<ExternalPayload | und
   if (!row) {
     return undefined;
   }
-  const credentials = await getDB()
+  const live = await getDB()
     .select({
       id: deploymentExternalCredentialT.id,
       label: deploymentExternalCredentialT.label,
@@ -66,8 +66,9 @@ export async function loadExternalRow(id: string): Promise<ExternalPayload | und
       auth: deploymentExternalCredentialT.auth,
     })
     .from(deploymentExternalCredentialT)
-    .where(sql`${deploymentExternalCredentialT.externalId} = ${id}`)
+    .where(sql`${deploymentExternalCredentialT.externalId} = ${id} AND ${deploymentExternalCredentialT.deletedAt} IS NULL`)
     .orderBy(deploymentExternalCredentialT.createdAt);
+  const credentials = live.flatMap(({ sealedKey, ...credential }) => (sealedKey === null ? [] : [{ ...credential, sealedKey }]));
   return { ...row, credentials };
 }
 

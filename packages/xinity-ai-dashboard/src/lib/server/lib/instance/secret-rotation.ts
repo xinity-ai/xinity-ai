@@ -2,6 +2,7 @@ import { createSecretKeyring, type SecretKeyring } from "common-env";
 import { config } from "$lib/server/config";
 import { rootLogger } from "$lib/server/logging";
 import { resealDynamicConfig } from "../../../../routes/(authenticated)/instance-settings/configuration/dynamic-config";
+import { resealCredentials } from "$lib/server/lib/deployments/external-credentials";
 
 const log = rootLogger.child({ name: "secret-rotation" });
 
@@ -12,6 +13,7 @@ type SealedSource = { name: string; reseal: (ring: SecretKeyring) => Promise<Res
 
 const SEALED_SOURCES: SealedSource[] = [
   { name: "dynamic configuration", reseal: resealDynamicConfig },
+  { name: "external deployment credentials", reseal: resealCredentials },
 ];
 
 /** Moves every stored secret onto XINITY_SECRET_KEY, so XINITY_SECRET_KEY_PREVIOUS can be removed afterwards. */

@@ -1,7 +1,8 @@
 import { dynamicConfigT, sql } from "common-db";
-import { createSecretKeyring, SEALED_PREFIX, type SecretKeyring } from "common-env";
+import { SEALED_PREFIX, type SecretKeyring } from "common-env";
 import { getDB } from "$lib/server/db";
-import { config, configStore } from "$lib/server/config";
+import { configStore } from "$lib/server/config";
+import { secretKeyring } from "$lib/server/lib/instance/secret-keyring";
 import type { ResealOutcome } from "$lib/server/lib/instance/secret-rotation";
 import {
   DYNAMIC_GROUPS,
@@ -75,13 +76,6 @@ export async function listOverrides(): Promise<DynamicOverride[]> {
   });
 }
 
-let keyring: SecretKeyring | undefined;
-
-/** Built on first use: at module scope this would run during the CLI's build-time router import. */
-function secretKeyring(): SecretKeyring {
-  keyring ??= createSecretKeyring({ current: config.secretKey, previous: config.previousSecretKey });
-  return keyring;
-}
 
 export async function setOverride(
   setting: DynamicSetting,

@@ -17,6 +17,8 @@ type ExternalDeployment = {
   };
 };
 
+type ExternalCredential = { id: string; label: string; keyHint: string; auth: { type: string; version: number }; lastFailure: unknown };
+
 function createBody(baseUrl: string) {
   const publicSpecifier = `external-e2e-${randomUUID()}`;
   return {
@@ -79,6 +81,42 @@ describe("External deployments", () => {
 
       const read = await ownerFetch(`/api/deployments/${deployment.id}`);
       expect(((await read.json()) as ExternalDeployment).external.connection.baseUrl).toBe(ALLOWED_BASE_URL);
+    });
+  });
+
+  test("take credentials whose keys are never returned, only their last characters", async () => {
+    await withExternalDeployment(async (deployment) => {
+      const credentials = `/api/deployments/${deployment.id}/credentials`;
+      const added = await ownerFetch(credentials, { method: "POST", body: JSON.stringify({ label: "team a", key: "sk-e2e-secret-abcd" }) });
+      expect(added.status).toBe(200);
+      const credential = (await added.json()) as ExternalCredential;
+      expect(credential).toMatchObject({ label: "team a", keyHint: "abcd", auth: { type: "bearer", version: 1 }, lastFailure: null });
+
+      const listed = await ownerFetch(credentials);
+      const body = await listed.text();
+      expect(body).not.toContain("sk-e2e-secret");
+      expect((JSON.parse(body) as ExternalCredential[]).map(({ id }) => id)).toEqual([credential.id]);
+    });
+  });
+
+  test("keep credential labels unique, and free a label once its credential is removed", async () => {
+    await withExternalDeployment(async (deployment) => {
+      const credentials = `/api/deployments/${deployment.id}/credentials`;
+      const add = (label: string) => ownerFetch(credentials, { method: "POST", body: JSON.stringify({ label, key: "sk-e2e-0123456789" }) });
+      const first = (await (await add("primary")).json()) as ExternalCredential;
+      const second = (await (await add("secondary")).json()) as ExternalCredential;
+
+      expect((await add("primary")).status).toBe(409);
+      const clash = await ownerFetch(`${credentials}/${second.id}`, { method: "PATCH", body: JSON.stringify({ label: "primary" }) });
+      expect(clash.status).toBe(409);
+
+      expect((await ownerFetch(`${credentials}/${first.id}`, { method: "DELETE" })).status).toBe(200);
+      const relabelled = await ownerFetch(`${credentials}/${second.id}`, { method: "PATCH", body: JSON.stringify({ label: "primary" }) });
+      expect(relabelled.status).toBe(200);
+
+      const listed = (await (await ownerFetch(credentials)).json()) as ExternalCredential[];
+      expect(listed.map(({ id, label }) => ({ id, label }))).toEqual([{ id: second.id, label: "primary" }]);
+      expect((await ownerFetch(`${credentials}/${first.id}`, { method: "DELETE" })).status).toBe(404);
     });
   });
 });
