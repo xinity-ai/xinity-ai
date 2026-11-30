@@ -543,6 +543,15 @@
               "description": "Local state directory for daemon runtime data.",
               "default": "/var/lib/xinity-ai-daemon"
             },
+            "MESH_NETWORK": {
+              "type": "string",
+              "description": "Private network this node joins the mesh on, as an interface name (e.g. tailscale0) or an IPv4 CIDR (e.g. 100.64.0.0/10). Unset keeps the node out of the mesh."
+            },
+            "MESH_PROBE_PORT": {
+              "type": "string",
+              "description": "Port this node answers other mesh members on, bound to its address on the mesh network.",
+              "default": "29401"
+            },
             "INFOSERVER_CACHE_TTL_MS": {
               "type": "string",
               "description": "How long the local catalog snapshot is trusted before a conditional re-fetch (ms). A refresh costs one 304 when nothing changed, so the ceiling on how stale a new entry can be is what this trades against.",
@@ -1162,6 +1171,15 @@
                 "description": "Local state directory for daemon runtime data.",
                 "default": "/var/lib/xinity-ai-daemon"
               },
+              "MESH_NETWORK": {
+                "type": "string",
+                "description": "Private network this node joins the mesh on, as an interface name (e.g. tailscale0) or an IPv4 CIDR (e.g. 100.64.0.0/10). Unset keeps the node out of the mesh."
+              },
+              "MESH_PROBE_PORT": {
+                "type": "string",
+                "description": "Port this node answers other mesh members on, bound to its address on the mesh network.",
+                "default": "29401"
+              },
               "METRICS_SAMPLE_INTERVAL_MS": {
                 "type": "string",
                 "description": "GPU telemetry sampling interval in milliseconds.",
@@ -1341,6 +1359,15 @@
                 "type": "string",
                 "description": "Local state directory for daemon runtime data.",
                 "default": "/var/lib/xinity-ai-daemon"
+              },
+              "MESH_NETWORK": {
+                "type": "string",
+                "description": "Private network this node joins the mesh on, as an interface name (e.g. tailscale0) or an IPv4 CIDR (e.g. 100.64.0.0/10). Unset keeps the node out of the mesh."
+              },
+              "MESH_PROBE_PORT": {
+                "type": "string",
+                "description": "Port this node answers other mesh members on, bound to its address on the mesh network.",
+                "default": "29401"
               },
               "INFOSERVER_CACHE_TTL_MS": {
                 "type": "string",

@@ -8,11 +8,12 @@ import { handleDaemonMetrics, httpMetrics } from "./metrics";
 import { tetherConnection } from "../tether-client";
 import { lastInterconnectCheck } from "../statekeeper";
 import { groupMembersHealth } from "../model-installation/vllm";
+import { meshHealth } from "../mesh-network";
 
 // No readiness checks intentionally: a broken tether must not make a serving node look down.
 const handleHealth = createHealthHandler({
   readiness: {},
-  details: () => ({ tether: tetherConnection(), interconnect: lastInterconnectCheck(), groupMembers: groupMembersHealth() }),
+  details: () => ({ tether: tetherConnection(), interconnect: lastInterconnectCheck(), groupMembers: groupMembersHealth(), mesh: meshHealth() }),
   credentials: parseMetricsAuth(config.metrics.auth),
 });
 

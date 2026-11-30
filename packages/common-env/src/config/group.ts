@@ -119,6 +119,7 @@ export type ConfigEntry = {
   readonly isExpert: boolean;
   readonly isPublic: boolean;
   readonly isDynamic: boolean;
+  readonly warning?: string;
   readonly groupId?: string;
   readonly groupTitle?: string;
 };
@@ -134,6 +135,7 @@ export function fieldEntry(path: readonly string[], field: AnyField, group?: Any
     isExpert: group?.expert === true || meta.expert === true,
     isPublic: meta.public === true,
     isDynamic: field.isDynamic === true,
+    warning: typeof meta.warning === "string" ? meta.warning : undefined,
     groupId: group?.id,
     groupTitle: group?.title,
   };

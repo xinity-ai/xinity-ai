@@ -121,6 +121,17 @@ The control plane this node reports to.
 | `CIDR_PREFIX` | `` | Network CIDR prefix (e.g. '192.168') to filter which local IP the daemon advertises. Empty = first non-internal IPv4 address. |
 | `STATE_DIR` | `./.local` | Local state directory for daemon runtime data. |
 
+### Mesh
+
+Lets this node find the other nodes it can reach directly over a private network.
+
+Off unless `MESH_NETWORK` is set.
+
+| Variable | Default | Description |
+|---|---|---|
+| `MESH_NETWORK` | (required) | Private network this node joins the mesh on, as an interface name (e.g. tailscale0) or an IPv4 CIDR (e.g. 100.64.0.0/10). Unset keeps the node out of the mesh. |
+| `MESH_PROBE_PORT` | `29401` | Port this node answers other mesh members on, bound to its address on the mesh network. |
+
 ### Model catalog
 
 | Variable | Default | Description |

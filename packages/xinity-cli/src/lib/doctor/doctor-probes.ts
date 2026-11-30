@@ -1,7 +1,7 @@
 import postgres from "postgres";
 import { expectedMigrationCount } from "common-db";
 import { z } from "zod";
-import { groupMemberHealthSchema, interconnectPortSchema, parseMetricsAuth, reachableLocalHost, tetherConnectionSchema, type DeprecationReport, type GroupMemberHealth, type InterconnectPort, type TetherConnection } from "common-env";
+import { groupMemberHealthSchema, interconnectPortSchema, meshHealthSchema, MESH_TRAFFIC_WARNING, parseMetricsAuth, reachableLocalHost, tetherConnectionSchema, type DeprecationReport, type GroupMemberHealth, type InterconnectPort, type MeshHealth, type TetherConnection } from "common-env";
 import { type Component, DAEMON_DEFAULT_PORT, DASHBOARD_DEFAULT_PORT, GATEWAY_DEFAULT_PORT, INFOSERVER_DEFAULT_PORT, TETHER_DEFAULT_PORT } from "../core/component-meta.ts";
 import type { Host } from "../core/host.ts";
 import { serviceManagerOf, serviceStatusOn } from "../up/service-manager.ts";
@@ -278,8 +278,14 @@ export async function probeDaemonHealth(
   }
   const body = detail.body;
   const tether = tetherConnectionSchema.safeParse(body?.tether).data;
+  const mesh = meshHealthSchema.safeParse(body?.mesh).data;
+  const checks = [health];
+  if(tether)
+    checks.push(tetherConnectionCheck(tether));
+  if(mesh)
+    checks.push(meshCheck(mesh));
   return {
-    checks: tether ? [health, tetherConnectionCheck(tether)] : [health],
+    checks,
     coupling: {
       interconnect: interconnectPortSchema.array().safeParse(body?.interconnect).data ?? [],
       groupMembers: groupMemberHealthSchema.array().safeParse(body?.groupMembers).data ?? [],
@@ -306,6 +312,17 @@ function tetherConnectionCheck(connection: TetherConnection): CheckResult {
   const { status, message, detail } = TETHER_CONNECTION_CHECKS[connection.state];
   const reason = connection.reason ? ` (${connection.reason})` : "";
   return { label: "Tether connection", status, message: `${message}${reason} since ${connection.since}`, detail };
+}
+
+function meshCheck({ network, address }: MeshHealth): CheckResult {
+  if (!address) {
+    return {
+      label: "Mesh network", status: "fail",
+      message: `No IPv4 address on ${network}`,
+      detail: "The node takes no part in the mesh until it has one. Check that the network is up on this host.",
+    };
+  }
+  return { label: "Mesh network", status: "warn", message: `${address} on ${network}`, detail: MESH_TRAFFIC_WARNING };
 }
 
 export function isLocalUrl(url: string, expectedPort: string): boolean {

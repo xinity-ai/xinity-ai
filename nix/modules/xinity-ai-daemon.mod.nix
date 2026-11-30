@@ -92,6 +92,19 @@
           description = "Network CIDR prefix used to determine the daemon's advertised IP address when registering with the gateway. The daemon selects the first local address matching this prefix. Leave empty to use the default route address.";
         };
 
+        meshNetwork = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          example = "tailscale0";
+          description = "Private network this node joins the mesh on, as an interface name (e.g. tailscale0) or an IPv4 CIDR (e.g. 100.64.0.0/10). Null keeps the node out of the mesh. Traffic between mesh members is neither authenticated nor encrypted, and engines serving a model across nodes trust whatever arrives on their ports, so anyone who can reach them can run code on this node. Only name a private network.";
+        };
+
+        meshProbePort = lib.mkOption {
+          type = lib.types.port;
+          default = 29401;
+          description = "Port this node answers other mesh members on, bound to its address on the mesh network. Only used when meshNetwork is set.";
+        };
+
         syncIntervalMs = lib.mkOption {
           type = lib.types.int;
           default = 300000;
@@ -290,6 +303,10 @@
           }
           // lib.optionalAttrs (cfg.infoserverUrl != null) {
             INFOSERVER_URL = cfg.infoserverUrl;
+          }
+          // lib.optionalAttrs (cfg.meshNetwork != null) {
+            MESH_NETWORK = cfg.meshNetwork;
+            MESH_PROBE_PORT = toString cfg.meshProbePort;
           }
           // lib.optionalAttrs (cfg.vllmPath != null) {
             VLLM_PATH = cfg.vllmPath;

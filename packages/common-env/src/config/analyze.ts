@@ -24,6 +24,7 @@ export type EnvField = {
   isExpert: boolean;
   isPublic: boolean;
   isDynamic: boolean;
+  warning?: string;
   enumValues?: string[];
   isBoolean: boolean;
   validate: (raw: string) => string | undefined;
@@ -81,6 +82,7 @@ export function analyzeConfig(config: AnyConfig): EnvField[] {
       isExpert: entry.isExpert,
       isPublic: entry.isPublic,
       isDynamic: entry.isDynamic,
+      warning: entry.warning,
       enumValues: extractEnumValues(prop),
       isBoolean: resolvedType === "boolean",
       validate: schemaValidator(entry.schema),

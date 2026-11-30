@@ -15,6 +15,9 @@ import {
   serverGroup,
   tetherSecretField,
   tlsGroup,
+  warning,
+  DEFAULT_MESH_PROBE_PORT,
+  MESH_TRAFFIC_WARNING,
   type CatalogConfig,
   type ServerConfig,
   type TlsConfig,
@@ -47,6 +50,28 @@ const node = defineGroup<Node>({
       .describe("Network CIDR prefix (e.g. '192.168') to filter which local IP the daemon advertises. Empty = first non-internal IPv4 address")),
     stateDir: env("STATE_DIR", z.string().default("./.local")
       .describe("Local state directory for daemon runtime data").meta(expert())),
+  },
+});
+
+type Mesh = { network: string; probePort: number };
+
+const INTERFACE_NAME = /^[A-Za-z0-9_.@-]{1,15}$/;
+const CIDR_MISSING_ITS_PREFIX = /^[\d.]+$/;
+const ipv4Cidr = z.cidrv4();
+const isInterfaceName = (value: string) => INTERFACE_NAME.test(value) && !CIDR_MISSING_ITS_PREFIX.test(value);
+
+const mesh = defineGroup<Mesh>({
+  id: "mesh",
+  title: "Mesh",
+  description: "Lets this node find the other nodes it can reach directly over a private network.",
+  optional: { requires: ["network"] },
+  fields: {
+    network: env("MESH_NETWORK", z.string()
+      .refine((value) => isInterfaceName(value) || ipv4Cidr.safeParse(value).success, "Expected an interface name (e.g. tailscale0) or an IPv4 CIDR (e.g. 100.64.0.0/10)")
+      .describe("Private network this node joins the mesh on, as an interface name (e.g. tailscale0) or an IPv4 CIDR (e.g. 100.64.0.0/10). Unset keeps the node out of the mesh")
+      .meta(warning(MESH_TRAFFIC_WARNING))),
+    probePort: env("MESH_PROBE_PORT", configInt(z.int().min(1).max(65535)).default(DEFAULT_MESH_PROBE_PORT)
+      .describe("Port this node answers other mesh members on, bound to its address on the mesh network").meta(expert())),
   },
 });
 
@@ -116,6 +141,7 @@ export type DaemonConfig = {
   server: ServerConfig;
   tether: Tether;
   node: Node;
+  mesh: Mesh | undefined;
   infoserver: CatalogConfig;
   metrics: Metrics;
   vllm: Vllm;
@@ -132,6 +158,7 @@ export const daemonConfig = defineConfig<DaemonConfig>({
   server: serverGroup({ host: "0.0.0.0", port: 4044 }),
   tether,
   node,
+  mesh,
   infoserver: catalogGroup(),
   metrics,
   vllm,
