@@ -136,7 +136,7 @@
                       disabled={frozen}
                       onchange={(e) => onSelectToggle(call.id, e.currentTarget.checked)}
                       onclick={(e) => e.stopPropagation()}
-                      class="w-4 h-4 shrink-0 mt-1 pointer-events-auto disabled:opacity-40"
+                      class="w-4 h-4 relative shrink-0 mt-1 pointer-events-auto disabled:opacity-40"
                       title={frozen ? "Stored in the old format, so it cannot be moved" : undefined}
                     />
                   {/if}
