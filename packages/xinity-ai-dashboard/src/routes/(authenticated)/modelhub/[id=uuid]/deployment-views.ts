@@ -5,6 +5,7 @@ import type { ModelCompatibility } from "$lib/server/orpc/procedures/cluster.pro
 import { newModelServes } from "$lib/components/deployments/rollout-advance";
 import type { LicensedVram } from "$lib/components/deployments/status-display";
 import CanaryModelPanel from "./CanaryModelPanel.svelte";
+import ExternalModelPanel from "./ExternalModelPanel.svelte";
 import LegacyModelPanel from "./LegacyModelPanel.svelte";
 import ManagedModelPanel from "./ManagedModelPanel.svelte";
 import MigrateNotice from "./MigrateNotice.svelte";
@@ -52,6 +53,9 @@ const DETAIL_VIEWS: { [T in DeploymentOutput["type"]]: DetailView<DeploymentOf<T
         ? `${nameOf(specifier)}, the new ${what}, ${canary.progress}% of traffic`
         : `${nameOf(specifier)}, the previous ${what}, ${100 - canary.progress}% of traffic`;
     },
+  },
+  external: {
+    modelPanel: ExternalModelPanel,
   },
 };
 

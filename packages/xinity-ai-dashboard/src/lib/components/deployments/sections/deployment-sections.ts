@@ -119,6 +119,7 @@ const SECTIONS_OF_TYPE: VariantHandlers<DeploymentOutput, EditableSections | nul
   legacy: () => null,
   managed: (deployment) => ({ deployment, sections: SECTIONS.managed }),
   canary: (deployment) => ({ deployment, sections: SECTIONS.canary }),
+  external: () => null,
 };
 
 export function sectionsOf(deployment: DeploymentOutput, context: SectionContext): EditableSections | null {

@@ -69,6 +69,7 @@ const CAPACITY_REQUESTS: VariantHandlers<DeploymentOutput, CapacityRequest | nul
   }),
   managed: ({ managed }, deploymentId) => ({ type: "managed", deploymentId, managed }),
   canary: ({ canary: { replicas, progress, from, to } }, deploymentId) => ({ type: "canary", deploymentId, canary: { replicas, progress, from, to } }),
+  external: () => null,
 };
 
 export const capacityRequestOf = (deployment: DeploymentOutput, deploymentId: string | undefined) =>
