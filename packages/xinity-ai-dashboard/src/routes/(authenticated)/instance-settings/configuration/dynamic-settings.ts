@@ -195,7 +195,7 @@ export type DynamicGroup = {
   schema: z.ZodType;
 };
 
-const API_KEY_PROVIDERS = ["bing", "brave", "serper", "tavily"] as const;
+const API_KEY_PROVIDERS = ["bing", "brave", "serper", "tavily", "keenable"] as const;
 const SEARCH_PROVIDERS = ["searxng", "google", ...API_KEY_PROVIDERS] as const;
 
 export const DYNAMIC_GROUPS: DynamicGroup[] = [
