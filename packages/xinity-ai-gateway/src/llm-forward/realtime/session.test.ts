@@ -22,14 +22,9 @@ function harness(options: { maxContextLength?: number; refuse?: () => ModelResol
   const info = (): ModelInfo => {
     leases += 1;
     return {
-      nodeId: "node-1",
-      host: "node:4000",
-      installationId: "inst-1",
+      target: { type: "daemon", nodeId: "node-1", host: "node:4000", installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
       specifier: "voxtral-realtime",
       model: "mistralai/Voxtral-Mini-4B-Realtime-2602",
-      driver: "vllm",
-      authToken: null,
-      tls: false,
       type: "transcription",
       tags: ["realtime"],
       maxContextLength: options.maxContextLength ?? 8192,

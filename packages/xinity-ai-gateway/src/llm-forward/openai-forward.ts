@@ -20,6 +20,7 @@ import { recordBackendError, recordTimeToFirstToken } from "../metrics";
 import { BackendUsageSchema } from "./backend-schemas";
 import { createUsageTracker, observeParsedChunk } from "./usage-tracker";
 import type { CallLogFields } from "./usage";
+import { usageAttribution } from "./forward-target";
 import type { ChatStreamData, ChatSyncData } from "../callLogger";
 import type { Logger } from "common-log";
 
@@ -215,7 +216,8 @@ export function forwardOpenAIStream<Chunk extends StreamChunkLike, Acc>({
         }
 
         if (backendError !== undefined) {
-          const { specifier, nodeId } = logFields.modelInfo;
+          const { specifier, target } = logFields.modelInfo;
+          const { nodeId } = usageAttribution(target);
           recordBackendError(specifier, backendError.code ?? 500);
           recordOnce(() => recordFailedRequest(logFields, tracker.total()));
           if (isCausedByRequest(backendError)) {

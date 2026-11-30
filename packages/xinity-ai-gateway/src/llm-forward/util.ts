@@ -3,6 +3,7 @@ import { recordBackendError } from "../metrics";
 import { BLOCKED_REQUEST_PARAM_PREFIXES } from "common-env/model-catalog";
 import { isMediaPartInvalid, isMediaTooLarge, isMediaTypeUnsupported } from "../media-store";
 import type { ModelLookupFailure } from "./model-data";
+import { targetLogFields, type ForwardTarget } from "./forward-target";
 
 export { toModelMessages } from "./message-convert";
 export { recordUsage, recordFailedRequest, logChatUsage } from "./usage";
@@ -392,23 +393,11 @@ function isJsonString(text: string): boolean {
   }
 }
 
-export type BackendRoute = {
-  nodeId: string | null;
-  host: string;
-  installationId: string;
-  specifier: string;
-  authToken: string | null;
-};
+export type BackendRoute = { specifier: string; target: ForwardTarget };
 
-/** Where a request was sent, so a failure log can be traced to one node and installation. */
+/** Where a request was sent, so a failure log can be traced to it. */
 export function backendRouteFields(route: BackendRoute): Record<string, unknown> {
-  return {
-    nodeId: route.nodeId,
-    host: route.host,
-    installationId: route.installationId,
-    specifier: route.specifier,
-    signed: route.authToken !== null,
-  };
+  return { ...targetLogFields(route.target), specifier: route.specifier };
 }
 
 /**

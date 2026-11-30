@@ -1,7 +1,7 @@
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { resolveAuth } from "../ai-sdk";
 import type { AuthResult } from "../auth";
-import { backendSocket } from "../backend-fetch";
+import { forwardSocket, targetLogFields } from "../forward-target";
 import { getModelInfo, type ModelLookupFailure } from "../model-data";
 import { recordFailedRequest, recordUsage } from "../usage";
 import { errorResponse } from "../util";
@@ -61,12 +61,12 @@ export const realtimeSocketHandler: WebSocketHandler<RealtimeSocketData> = {
       send: (event) => ws.send(JSON.stringify(event)),
       resolveModel: (publicModel) => resolveRealtimeModel(auth, publicModel),
       connectEngine: (info, handlers) => {
-        const socket = backendSocket(info, "/v1/realtime", {
+        const socket = forwardSocket(info.target, "/v1/realtime", {
           onMessage: (data) => {
             try {
               handlers.onEvent(JSON.parse(data));
             } catch (err) {
-              log.warn({ err, installationId: info.installationId }, "Malformed realtime backend event, skipping");
+              log.warn({ err, ...targetLogFields(info.target) }, "Malformed realtime backend event, skipping");
             }
           },
           onClose: handlers.onClose,

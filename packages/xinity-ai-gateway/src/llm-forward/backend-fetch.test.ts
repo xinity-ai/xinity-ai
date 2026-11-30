@@ -101,6 +101,8 @@ describe("across a real connection", () => {
     });
 
     const provider = nodeProvider({
+      type: "daemon",
+      nodeId: "node-1",
       host: `127.0.0.1:${server.port}`,
       installationId: "inst-1",
       tls: false,

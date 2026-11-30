@@ -18,14 +18,9 @@ mock.module("../auth", () => ({
 
 let mockPort = 0;
 const getModelInfo = jest.fn<typeof getModelInfoT>(async () => modelFound({
-  installationId: "inst-1",
-  nodeId: "node-1",
-  host: `localhost:${mockPort}`,
+  target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
   specifier: "test-embedding",
   model: "test-embedding",
-  driver: "vllm",
-  authToken: null,
-  tls: false,
   type: "embedding",
   tags: [],
   requestParams: {},
@@ -201,14 +196,9 @@ describe("handleEmbeddingGeneration", () => {
 
   test("returns 400 when model type is wrong", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
-      installationId: "inst-1",
-      nodeId: "node-1",
-      host: `localhost:${mockPort}`,
+      target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
       specifier: "test-chat-model",
       model: "test-chat-model",
-      driver: "vllm",
-      authToken: null,
-      tls: false,
       type: "chat",
       tags: [],
       requestParams: {},

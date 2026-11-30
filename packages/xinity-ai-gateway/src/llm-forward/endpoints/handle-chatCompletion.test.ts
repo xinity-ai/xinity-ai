@@ -29,14 +29,9 @@ mock.module("../auth", () => ({
 
 let mockPort = 0;
 const getModelInfo = jest.fn<typeof getModelInfoT>(async () => modelFound({
-  installationId: "inst-1",
-  nodeId: "node-1",
-  host: `localhost:${mockPort}`,
+  target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
   specifier: "test-model",
   model: "test-model",
-  driver: "vllm",
-  authToken: null,
-  tls: false,
   tags: ["tools"],
   requestParams: {},
   maxContextLength: 131072,
@@ -286,14 +281,9 @@ describe("handleChatCompletion", () => {
 
   test("should reject structured_outputs for non-vLLM driver", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
-      installationId: "inst-1",
-      nodeId: "node-1",
-      host: `localhost:${mockPort}`,
+      target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "ollama", authToken: null, tls: false },
       specifier: "test-model",
       model: "test-model",
-      driver: "ollama",
-      authToken: null,
-      tls: false,
       tags: [],
       requestParams: {},
       maxContextLength: 131072,
@@ -365,14 +355,9 @@ describe("handleChatCompletion, reasoning_effort", () => {
 
   test("lets a model's requestParams allowlist override the top-level field", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
-      installationId: "inst-1",
-      nodeId: "node-1",
-      host: `localhost:${mockPort}`,
+      target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
       specifier: "test-model",
       model: "test-model",
-      driver: "vllm",
-      authToken: null,
-      tls: false,
       tags: ["tools"],
       requestParams: { reasoning_effort: "string" },
       maxContextLength: 131072,
@@ -608,14 +593,9 @@ describe("handleChatCompletion, tool calling", () => {
 
   test("should reject tools when catalog explicitly says model does not support them", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
-      installationId: "inst-1",
-      nodeId: "node-1",
-      host: `localhost:${mockPort}`,
+      target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
       specifier: "test-model",
       model: "test-model",
-      driver: "vllm",
-      authToken: null,
-      tls: false,
       tags: [],
       requestParams: {},
       maxContextLength: 131072,
@@ -641,14 +621,9 @@ describe("handleChatCompletion, tool calling", () => {
 
   test("should allow tools when catalog entry is missing (legacy fallback, tags undefined)", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
-      installationId: "inst-1",
-      nodeId: "node-1",
-      host: `localhost:${mockPort}`,
+      target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
       specifier: "test-model",
       model: "test-model",
-      driver: "vllm",
-      authToken: null,
-      tls: false,
       tags: undefined,
       requestParams: undefined,
       maxContextLength: 131072,
@@ -1321,14 +1296,9 @@ describe("handleChatCompletion, usage recording", () => {
 
   test("a model's requestParams cannot turn off continuous_usage_stats", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
-      installationId: "inst-1",
-      nodeId: "node-1",
-      host: `localhost:${mockPort}`,
+      target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
       specifier: "test-model",
       model: "test-model",
-      driver: "vllm",
-      authToken: null,
-      tls: false,
       tags: ["tools"],
       requestParams: { "stream_options.continuous_usage_stats": "boolean" },
       maxContextLength: 131072,

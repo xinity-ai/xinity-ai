@@ -1,0 +1,91 @@
+import type { OpenAICompatibleProvider } from "@ai-sdk/openai-compatible";
+import {
+  backendPostForm,
+  backendPostJson,
+  backendSocket,
+  nodeProvider,
+  type BackendSocket,
+  type BackendSocketHandlers,
+} from "./backend-fetch";
+
+/** An installation on one of our own nodes, reached through its daemon's inference proxy. */
+export type DaemonTarget = {
+  type: "daemon";
+  nodeId: string | null;
+  /** Daemon host:port. */
+  host: string;
+  installationId: string;
+  /** Inference driver of the installation (e.g. "ollama", "vllm"). */
+  driver: string;
+  /** Per-node token proving the gateway to the daemon. */
+  authToken: string | null;
+  tls: boolean;
+};
+
+export type ForwardTarget = DaemonTarget;
+
+/** What a usage event records about where a request was served. */
+export type UsageAttribution = { nodeId: string | null };
+
+type TargetHandlers<T extends ForwardTarget> = {
+  postJson: (target: T, path: string, body: unknown, signal: AbortSignal) => Promise<Response>;
+  postForm: (target: T, path: string, form: FormData, signal: AbortSignal) => Promise<Response>;
+  socket: (target: T, path: string, handlers: BackendSocketHandlers) => BackendSocket;
+  provider: (target: T) => OpenAICompatibleProvider;
+  acceptsStructuredOutputs: (target: T) => boolean;
+  logFields: (target: T) => Record<string, unknown>;
+  attribution: (target: T) => UsageAttribution;
+};
+
+const FORWARD_TARGETS: { [K in ForwardTarget["type"]]: TargetHandlers<Extract<ForwardTarget, { type: K }>> } = {
+  daemon: {
+    postJson: backendPostJson,
+    postForm: backendPostForm,
+    socket: backendSocket,
+    provider: nodeProvider,
+    acceptsStructuredOutputs: (target) => target.driver === "vllm",
+    logFields: (target) => ({
+      nodeId: target.nodeId,
+      host: target.host,
+      installationId: target.installationId,
+      signed: target.authToken !== null,
+    }),
+    attribution: (target) => ({ nodeId: target.nodeId }),
+  },
+};
+
+// The one place the target's type picks its handlers, so every caller stays typed by its target.
+function handlersOf<T extends ForwardTarget>(target: T): TargetHandlers<T> {
+  return FORWARD_TARGETS[target.type] as unknown as TargetHandlers<T>;
+}
+
+/** Post a JSON body to the target's OpenAI compatible `path`, such as /v1/embeddings. */
+export function forwardPostJson(target: ForwardTarget, path: string, body: unknown, signal: AbortSignal): Promise<Response> {
+  return handlersOf(target).postJson(target, path, body, signal);
+}
+
+/** Post a multipart form to the target's `path`. No Content-Type is set so fetch derives the boundary. */
+export function forwardPostForm(target: ForwardTarget, path: string, form: FormData, signal: AbortSignal): Promise<Response> {
+  return handlersOf(target).postForm(target, path, form, signal);
+}
+
+export function forwardSocket(target: ForwardTarget, path: string, handlers: BackendSocketHandlers): BackendSocket {
+  return handlersOf(target).socket(target, path, handlers);
+}
+
+export function forwardProvider(target: ForwardTarget): OpenAICompatibleProvider {
+  return handlersOf(target).provider(target);
+}
+
+export function acceptsStructuredOutputs(target: ForwardTarget): boolean {
+  return handlersOf(target).acceptsStructuredOutputs(target);
+}
+
+/** Where a request was sent, so a failure log can be traced to it. */
+export function targetLogFields(target: ForwardTarget): Record<string, unknown> {
+  return handlersOf(target).logFields(target);
+}
+
+export function usageAttribution(target: ForwardTarget | undefined): UsageAttribution {
+  return target ? handlersOf(target).attribution(target) : { nodeId: null };
+}

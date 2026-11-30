@@ -191,8 +191,8 @@ describe("deep research", () => {
 
   test("rejects when model lacks tool support", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
-      installationId: "inst-1", nodeId: "node-1", host: `localhost:${server.port}`, specifier: "test-model", model: "test-model",
-      driver: "vllm", authToken: null, tls: false, tags: [],
+      target: { type: "daemon", nodeId: "node-1", host: `localhost:${server.port}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
+      specifier: "test-model", model: "test-model", tags: [],
       maxContextLength: 131072, release: () => {},
     }));
 

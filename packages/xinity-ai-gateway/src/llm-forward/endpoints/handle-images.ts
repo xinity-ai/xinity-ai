@@ -6,7 +6,7 @@ import { formatMediaRef } from "common-env/media-ref";
 import type { StorableImageType } from "common-env/media-types";
 import { errorResponse, extractAllowedRequestParams, forwardBackendError, recordUsage, rethrowIfAborted } from "../util";
 import { pathParam, withEndpointGuards } from "../endpoint-guards";
-import { backendPostForm, backendPostJson } from "../backend-fetch";
+import { forwardPostForm, forwardPostJson } from "../forward-target";
 import type { ModelInfo } from "../model-data";
 import type { AuthResult } from "../auth";
 import { mediaStore, sniffImageType, storeMedia } from "../../media-store";
@@ -403,7 +403,7 @@ export const handleImageGeneration = withEndpointGuards({
 
     const requestParams = engineRequestParams(body, rawBody, modelInfo);
     const signal = AbortSignal.any([req.signal, AbortSignal.timeout(config.inference.backendTimeoutMs())]);
-    const backendResponse = await backendPostJson(modelInfo, "/v1/images/generations", {
+    const backendResponse = await forwardPostJson(modelInfo.target, "/v1/images/generations", {
       ...requestParams,
       model: modelInfo.model,
       prompt: body.prompt,
@@ -508,7 +508,7 @@ export const handleImageEdit = withEndpointGuards({
     const requestParams = engineRequestParams(body, typedFormParams(rawBody, modelInfo.requestParams), modelInfo);
     const signal = AbortSignal.any([req.signal, AbortSignal.timeout(config.inference.backendTimeoutMs())]);
     const form = engineForm({ ...requestParams, model: modelInfo.model, prompt: body.prompt, response_format: "b64_json" }, inputImages, mask?.png ?? null);
-    const backendResponse = await backendPostForm(modelInfo, "/v1/images/edits", form, signal);
+    const backendResponse = await forwardPostForm(modelInfo.target, "/v1/images/edits", form, signal);
     return respondWithImages({
       auth, modelInfo, originalModel, endpoint: "images_edits", prompt: body.prompt, inputImages, requestParams, callStartTime,
       responseFormat: body.response_format ?? "b64_json", origin: requestOrigin(req),

@@ -20,7 +20,8 @@ import {
   type FailedRequestContext,
   type UsageData,
 } from "../util";
-import { backendPostForm, createIdleTimeout, type IdleTimeout } from "../backend-fetch";
+import { createIdleTimeout, type IdleTimeout } from "../backend-fetch";
+import { forwardPostForm } from "../forward-target";
 import { config } from "../../config";
 import { BackendTranscriptionChunkSchema, BackendUsageSchema } from "../backend-schemas";
 import { recordTimeToFirstToken } from "../../metrics";
@@ -315,7 +316,7 @@ export async function handleTranscription(req: Request): Promise<Response> {
     const idle = wantsStream ? createIdleTimeout() : undefined;
     const timeoutSignal = idle?.signal ?? AbortSignal.timeout(config.inference.backendTimeoutMs());
     const signal = AbortSignal.any([req.signal, timeoutSignal]);
-    const backendResponse = await backendPostForm(modelInfo, "/v1/audio/transcriptions", form as FormData, signal);
+    const backendResponse = await forwardPostForm(modelInfo.target, "/v1/audio/transcriptions", form as FormData, signal);
     if (!backendResponse.ok) {
       return noteFailedRequest(await forwardBackendError(backendResponse, log, modelInfo));
     }

@@ -3,7 +3,7 @@ import { errorResponse, forwardBackendError, recordUsage, rethrowIfAborted } fro
 import { withEndpointGuards } from "../endpoint-guards";
 import { rootLogger } from "../../logger";
 import { config } from "../../config";
-import { backendPostJson } from "../backend-fetch";
+import { forwardPostJson } from "../forward-target";
 
 const log = rootLogger.child({ name: "handle-rerank" });
 
@@ -27,7 +27,7 @@ export const handleRerank = withEndpointGuards({
   handler: async ({ auth, body, modelInfo, originalModel, req }) => {
     const callStartTime = Date.now();
     const signal = AbortSignal.any([req.signal, AbortSignal.timeout(config.inference.backendTimeoutMs())]);
-    const backendResponse = await backendPostJson(modelInfo, "/v1/rerank", {
+    const backendResponse = await forwardPostJson(modelInfo.target, "/v1/rerank", {
       model: modelInfo.model,
       query: body.query,
       documents: body.documents,

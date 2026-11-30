@@ -230,16 +230,19 @@ export async function selectAdmittedHost({ final, early, progress, publicSpecifi
   return {
     status: "found",
     info: {
-      installationId: location.installationId,
-      nodeId: location.nodeId,
-      host: result.host,
+      target: {
+        type: "daemon",
+        nodeId: location.nodeId,
+        host: result.host,
+        installationId: location.installationId,
+        driver,
+        authToken,
+        tls,
+      },
       specifier: resolvedSpecifier,
       // Best-effort pass-through: when the catalog cannot resolve the specifier,
       // forward it as the model name and let the backend reject a mismatch.
       model: meta.engineSpecifier ?? resolvedSpecifier,
-      driver,
-      authToken,
-      tls,
       type: meta.type,
       tags: meta.tags,
       maxContextLength: meta.maxContextLength,

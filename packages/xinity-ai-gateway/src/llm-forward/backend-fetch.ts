@@ -1,6 +1,7 @@
 import { createOpenAICompatible, type OpenAICompatibleProvider } from "@ai-sdk/openai-compatible";
 import { signRequest } from "common-env";
 import { config } from "../config";
+import type { DaemonTarget } from "./forward-target";
 
 const customCa = config.inference.ca;
 const tlsOptions = customCa ? { ca: customCa } : undefined;
@@ -23,7 +24,7 @@ export function backendFetch(url: string | URL | Request, init?: RequestInit & {
   return fetch(url, { ...init, headers, ...(tlsOptions ? { tls: tlsOptions } : {}) });
 }
 
-type BackendTarget = { host: string; installationId: string; tls: boolean; authToken: string | null };
+type BackendTarget = Omit<DaemonTarget, "type" | "nodeId" | "driver">;
 
 export type BackendSocketHandlers = {
   onMessage: (data: string) => void;
@@ -62,7 +63,7 @@ export function backendSocket(target: BackendTarget, path: string, handlers: Bac
   };
 }
 
-export function nodeProvider(target: BackendTarget & { driver: string }): OpenAICompatibleProvider {
+export function nodeProvider(target: DaemonTarget): OpenAICompatibleProvider {
   const authToken = target.authToken ?? undefined;
   return createOpenAICompatible({
     name: target.driver,

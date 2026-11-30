@@ -18,14 +18,9 @@ mock.module("../auth", () => ({
 
 let mockPort = 0;
 const getModelInfo = jest.fn<typeof getModelInfoT>(async () => modelFound({
-  installationId: "inst-1",
-  nodeId: "node-1",
-  host: `localhost:${mockPort}`,
+  target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
   specifier: "test-model",
   model: "test-model",
-  driver: "vllm",
-  authToken: null,
-  tls: false,
   tags: [],
   requestParams: {},
   maxContextLength: 131072,

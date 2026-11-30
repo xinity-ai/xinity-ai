@@ -73,14 +73,9 @@ afterAll(() => {
 
 function modelReleasingTo(release: () => void) {
   return modelFound({
-    installationId: "inst-1",
-    nodeId: "node-1",
-    host: `localhost:${server.port}`,
+    target: { type: "daemon", nodeId: "node-1", host: `localhost:${server.port}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
     specifier: "test-model",
     model: "test-model",
-    driver: "vllm",
-    authToken: null,
-    tls: false,
     tags: [],
     maxContextLength: 131072,
     release,
@@ -469,14 +464,9 @@ describe("handleResponses", () => {
 
   test("should reject function tools when catalog explicitly says model does not support them", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
-      installationId: "inst-1",
-      nodeId: "node-1",
-      host: `localhost:${server.port}`,
+      target: { type: "daemon", nodeId: "node-1", host: `localhost:${server.port}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
       specifier: "test-model",
       model: "test-model",
-      driver: "vllm",
-      authToken: null,
-      tls: false,
       tags: [],
       maxContextLength: 131072,
       release: () => {},
@@ -504,14 +494,9 @@ describe("handleResponses", () => {
 
   test("should allow function tools when catalog entry is missing (legacy fallback, tags undefined)", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
-      installationId: "inst-1",
-      nodeId: "node-1",
-      host: `localhost:${server.port}`,
+      target: { type: "daemon", nodeId: "node-1", host: `localhost:${server.port}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
       specifier: "test-model",
       model: "test-model",
-      driver: "vllm",
-      authToken: null,
-      tls: false,
       tags: undefined,
       maxContextLength: 131072,
       release: () => {},
@@ -537,14 +522,9 @@ describe("handleResponses", () => {
 
   test("should reject structured output when catalog explicitly says model does not support tools", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
-      installationId: "inst-1",
-      nodeId: "node-1",
-      host: `localhost:${server.port}`,
+      target: { type: "daemon", nodeId: "node-1", host: `localhost:${server.port}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
       specifier: "test-model",
       model: "test-model",
-      driver: "vllm",
-      authToken: null,
-      tls: false,
       tags: [],
       maxContextLength: 131072,
       release: () => {},
@@ -576,14 +556,9 @@ describe("handleResponses", () => {
 
   test("should allow structured output when catalog entry is missing (legacy fallback, tags undefined)", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
-      installationId: "inst-1",
-      nodeId: "node-1",
-      host: `localhost:${server.port}`,
+      target: { type: "daemon", nodeId: "node-1", host: `localhost:${server.port}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
       specifier: "test-model",
       model: "test-model",
-      driver: "vllm",
-      authToken: null,
-      tls: false,
       tags: undefined,
       maxContextLength: 131072,
       release: () => {},

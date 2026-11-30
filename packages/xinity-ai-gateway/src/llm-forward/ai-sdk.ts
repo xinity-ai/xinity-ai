@@ -5,7 +5,7 @@ import { getModelInfo, type ModelInfo } from "./model-data";
 import { errorResponse, modelLookupFailureResponse } from "./util";
 import { resolveApplicationByName } from "./application-resolver";
 import { releaseCallbacks } from "./release-registry";
-import { nodeProvider } from "./backend-fetch";
+import { forwardProvider } from "./forward-target";
 import { isDeepResearchRequest, stripDeepResearchSuffix } from "./deep-research/detect";
 
 export type ResolvedModel = {
@@ -142,5 +142,5 @@ export async function resolveAuthorizedModel(
   const resolved = await resolveModel(req);
   if (resolved instanceof Response) return resolved;
 
-  return { ...resolved, provider: nodeProvider(resolved.modelInfo) };
+  return { ...resolved, provider: forwardProvider(resolved.modelInfo.target) };
 }

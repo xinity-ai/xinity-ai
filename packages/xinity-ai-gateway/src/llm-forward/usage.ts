@@ -5,6 +5,7 @@ import type { AuthResult } from "./auth";
 import type { ApiCallInputMessage, InferenceEndpoint } from "common-db";
 import type { ModelType } from "common-env/model-catalog";
 import { rootLogger } from "../logger";
+import { usageAttribution, type ForwardTarget } from "./forward-target";
 
 const log = rootLogger.child({ name: "usage" });
 
@@ -36,7 +37,7 @@ export function callWillBeLogged(auth: AuthResult, logCalls?: boolean): boolean 
 export type RecordUsageContext = {
   usage: UsageData | null | undefined;
   auth: AuthResult;
-  modelInfo: { specifier: string; nodeId?: string | null; type?: ModelType };
+  modelInfo: { specifier: string; target?: ForwardTarget; type?: ModelType };
   callStartTime: number;
   logCalls?: boolean;
   deployment?: string;
@@ -65,7 +66,7 @@ export const recordUsage = ({
     ...(tokens ?? { inputTokens: 0, outputTokens: 0 }),
     duration: durationMs,
     logged: shouldLog,
-    nodeId: modelInfo.nodeId ?? null,
+    ...usageAttribution(modelInfo.target),
     success: true,
     modelType: modelInfo.type ?? null,
   });
@@ -75,7 +76,7 @@ export const recordUsage = ({
 
 export type FailedRequestContext = {
   auth: AuthResult;
-  modelInfo: { specifier: string; nodeId?: string | null; type?: ModelType };
+  modelInfo: { specifier: string; target?: ForwardTarget; type?: ModelType };
   callStartTime: number;
 };
 
@@ -95,7 +96,7 @@ export function recordFailedRequest({ auth, modelInfo, callStartTime }: FailedRe
     ...tokens,
     duration: Date.now() - callStartTime,
     logged: false,
-    nodeId: modelInfo.nodeId ?? null,
+    ...usageAttribution(modelInfo.target),
     success: false,
     modelType: modelInfo.type ?? null,
   });
@@ -104,7 +105,7 @@ export function recordFailedRequest({ auth, modelInfo, callStartTime }: FailedRe
 /** What every surface hands to `logChatUsage`, whichever endpoint served the call. */
 export type CallLogFields = {
   readonly auth: AuthResult;
-  readonly modelInfo: { model: string; specifier: string; nodeId?: string | null };
+  readonly modelInfo: { model: string; specifier: string; target?: ForwardTarget };
   readonly publicSpecifier: string;
   readonly endpoint: InferenceEndpoint;
   readonly inferenceCallId?: string | null;
