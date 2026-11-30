@@ -83,26 +83,26 @@ export async function resolveExternal(payload: ExternalPayload): Promise<ModelLo
 
   const cooling = await coolingUntil(payload.credentials.map((credential) => credential.id));
   const start = nextCredential.get(payload.id) ?? 0;
-  for (let offset = 0; offset < payload.credentials.length; offset++) {
-    const index = (start + offset) % payload.credentials.length;
+  const rotated = payload.credentials.map((_, offset) => (start + offset) % payload.credentials.length);
+  const usable = rotated.flatMap((index) => {
     const credential = payload.credentials[index]!;
-    if (cooling.has(credential.id)) {
-      continue;
-    }
-    const key = openKey(payload, credential);
-    if (key === undefined) {
-      continue;
-    }
-    nextCredential.set(payload.id, index + 1);
+    const key = cooling.has(credential.id) ? undefined : openKey(payload, credential);
+    return key === undefined
+      ? []
+      : [{ index, credential: { id: credential.id, label: credential.label, headers: CREDENTIAL_HEADERS[credential.auth.type](key) } }];
+  });
+
+  const [first] = usable;
+  if (first) {
+    nextCredential.set(payload.id, first.index + 1);
     return {
       status: "found",
       info: {
         target: {
           type: "external",
           baseUrl: payload.connection.baseUrl,
-          headers: CREDENTIAL_HEADERS[credential.auth.type](key),
-          credentialId: credential.id,
-          credentialLabel: credential.label,
+          credentials: usable.map(({ credential }) => credential),
+          served: first.credential,
         },
         specifier: payload.model,
         model: payload.model,

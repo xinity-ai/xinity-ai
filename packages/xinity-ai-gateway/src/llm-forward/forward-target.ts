@@ -23,14 +23,21 @@ export type DaemonTarget = {
   tls: boolean;
 };
 
-/** An endpoint outside the cluster, reached with one of its deployment's credentials. */
+export type ExternalCredential = {
+  id: string;
+  label: string;
+  /** Authentication for the upstream, carrying the credential's key. Never logged. */
+  headers: Record<string, string>;
+};
+
+/** An endpoint outside the cluster, reached with its deployment's credentials. */
 export type ExternalTarget = {
   type: "external";
   baseUrl: string;
-  /** Authentication for the upstream, carrying the credential's key. Never logged. */
-  headers: Record<string, string>;
-  credentialId: string;
-  credentialLabel: string;
+  /** The usable credentials, in the order a request tries them. */
+  credentials: ExternalCredential[];
+  /** The credential of the latest attempt. Failover moves it on, so usage and logs name the one that answered. */
+  served: ExternalCredential;
 };
 
 export type ForwardTarget = DaemonTarget | ExternalTarget;
@@ -73,8 +80,8 @@ const FORWARD_TARGETS: { [K in ForwardTarget["type"]]: TargetHandlers<Extract<Fo
     provider: externalProvider,
     acceptsStructuredOutputs: () => true,
     capabilitiesKnown: false,
-    logFields: (target) => ({ origin: new URL(target.baseUrl).origin, credential: target.credentialLabel }),
-    attribution: (target) => ({ nodeId: null, credentialId: target.credentialId }),
+    logFields: (target) => ({ origin: new URL(target.baseUrl).origin, credential: target.served.label }),
+    attribution: (target) => ({ nodeId: null, credentialId: target.served.id }),
   },
 };
 

@@ -311,9 +311,8 @@ describe("handleChatCompletion", () => {
       target: {
         type: "external",
         baseUrl: `http://localhost:${mockPort}/v1`,
-        headers: { authorization: "Bearer sk-test" },
-        credentialId: "cred-1",
-        credentialLabel: "team-a",
+        credentials: [{ id: "cred-1", label: "team-a", headers: { authorization: "Bearer sk-test" } }],
+        served: { id: "cred-1", label: "team-a", headers: { authorization: "Bearer sk-test" } },
       },
       specifier: "upstream-model",
       model: "upstream-model",

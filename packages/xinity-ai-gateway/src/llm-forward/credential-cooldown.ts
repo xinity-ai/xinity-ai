@@ -3,7 +3,7 @@ import type { CredentialFailure } from "common-env";
 import { getDB } from "../db";
 import { cache } from "../cache";
 import { rootLogger } from "../logger";
-import type { ExternalTarget } from "./forward-target";
+import type { ExternalCredential } from "./forward-target";
 
 const log = rootLogger.child({ name: "credential-cooldown" });
 
@@ -19,6 +19,11 @@ const COOLDOWN_RULES: Partial<Record<number, CooldownRule>> = {
   401: { reason: "rejected", seconds: () => REFUSED_SECONDS },
   403: { reason: "rejected", seconds: () => REFUSED_SECONDS },
 };
+
+/** Whether the upstream refused the credential rather than failed itself. */
+export function isCredentialFailure(status: number): boolean {
+  return COOLDOWN_RULES[status] !== undefined;
+}
 
 function retryAfterSeconds(response: Response): number | undefined {
   const header = response.headers.get("retry-after");
@@ -56,8 +61,8 @@ export async function coolingUntil(credentialIds: string[]): Promise<Map<string,
   }
 }
 
-/** Puts the target's credential on cooldown when the upstream refused it. */
-export async function noteUpstreamResponse(target: ExternalTarget, response: Response): Promise<void> {
+/** Puts the credential on cooldown when the upstream refused it. */
+export async function noteUpstreamResponse(credential: ExternalCredential, response: Response): Promise<void> {
   const rule = COOLDOWN_RULES[response.status];
   if (!rule) {
     return;
@@ -66,13 +71,13 @@ export async function noteUpstreamResponse(target: ExternalTarget, response: Res
   const now = Date.now();
   const until = now + seconds * 1000;
   try {
-    const alreadyCooling = (await coolingUntil([target.credentialId])).has(target.credentialId);
-    await cache.set(`${COOLDOWN_PREFIX}${target.credentialId}`, String(until), seconds);
+    const alreadyCooling = (await coolingUntil([credential.id])).has(credential.id);
+    await cache.set(`${COOLDOWN_PREFIX}${credential.id}`, String(until), seconds);
     if (alreadyCooling) {
       return;
     }
-    log.warn({ credential: target.credentialLabel, status: response.status, seconds }, "Credential cooling down after the upstream refused it");
-    await _deps.writeLastFailure(target.credentialId, {
+    log.warn({ credential: credential.label, status: response.status, seconds }, "Credential cooling down after the upstream refused it");
+    await _deps.writeLastFailure(credential.id, {
       version: 1,
       reason: rule.reason,
       status: response.status,
@@ -80,6 +85,6 @@ export async function noteUpstreamResponse(target: ExternalTarget, response: Res
       until: new Date(until).toISOString(),
     });
   } catch (err) {
-    log.error({ err, credential: target.credentialLabel }, "Failed to record a credential cooldown");
+    log.error({ err, credential: credential.label }, "Failed to record a credential cooldown");
   }
 }

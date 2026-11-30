@@ -45,7 +45,7 @@ function payload(id: string, credentials: ExternalPayload["credentials"]): Exter
 }
 
 function headersOf(lookup: ModelLookup): Record<string, string> | undefined {
-  return lookup.status === "found" && lookup.info.target.type === "external" ? lookup.info.target.headers : undefined;
+  return lookup.status === "found" && lookup.info.target.type === "external" ? lookup.info.target.served.headers : undefined;
 }
 
 describe("resolveExternal", () => {
@@ -90,7 +90,7 @@ describe("resolveExternal", () => {
   describe("after the upstream refuses a credential", () => {
     const targetOf = (lookup: ModelLookup) => (lookup.status === "found" ? lookup.info.target as ExternalTarget : undefined);
     const refuse = (target: ExternalTarget | undefined, status: number, headers: Record<string, string> = {}) =>
-      noteUpstreamResponse(target!, new Response(null, { status, headers }));
+      noteUpstreamResponse(target!.served, new Response(null, { status, headers }));
 
     test("moves on to the next credential while the refused one cools down", async () => {
       const both = payload("ext-cool", [credential("cred-a", "sk-a"), credential("cred-b", "sk-b")]);
