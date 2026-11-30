@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { aiNodeT, deploymentCanaryT, deploymentLegacyT, deploymentManagedT, deploymentT, modelInstallationStateT, modelInstallationT } from "../schema/models";
+import { aiNodeT, deploymentCanaryT, deploymentExternalT, deploymentLegacyT, deploymentManagedT, deploymentT, modelInstallationStateT, modelInstallationT } from "../schema/models";
 
 /**
  * The node is live: available and not removed.
@@ -49,6 +49,12 @@ export const managedOfDeployment = sql`${deploymentManagedT.id} = ${deploymentT.
  * Needs `deployment` and `deployment_canary`. Use as the ON when joining one onto the other.
  */
 export const canaryOfDeployment = sql`${deploymentCanaryT.id} = ${deploymentT.canaryId}`;
+
+/**
+ * The external row is the one the deployment points at.
+ * Needs `deployment` and `deployment_external`. Use as the ON when joining one onto the other.
+ */
+export const externalOfDeployment = sql`${deploymentExternalT.id} = ${deploymentT.externalId}`;
 
 /**
  * The installation serves the deployment, through its legacy or managed row or either member of its canary.

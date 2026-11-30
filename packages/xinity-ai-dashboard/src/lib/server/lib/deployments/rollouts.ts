@@ -140,6 +140,7 @@ const ROLLOUTS: { [T in DeploymentType]: Partial<VariantHandlers<RolloutTarget, 
   legacy: {},
   managed: { canary: startCanary, managed: switchModel },
   canary: { managed: endCanary },
+  external: {},
 };
 
 export function reviewRollout(entry: Deployment, target: RolloutTarget): Promise<RolloutReview> {

@@ -1,4 +1,4 @@
-import { sql, deploymentExternalT, deploymentExternalCredentialT } from "common-db";
+import { inArray, sql, deploymentExternalT, deploymentExternalCredentialT, type Deployment } from "common-db";
 import {
   createSecretKeyring,
   egressAllowed,
@@ -11,6 +11,7 @@ import { getDB } from "../db";
 import { config } from "../config";
 import { rootLogger } from "../logger";
 import type { ModelLookup } from "./model-data";
+import type { GatewayDeploymentType, ModelDescription } from "./deployment-types";
 import { coolingUntil } from "./credential-cooldown";
 
 const log = rootLogger.child({ name: "external-deployment" });
@@ -118,3 +119,25 @@ export async function resolveExternal(payload: ExternalPayload): Promise<ModelLo
   }
   return { status: "unavailable" };
 }
+
+async function describeExternal(entries: Deployment[]): Promise<Map<string, ModelDescription>> {
+  const ids = entries.flatMap((entry) => entry.externalId ?? []);
+  if (ids.length === 0) {
+    return new Map();
+  }
+  const rows = await getDB()
+    .select({ id: deploymentExternalT.id, metadata: deploymentExternalT.metadata })
+    .from(deploymentExternalT)
+    .where(inArray(deploymentExternalT.id, ids));
+  const contextLengths = new Map(rows.map((row) => [row.id, row.metadata.maxContextLength]));
+  return new Map(entries.flatMap((entry) => {
+    const maxModelLen = entry.externalId ? contextLengths.get(entry.externalId) : undefined;
+    return maxModelLen === undefined ? [] : [[entry.id, { status: "ready", canary: false, maxModelLen }] as const];
+  }));
+}
+
+export const externalDeployment: GatewayDeploymentType<ExternalPayload> = {
+  load: (entry) => (entry.externalId ? loadExternalRow(entry.externalId) : Promise.resolve(undefined)),
+  resolve: (payload) => resolveExternal(payload),
+  describe: describeExternal,
+};

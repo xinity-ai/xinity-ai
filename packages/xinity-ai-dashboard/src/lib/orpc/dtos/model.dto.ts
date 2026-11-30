@@ -4,6 +4,7 @@
 import { z } from "zod";
 import { OPTIMIZATION_GOALS } from "common-env/deployment-settings";
 import { rolloutAdvanceSchema } from "common-env/rollout-advance";
+import { credentialBalancingSchema, externalConnectionSchema, externalModelMetadataSchema } from "common-env/external-deployment";
 import { CommonDto, commonInputFilter } from "./common.dto";
 
 export const DeploymentSettingsDto = z.object({
@@ -109,10 +110,18 @@ export const CanaryDeploymentDto = z.object({
   to: CanaryMemberDto.describe("The model traffic moves to"),
 });
 
+export const ExternalDeploymentDto = z.object({
+  connection: externalConnectionSchema.describe("Where requests are sent"),
+  model: z.string().describe("Model name the upstream endpoint expects"),
+  metadata: externalModelMetadataSchema.describe("What the upstream model is, as entered for the deployment"),
+  balancing: credentialBalancingSchema.describe("How requests are spread over the credentials"),
+});
+
 export const DeploymentDto = z.discriminatedUnion("type", [
   DeploymentBaseDto.extend({ type: z.literal("legacy"), legacy: LegacyDeploymentDto }),
   DeploymentBaseDto.extend({ type: z.literal("managed"), managed: ManagedDeploymentDto }),
   DeploymentBaseDto.extend({ type: z.literal("canary"), canary: CanaryDeploymentDto }),
+  DeploymentBaseDto.extend({ type: z.literal("external"), external: ExternalDeploymentDto }),
 ]);
 export type DeploymentOutput = z.infer<typeof DeploymentDto>;
 export type DeploymentOf<T extends DeploymentOutput["type"]> = Extract<DeploymentOutput, { type: T }>;
@@ -209,5 +218,6 @@ export const DeploymentUpdateDto = DeploymentBaseInputDto.partial().extend({
   legacy: LegacyDeploymentPatchDto.optional(),
   managed: ManagedDeploymentPatchDto.optional(),
   canary: CanaryDeploymentPatchDto.optional(),
+  external: z.never().optional(),
 });
 export type DeploymentUpdate = z.infer<typeof DeploymentUpdateDto>;
