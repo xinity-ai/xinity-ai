@@ -1,7 +1,7 @@
 import { type InferSelectModel, sql } from "drizzle-orm";
 import { pgEnum, pgTable, real, text, timestamp, uuid, boolean, integer, jsonb, index, uniqueIndex, check } from "drizzle-orm/pg-core";
 import { organizationT } from "./orgSchema";
-import { DEPLOYMENT_TYPES, GROUP_STAGES, type DeploymentSettings, type RolloutAdvance, type GpuInfo, type InstallationGroup, type InterconnectPort } from "common-env";
+import { DEPLOYMENT_TYPES, GROUP_STAGES, type CredentialAuth, type CredentialBalancing, type CredentialFailure, type DeploymentSettings, type ExternalConnection, type ExternalModelMetadata, type RolloutAdvance, type GpuInfo, type InstallationGroup, type InterconnectPort } from "common-env";
 import { MODEL_TYPES } from "common-env/model-catalog";
 
 export const lifecycleStateEnum = pgEnum("lifecycle_state", ["downloading", "installing", "ready", "failed"]);
@@ -122,6 +122,37 @@ export const deploymentCanaryT = pgTable("deployment_canary", {
   check("deployment_canary_members_check", sql`${table.fromId} <> ${table.toId}`),
 ]);
 export type DeploymentCanary = InferSelectModel<typeof deploymentCanaryT>;
+
+/** A model served by an endpoint outside the cluster. */
+export const deploymentExternalT = pgTable("deployment_external", {
+  id: uuid().primaryKey().defaultRandom(),
+  connection: jsonb().notNull().$type<ExternalConnection>(),
+  /** Model name the upstream endpoint expects. */
+  model: text().notNull(),
+  metadata: jsonb().notNull().$type<ExternalModelMetadata>(),
+  balancing: jsonb().notNull().$type<CredentialBalancing>().default({ type: "round-robin", version: 1 }),
+
+  createdAt,
+  updatedAt,
+});
+export type DeploymentExternal = InferSelectModel<typeof deploymentExternalT>;
+
+/** A key an external deployment authenticates with. A deployment balances over all of its credentials. */
+export const deploymentExternalCredentialT = pgTable("deployment_external_credential", {
+  id: uuid().primaryKey().defaultRandom(),
+  externalId: uuid("external_id").notNull().references(() => deploymentExternalT.id, { onDelete: "cascade" }),
+  label: text().notNull(),
+  /** Sealed with XINITY_SECRET_KEY under the credential's id as context. */
+  sealedKey: text("sealed_key").notNull(),
+  auth: jsonb().notNull().$type<CredentialAuth>().default({ type: "bearer", version: 1 }),
+  lastFailure: jsonb("last_failure").$type<CredentialFailure>(),
+
+  createdAt,
+  updatedAt,
+}, table => [
+  uniqueIndex("deployment_external_credential_external_id_label_idx").on(table.externalId, table.label),
+]);
+export type DeploymentExternalCredential = InferSelectModel<typeof deploymentExternalCredentialT>;
 
 /**
  * Represents a known ai node, incl. its reachable ip in the system, estimated capacity and links to models deployed on it

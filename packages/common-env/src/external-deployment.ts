@@ -58,6 +58,16 @@ export const credentialBalancingSchema = z.discriminatedUnion("type", [
 ]);
 export type CredentialBalancing = z.infer<typeof credentialBalancingSchema>;
 
+/** Why the gateway last stopped using a credential, and until when. */
+export const credentialFailureSchema = z.object({
+  version: z.literal(1),
+  reason: z.enum(["rate-limited", "exhausted", "rejected"]),
+  status: z.number().int().describe("HTTP status the upstream answered with"),
+  at: z.iso.datetime(),
+  until: z.iso.datetime().describe("When the gateway tries the credential again"),
+});
+export type CredentialFailure = z.infer<typeof credentialFailureSchema>;
+
 export const externalModelMetadataSchema = z.object({
   version: z.literal(1),
   modelType: ModelTypeEnum.describe("Kind of model the upstream name refers to"),
