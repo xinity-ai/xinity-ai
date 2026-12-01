@@ -1,0 +1,143 @@
+# yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
+
+models:
+  dory-1.0-4b-bf16-vllm: &dory
+    name: Dory 1.0 4B
+    description: |
+      NVIDIA's small reasoning model for English and code. It runs its middle layers twice
+      for every word it writes, so it thinks harder than its size suggests while staying
+      cheap to host. It handles general questions, maths, coding and calling tools, and
+      reads up to 256K tokens at once.
+
+      Thinking is on by default: the model reasons before it answers, and the reasoning
+      comes back separately. `chat_template_kwargs: {"enable_thinking": false}` makes it
+      answer straight away. With thinking on, leave `max_tokens` generous enough for both
+      the reasoning and the answer.
+
+      This entry keeps the original, unreduced weights. The NVFP4 entry answers nearly as
+      well with less than half the memory and writes noticeably faster, so prefer it
+      wherever it can run. The four-loop entries think harder still, at the cost of speed.
+    url: https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16
+    license:
+      name: OpenMDW 1.1
+      url: https://openmdw.ai/license/1-1/
+      use: open
+    createdAt: 2026-10-16
+    registeredAt: 2026-12-01
+    engine: vllm
+    engineSpecifier: nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16
+    sizing:
+      <<: &dory-two-loop-shape
+        attentionHeads: 16
+        kvHeads: 4
+        maxContextLength: 262144
+        layers: 72
+        nonLayerWeightGb: 1.34
+        # 36 attention blocks (9 full, 27 on a 1024-token window), 4 kv heads at head_dim 256,
+        # bf16 cache. The 40 recurrent blocks hold 5 full and 15 windowed attention blocks,
+        # and with two loops cached per loop each of those counts twice: 14 full, 42 windowed.
+        # 2 * 14 * 4 * 256 * 2 per token, and 42 * 2 * 4 * 256 * 2 * 1024 per request in flight.
+        # minKvCacheGb is authored: vLLM charges the windowed groups whole blocks on top.
+        # Bracketed on vLLM 0.34: 15.92 aborts, 15.93 starts at 1.00x.
+        kvBytesPerToken: 57344
+        stateBytesPerSequence: 176160768
+        attentionLayers: 14
+        minKvCacheGb: 15.93
+      weightGb: 8.26  # measured resident, 7.69 GiB
+      largestFileGb: 7.95
+      weightBits: 16
+    type: chat
+    family: Dory 1.0
+    tags: [tools]
+    engineArgs:
+      - &dory-parsers
+        - --reasoning-parser
+        - nemotron_v3
+        - --tool-call-parser
+        - qwen3_coder
+      - &dory-two-loops
+        - --hf-overrides
+        - '{"n_recurrent_loops":2,"recurrent_kv_cache_mode":"per_loop"}'
+    requestParams:
+      chat_template_kwargs.enable_thinking: boolean
+    engineVersions:
+      min: "0.33.0"
+
+  dory-1.0-4b-nvfp4-vllm: &dory-nvfp4
+    <<: *dory
+    name: Dory 1.0 4B NVFP4
+    description: |
+      NVIDIA's own compressed build of Dory 1.0 4B, a small reasoning model for English and
+      code that runs its middle layers twice for every word it writes. It needs less than
+      half the memory of the original weights and writes noticeably faster, which makes it
+      the default choice where it runs.
+
+      Thinking is on by default and comes back separately from the answer.
+      `chat_template_kwargs: {"enable_thinking": false}` makes it answer straight away. It
+      calls tools and reads up to 256K tokens at once.
+
+      For harder agentic work, the four-loop NVFP4 entry thinks harder per word.
+    url: https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-NVFP4
+    engineSpecifier: nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-NVFP4
+    variantOf: dory-1.0-4b-bf16-vllm
+    platforms: [nvidia]
+    sizing:
+      <<: *dory-two-loop-shape
+      weightGb: 3.51  # measured resident, 3.27 GiB
+      largestFileGb: 3.2
+      weightBits: 4
+
+  dory-1.0-4b-bf16-four-loops-vllm:
+    <<: *dory
+    name: Dory 1.0 4B (four loops)
+    description: |
+      Dory 1.0 4B with its middle layers run four times per word instead of twice. NVIDIA
+      recommends this setting when accuracy matters more than speed, especially for agentic
+      work such as coding tasks that span many steps. It writes markedly slower than the
+      standard entry, and every request in flight takes more memory.
+
+      Thinking, tool calling and the 256K window behave exactly as on the standard entry.
+      The four-loop NVFP4 entry answers nearly as well with less memory and is considerably
+      faster, so prefer it wherever it can run.
+    variantOf: dory-1.0-4b-bf16-vllm
+    sizing:
+      <<: &dory-four-loop-shape
+        attentionHeads: 16
+        kvHeads: 4
+        maxContextLength: 262144
+        layers: 72
+        nonLayerWeightGb: 1.34
+        # Four loops cached per loop: the 5 full and 15 windowed recurrent blocks count four
+        # times, 24 full and 72 windowed in all.
+        # Bracketed on vLLM 0.34: 27.30 aborts, 27.31 starts at 1.00x.
+        kvBytesPerToken: 98304
+        stateBytesPerSequence: 301989888
+        attentionLayers: 24
+        minKvCacheGb: 27.31
+      weightGb: 8.26  # measured resident, 7.69 GiB
+      largestFileGb: 7.95
+      weightBits: 16
+    engineArgs:
+      - *dory-parsers
+      - &dory-four-loops
+        - --hf-overrides
+        - '{"n_recurrent_loops":4,"recurrent_kv_cache_mode":"per_loop"}'
+
+  dory-1.0-4b-nvfp4-four-loops-vllm:
+    <<: *dory-nvfp4
+    name: Dory 1.0 4B NVFP4 (four loops)
+    description: |
+      The NVFP4 build of Dory 1.0 4B with its middle layers run four times per word instead
+      of twice. NVIDIA recommends this setting when accuracy matters more than speed,
+      especially for agentic work such as coding tasks that span many steps. It writes
+      slower than the standard NVFP4 entry, and every request in flight takes more memory.
+
+      Thinking, tool calling and the 256K window behave exactly as on the standard entry.
+    sizing:
+      <<: *dory-four-loop-shape
+      weightGb: 3.51  # measured resident, 3.27 GiB
+      largestFileGb: 3.2
+      weightBits: 4
+    engineArgs:
+      - *dory-parsers
+      - *dory-four-loops
