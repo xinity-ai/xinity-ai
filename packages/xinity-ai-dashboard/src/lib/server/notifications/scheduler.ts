@@ -91,7 +91,14 @@ const READY_NOTICE: DeploymentNotice = {
   }),
 };
 
+const DOWN_NOTICE: DeploymentNotice = {
+  type: NotificationType.deployment_down,
+  label: "down",
+  data: (status) => ({ cause: status?.error ?? null }),
+};
+
 // A deployment short of replicas still answers every request, so only its page shows it.
+// To its callers a blocked deployment is down, so they get the same notice, with the policy's refusal as the cause.
 const NOTICE_ON_ENTERING: Partial<Record<TrackedPhase, DeploymentNotice>> = {
   ready: READY_NOTICE,
   partial: READY_NOTICE,
@@ -100,7 +107,8 @@ const NOTICE_ON_ENTERING: Partial<Record<TrackedPhase, DeploymentNotice>> = {
     label: "degraded",
     data: (status) => ({ notServing: status ? modelsNotServing(status).map(({ specifier }) => specifier) : [] }),
   },
-  down: { type: NotificationType.deployment_down, label: "down", data: (status) => ({ cause: status?.error ?? null }) },
+  down: DOWN_NOTICE,
+  blocked: DOWN_NOTICE,
   failed: {
     type: NotificationType.deployment_failed,
     label: "failed",
