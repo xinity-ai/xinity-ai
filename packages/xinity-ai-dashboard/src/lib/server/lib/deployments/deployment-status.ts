@@ -39,6 +39,7 @@ const WANTED: VariantHandlers<DeploymentOutput, Wanted> = {
     : [{ specifier: legacy.specifier, replicas: legacy.replicas }],
   managed: ({ managed }) => [{ specifier: managed.specifier, replicas: managed.replicas }],
   canary: ({ canary }) => splitWanted(canary.replicas, canary.progress, { specifier: canary.from.specifier, side: "from" }, { specifier: canary.to.specifier, side: "to" }),
+  external: () => [],
 };
 
 export const wantedOf = (deployment: DeploymentOutput) => handleVariant(WANTED, deployment);

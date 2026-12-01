@@ -1,7 +1,7 @@
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { resolveAuth } from "../ai-sdk";
 import type { AuthResult } from "../auth";
-import { backendSocket } from "../backend-fetch";
+import { capabilitiesKnown, forwardSocket, offersOperation, targetLogFields } from "../forward-target";
 import { getModelInfo, type ModelLookupFailure } from "../model-data";
 import { recordFailedRequest, recordUsage } from "../usage";
 import { errorResponse } from "../util";
@@ -21,6 +21,8 @@ const LOOKUP_REFUSALS: Record<ModelLookupFailure, { code: string; message: strin
   unknown: { code: "model_not_found", message: "Model not found" },
   unavailable: { code: "model_unavailable", message: "Model has no ready inference node" },
   busy: { code: "model_busy", message: "Model is at capacity, please retry" },
+  blocked: { code: "model_blocked", message: "Model is not available: the instance's egress policy does not allow its endpoint" },
+  cooling: { code: "model_rate_limited", message: "The model's upstream is rate limited, please retry" },
 };
 
 const openSockets = new Set<ServerWebSocket<RealtimeSocketData>>();
@@ -31,7 +33,8 @@ async function resolveRealtimeModel(auth: AuthResult, publicModel: string): Prom
     return { status: "refused", ...LOOKUP_REFUSALS[lookup.status] };
   }
   const info = lookup.info;
-  if (info.type !== TRANSCRIPTION_MODEL_TYPE || !info.tags?.includes(REALTIME_TAG)) {
+  const realtimeKnownMissing = capabilitiesKnown(info.target) && (info.type !== TRANSCRIPTION_MODEL_TYPE || !info.tags?.includes(REALTIME_TAG));
+  if (realtimeKnownMissing || !offersOperation(info.target, "realtime")) {
     info.release();
     return { status: "refused", code: "model_not_realtime", message: `Model '${publicModel}' does not support realtime transcription` };
   }
@@ -61,12 +64,12 @@ export const realtimeSocketHandler: WebSocketHandler<RealtimeSocketData> = {
       send: (event) => ws.send(JSON.stringify(event)),
       resolveModel: (publicModel) => resolveRealtimeModel(auth, publicModel),
       connectEngine: (info, handlers) => {
-        const socket = backendSocket(info, "/v1/realtime", {
+        const socket = forwardSocket(info.target, "/v1/realtime", {
           onMessage: (data) => {
             try {
               handlers.onEvent(JSON.parse(data));
             } catch (err) {
-              log.warn({ err, installationId: info.installationId }, "Malformed realtime backend event, skipping");
+              log.warn({ err, ...targetLogFields(info.target) }, "Malformed realtime backend event, skipping");
             }
           },
           onClose: handlers.onClose,

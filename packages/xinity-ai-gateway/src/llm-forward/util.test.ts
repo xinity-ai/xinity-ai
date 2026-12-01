@@ -55,7 +55,8 @@ describe("classifyStreamError", () => {
 });
 
 describe("forwardBackendError", () => {
-  const route = { model: "llama3:latest", nodeId: "node-1", host: "10.0.0.5:4010", installationId: "inst-1", specifier: "llama3:latest", authToken: "t" };
+  const target = { type: "daemon" as const, nodeId: "node-1", host: "10.0.0.5:4010", installationId: "inst-1", driver: "vllm", authToken: "t" as string | null, tls: false };
+  const route = { model: "llama3:latest", specifier: "llama3:latest", target };
 
   function capturingLog() {
     const log = rootLogger.child({ name: "util-test" });
@@ -77,7 +78,7 @@ describe("forwardBackendError", () => {
   test("passes other client errors through with the node that produced them logged", async () => {
     const { log, error } = capturingLog();
     const body = JSON.stringify({ error: { message: "context length exceeded" } });
-    const res = await forwardBackendError(new Response(body, { status: 400 }), log, { ...route, authToken: null });
+    const res = await forwardBackendError(new Response(body, { status: 400 }), log, { ...route, target: { ...target, authToken: null } });
 
     expect(res.status).toBe(400);
     expect(await res.text()).toBe(body);

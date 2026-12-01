@@ -45,6 +45,19 @@ A canary deployment names two models: the canary (`specifier`) and the model it 
 
 Canary deployments are configured through the [dashboard's Model Hub](dashboard.md#model-hub).
 
+## External Deployments
+
+An external deployment forwards its requests to an endpoint outside the cluster, under the model name that endpoint expects. The gateway forwards every request the endpoint's API offers and leaves it to the endpoint to refuse what its model cannot do.
+
+Requests take turns over the deployment's keys. When the endpoint refuses a key, the gateway tries the next one before anything reaches the caller, and the refused key rests:
+
+| Endpoint answers | The key rests for |
+|---|---|
+| `429` (rate limited) | as long as the endpoint's `Retry-After` asks, or 30 seconds without one |
+| `401`, `403` (refused) or `402` (out of quota) | 5 minutes |
+
+A key that rests is tried again once its rest ends. While every key rests, callers get `429` with a `Retry-After` for the soonest one. A request to a deployment whose endpoint the [egress policy](instance-administration.md#egress-policy) does not allow gets `403`. A realtime session stays on the key it started with.
+
 ## Request Recording
 
 Usage is recorded for every call: model, duration, token counts, API key, application and organization. The call's content, meaning its input and output messages, is recorded only on the endpoints below.

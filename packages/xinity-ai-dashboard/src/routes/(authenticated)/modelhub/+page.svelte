@@ -80,7 +80,14 @@
   const readyReplicas = (deployment: DeploymentDefinition) =>
     deployment.status?.replicas?.filter((replica) => replica.phase === "ready").length ?? 0;
   const wantedReplicas = (deployment: DeploymentDefinition) =>
-    deployment.status?.wanted.reduce((sum, { replicas }) => sum + replicas, 0) ?? viewOf(deployment).replicas(deployment);
+    deployment.status?.wanted.reduce((sum, { replicas }) => sum + replicas, 0) ?? viewOf(deployment).replicas(deployment) ?? 0;
+
+  function replicaSummary(deployment: DeploymentDefinition): string | null {
+    if (viewOf(deployment).replicas(deployment) === null) {
+      return null;
+    }
+    return `${readyReplicas(deployment)} of ${wantedReplicas(deployment)}`;
+  }
 </script>
 
 <svelte:head>
@@ -145,8 +152,8 @@
                   <div class="flex flex-wrap items-center gap-2">
                     <span class="font-medium truncate">{deployment.name}</span>
                     <span class="md:hidden"><StatusChip display={statusDisplayOf(deployment)} /></span>
-                    {#if deployment.enabled}
-                      <span class="text-xs text-muted-foreground md:hidden">{readyReplicas(deployment)} of {wantedReplicas(deployment)} serving</span>
+                    {#if deployment.enabled && replicaSummary(deployment)}
+                      <span class="text-xs text-muted-foreground md:hidden">{replicaSummary(deployment)} serving</span>
                     {/if}
                     {#if badge}
                       <Badge variant="outline" class="shrink-0 {badge.class}">{badge.label}</Badge>
@@ -165,7 +172,7 @@
                 </div>
                 <div class="hidden md:block"><StatusChip display={statusDisplayOf(deployment)} /></div>
                 <div class="hidden text-sm text-muted-foreground md:block" title="Replicas serving, of those wanted">
-                  {deployment.enabled ? `${readyReplicas(deployment)} of ${wantedReplicas(deployment)}` : "Off"}
+                  {deployment.enabled ? replicaSummary(deployment) ?? "" : "Off"}
                 </div>
                 <ArrowRight class="hidden md:block w-4 h-4 text-muted-foreground" />
               </a>

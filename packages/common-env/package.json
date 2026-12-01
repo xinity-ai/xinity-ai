@@ -38,6 +38,14 @@
     "./deployment-types": {
       "types": "./src/deployment-types.ts",
       "default": "./src/deployment-types.ts"
+    },
+    "./external-deployment": {
+      "types": "./src/external-deployment.ts",
+      "default": "./src/external-deployment.ts"
+    },
+    "./egress-policy": {
+      "types": "./src/egress-policy.ts",
+      "default": "./src/egress-policy.ts"
     }
   },
   "type": "module",

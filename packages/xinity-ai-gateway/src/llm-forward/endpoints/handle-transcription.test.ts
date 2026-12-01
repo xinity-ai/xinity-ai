@@ -15,14 +15,9 @@ mock.module("../auth", () => ({ checkAuth }));
 
 let mockPort = 0;
 const transcriptionModel = () => ({
-  installationId: "inst-1",
-  nodeId: "node-1",
-  host: `localhost:${mockPort}`,
+  target: { type: "daemon" as const, nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
   specifier: "whisper-backend",
   model: "whisper-backend",
-  driver: "vllm",
-  authToken: null,
-  tls: false,
   type: "transcription" as const,
   tags: [],
   requestParams: {},

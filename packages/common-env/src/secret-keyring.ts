@@ -33,10 +33,16 @@ export function isSealed(value: string): boolean {
   return value.startsWith(SEALED_PREFIX);
 }
 
+/**
+ * A value sealed with a context opens only under that same context, so a sealed value copied to
+ * another row or column is refused instead of opened there.
+ */
 export type SecretKeyring = {
-  seal: (plaintext: string) => string;
+  seal: (plaintext: string, context?: string) => string;
   /** Anything not sealed passes through, so a deployment can adopt encryption without a flag day. */
-  open: (value: string) => string;
+  open: (value: string, context?: string) => string;
+  /** Whether the value is sealed with a key other than XINITY_SECRET_KEY. */
+  needsReseal: (value: string) => boolean;
   digest: (plaintext: string) => string;
 };
 
@@ -48,9 +54,12 @@ export function createSecretKeyring(keys: { current: string; previous?: string }
   }
 
   return {
-    seal(plaintext) {
+    seal(plaintext, context) {
       const nonce = randomBytes(NONCE_BYTES);
       const cipher = createCipheriv("aes-256-gcm", current.enc, nonce);
+      if (context !== undefined) {
+        cipher.setAAD(Buffer.from(context, "utf8"));
+      }
       const body = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
       return [
         VERSION,
@@ -61,7 +70,7 @@ export function createSecretKeyring(keys: { current: string; previous?: string }
       ].join(SEPARATOR);
     },
 
-    open(value) {
+    open(value, context) {
       if (!isSealed(value)) {
         return value;
       }
@@ -87,8 +96,15 @@ export function createSecretKeyring(keys: { current: string; previous?: string }
       }
 
       const decipher = createDecipheriv("aes-256-gcm", key.enc, Buffer.from(nonce, "base64url"));
+      if (context !== undefined) {
+        decipher.setAAD(Buffer.from(context, "utf8"));
+      }
       decipher.setAuthTag(Buffer.from(tag, "base64url"));
       return decipher.update(Buffer.from(body, "base64url")).toString("utf8") + decipher.final("utf8");
+    },
+
+    needsReseal(value) {
+      return isSealed(value) && value.split(SEPARATOR)[1] !== current.id;
     },
 
     digest(plaintext) {

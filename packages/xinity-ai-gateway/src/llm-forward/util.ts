@@ -1,8 +1,10 @@
 import type { Logger } from "common-log";
 import { recordBackendError } from "../metrics";
 import { BLOCKED_REQUEST_PARAM_PREFIXES } from "common-env/model-catalog";
+import type { ProviderOperation } from "common-env";
 import { isMediaPartInvalid, isMediaTooLarge, isMediaTypeUnsupported } from "../media-store";
-import type { ModelLookupFailure } from "./model-data";
+import type { FailedLookup, ModelLookupFailure } from "./model-data";
+import { capabilitiesKnown, offersOperation, targetLogFields, type ForwardTarget } from "./forward-target";
 
 export { toModelMessages } from "./message-convert";
 export { recordUsage, recordFailedRequest, logChatUsage } from "./usage";
@@ -195,59 +197,6 @@ export function validationError(error: { issues: { message: string }[] }): Respo
 }
 
 // ---------------------------------------------------------------------------
-// SSE parsing
-// ---------------------------------------------------------------------------
-
-export async function* readSSEStream(response: Response) {
-  if (!response.body) throw new Error("ReadableStream not available");
-
-  let buffer = "";
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-
-  while (true) {
-    const { value, done } = await reader.read();
-    buffer += decoder.decode(value, { stream: !done });
-    if (done) break;
-
-    let eventBoundary = buffer.indexOf("\n\n");
-    while (eventBoundary !== -1) {
-      const event = buffer.slice(0, eventBoundary);
-      buffer = buffer.slice(eventBoundary + 2);
-
-      yield processEvent(event);
-      eventBoundary = buffer.indexOf("\n\n");
-    }
-  }
-
-  // Emit a final event the upstream left unterminated before closing.
-  if (buffer.trim().length > 0) yield processEvent(buffer);
-}
-
-function parseSseField(line: string): { name: string; value: string } | null {
-  const colonIdx = line.indexOf(":");
-  if (colonIdx === -1) return null;
-  return { name: line.slice(0, colonIdx), value: line.slice(colonIdx + 1).trim() };
-}
-
-export function processEvent(event: string): { eventType: string, id?: string, data: string } {
-  let data = "";
-  let eventType = "message";
-  let id: string | undefined;
-
-  for (const line of event.split("\n")) {
-    const field = parseSseField(line);
-    if (!field) continue;
-    if (field.name === "data") data += field.value + "\n";
-    else if (field.name === "event") eventType = field.value;
-    else if (field.name === "id") id = field.value;
-  }
-
-  return { eventType, id, data: data.trim() };
-}
-
-
-// ---------------------------------------------------------------------------
 // Request param passthrough extraction
 // ---------------------------------------------------------------------------
 
@@ -366,15 +315,19 @@ export function errorResponse(message: string, statusCode = 500, headers?: Recor
   });
 }
 
-const MODEL_LOOKUP_FAILURES: Record<ModelLookupFailure, { message: string; statusCode: number; headers?: Record<string, string> }> = {
+type LookupFailureResponse<F extends FailedLookup> = { message: string; statusCode: number; headers?: (failure: F) => Record<string, string> };
+
+const MODEL_LOOKUP_FAILURES: { [S in ModelLookupFailure]: LookupFailureResponse<Extract<FailedLookup, { status: S }>> } = {
   unknown: { message: "Model not found", statusCode: 404 },
   unavailable: { message: "Model has no ready inference node", statusCode: 503 },
-  busy: { message: "Model is at capacity, please retry", statusCode: 503, headers: { "Retry-After": "1" } },
+  busy: { message: "Model is at capacity, please retry", statusCode: 503, headers: () => ({ "Retry-After": "1" }) },
+  blocked: { message: "Model is not available: the instance's egress policy does not allow its endpoint", statusCode: 403 },
+  cooling: { message: "The model's upstream is rate limited, please retry", statusCode: 429, headers: (failure) => ({ "Retry-After": String(failure.retryAfterSeconds) }) },
 };
 
-export function modelLookupFailureResponse(failure: ModelLookupFailure): Response {
-  const { message, statusCode, headers } = MODEL_LOOKUP_FAILURES[failure];
-  return errorResponse(message, statusCode, headers);
+export function modelLookupFailureResponse(failure: FailedLookup): Response {
+  const { message, statusCode, headers } = MODEL_LOOKUP_FAILURES[failure.status] as LookupFailureResponse<FailedLookup>;
+  return errorResponse(message, statusCode, headers?.(failure));
 }
 
 function mapBackendStatusToClient(backendStatus: number): number {
@@ -392,23 +345,11 @@ function isJsonString(text: string): boolean {
   }
 }
 
-export type BackendRoute = {
-  nodeId: string | null;
-  host: string;
-  installationId: string;
-  specifier: string;
-  authToken: string | null;
-};
+export type BackendRoute = { specifier: string; target: ForwardTarget };
 
-/** Where a request was sent, so a failure log can be traced to one node and installation. */
+/** Where a request was sent, so a failure log can be traced to it. */
 export function backendRouteFields(route: BackendRoute): Record<string, unknown> {
-  return {
-    nodeId: route.nodeId,
-    host: route.host,
-    installationId: route.installationId,
-    specifier: route.specifier,
-    signed: route.authToken !== null,
-  };
+  return { ...targetLogFields(route.target), specifier: route.specifier };
 }
 
 /**
@@ -532,14 +473,20 @@ export function handleEndpointError(
 }
 
 export function validateModelType(
-  modelInfo: { type?: string },
+  modelInfo: { type?: string; target: ForwardTarget },
   expectedTypes: string[],
 ): Response | null {
-  if (modelInfo.type && !expectedTypes.includes(modelInfo.type)) {
+  if (capabilitiesKnown(modelInfo.target) && modelInfo.type && !expectedTypes.includes(modelInfo.type)) {
     return errorResponse(
       `Model type "${modelInfo.type}" is not supported for this endpoint. Expected: ${expectedTypes.join(", ")}`,
       400,
     );
   }
   return null;
+}
+
+export function validateOperation(modelInfo: { target: ForwardTarget }, operation: ProviderOperation): Response | null {
+  return offersOperation(modelInfo.target, operation)
+    ? null
+    : errorResponse("This endpoint is not available for the model: the API behind it does not offer it", 400);
 }

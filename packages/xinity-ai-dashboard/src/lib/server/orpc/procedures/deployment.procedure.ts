@@ -1,7 +1,7 @@
 import { rootOs, withOrganization, requirePermission, auditMiddleware } from "../root";
 import { inArray, sql, deploymentT, deploymentCanaryT, modelInstallationT, modelInstallationStateT, canaryOfDeployment, installationOfDeployment, stateOfInstallation, type Deployment } from "common-db";
 import z from "zod";
-import { CanaryMemberInputDto, CanaryReplicasDto, DeploymentDto, MIN_CANARY_REPLICAS, RolloutDto, DeploymentInputDto, DeploymentUpdateDto, KvCacheSizeDto, ManagedDeploymentInputDto, ProgressDto, ReplicasDto, type CanaryMemberInput, type DeploymentUpdate, type ManagedDeploymentInput } from "$lib/orpc/dtos/model.dto";
+import { CanaryMemberInputDto, CanaryReplicasDto, DeploymentDto, ExternalCredentialDto, ExternalCredentialInputDto,MIN_CANARY_REPLICAS, RolloutDto, DeploymentInputDto, DeploymentUpdateDto, KvCacheSizeDto, ManagedDeploymentInputDto, ProgressDto, ReplicasDto, type CanaryMemberInput, type DeploymentUpdate, type ManagedDeploymentInput } from "$lib/orpc/dtos/model.dto";
 import { getDB } from "$lib/server/db";
 import { previewPlacement, syncDeployedModels, type Shortfall } from "$lib/server/lib/deployments/orchestration";
 import { SHORTFALL_REASON_CODES, type ShortfallReason } from "$lib/server/lib/deployments/shortfall-reasons";
@@ -12,6 +12,8 @@ import { modelTypeMismatch } from "$lib/server/lib/deployments/canary-deployment
 import { installationOwnersOf, uninstallOwnedBy } from "$lib/server/lib/deployments/deployment-reads";
 import { reviewRollout } from "$lib/server/lib/deployments/rollouts";
 import { createManaged } from "$lib/server/lib/deployments/managed-deployment";
+import { createExternal, egressRefusal } from "$lib/server/lib/deployments/external-deployment";
+import { addCredential, addCredentials, listCredentials, relabelCredential, removeCredential } from "$lib/server/lib/deployments/external-credentials";
 import { DEPLOYMENT_TYPES, deploymentSettingsSchema, FOOTPRINT_PART_MEMORY, type FootprintPart, type FootprintPartKind } from "common-env";
 import { resolveSchedulable } from "$lib/server/lib/models/model-catalog";
 import { rootLogger } from "$lib/server/logging";
@@ -457,7 +459,7 @@ type DeploymentCreation = {
   specifiers: string[];
   requirements: ModelRequirementTable;
   mismatch: () => Promise<string | null>;
-  insert: (tx: Transaction) => Promise<{ legacyId: string } | { managedId: string }>;
+  insert: (tx: Transaction) => Promise<{ legacyId: string } | { managedId: string } | { externalId: string }>;
 };
 
 const CREATIONS: VariantHandlers<z.infer<typeof DeploymentInputDto>, DeploymentCreation> = {
@@ -476,13 +478,23 @@ const CREATIONS: VariantHandlers<z.infer<typeof DeploymentInputDto>, DeploymentC
     mismatch: async () => null,
     insert: async (tx) => ({ managedId: await createManaged(tx, managed) }),
   }),
+  external: ({ external, credentials }) => ({
+    specifiers: [],
+    requirements: {},
+    mismatch: async () => egressRefusal(external.connection.baseUrl),
+    insert: async (tx) => {
+      const externalId = await createExternal(tx, external);
+      await addCredentials(tx, externalId, credentials);
+      return { externalId };
+    },
+  }),
 };
 
 export const createDeployment = rootOs
   .use(withOrganization)
   .use(requirePermission({ modelDeployment: ["create"] }))
   .use(auditMiddleware)
-  .meta({ audit: { action: "modelDeployment.create", resource: "modelDeployment", resourceId: { fromOutput: "id" }, captureInput: ["name", "type", "legacy", "managed"] } })
+  .meta({ audit: { action: "modelDeployment.create", resource: "modelDeployment", resourceId: { fromOutput: "id" }, captureInput: ["name", "type", "legacy", "managed", "external"] } })
   .route({
     summary: "Create Deployment",
     path: "/", method: "POST", tags, description: `Endpoint to create new deployments`
@@ -492,7 +504,7 @@ export const createDeployment = rootOs
   .errors({ CONFLICT: {}, BAD_REQUEST: {}, INSUFFICIENT_CAPACITY: { status: 409 } })
   .handler(async ({ context, input, errors }) => {
     const creation = handleVariant(CREATIONS, input);
-    if (!creation.specifiers[0]) {
+    if (creation.specifiers.some((specifier) => !specifier)) {
       throw errors.BAD_REQUEST({ message: "specifier is required when creating a deployment" });
     }
 
@@ -647,6 +659,95 @@ const migrateDeployment = rootOs
     return deployment;
   });
 
+async function externalIdOf(
+  id: string,
+  orgId: string,
+  errors: { NOT_FOUND: () => Error; BAD_REQUEST: (opts: { message: string }) => Error },
+): Promise<string> {
+  const entry = await findActiveDeploymentInOrg(id, orgId);
+  if (!entry) {
+    throw errors.NOT_FOUND();
+  }
+  if (!entry.externalId) {
+    throw errors.BAD_REQUEST({ message: `Only an external deployment has credentials, and this one is of type ${entry.type}` });
+  }
+  return entry.externalId;
+}
+
+const DUPLICATE_LABEL = "Another credential of this deployment already uses this label";
+const CredentialPathDto = z.object({ id: z.uuid(), credentialId: z.uuid() });
+
+const listExternalCredentials = rootOs
+  .use(withOrganization)
+  .use(requirePermission({ modelDeployment: ["read"] }))
+  .route({ path: "/{id}/credentials", method: "GET", tags, summary: "List Credentials", description: "Lists the credentials an external deployment authenticates with. Keys are never returned" })
+  .input(z.object({ id: z.uuid() }))
+  .output(ExternalCredentialDto.array())
+  .errors({ NOT_FOUND: {}, BAD_REQUEST: {} })
+  .handler(async ({ context, input, errors }) => listCredentials(await externalIdOf(input.id, context.activeOrganizationId, errors)));
+
+const addExternalCredential = rootOs
+  .use(withOrganization)
+  .use(requirePermission({ modelDeployment: ["update"] }))
+  .use(auditMiddleware)
+  .meta({ audit: { action: "modelDeployment.add_credential", resource: "modelDeployment", resourceId: { fromInput: "id" }, captureInput: ["label"], captureOutput: ["id"] } })
+  .route({ path: "/{id}/credentials", method: "POST", tags, summary: "Add Credential", description: "Adds a key the external deployment balances requests over" })
+  .input(ExternalCredentialInputDto.extend({ id: z.uuid() }))
+  .output(ExternalCredentialDto)
+  .errors({ NOT_FOUND: {}, BAD_REQUEST: {}, CONFLICT: {} })
+  .handler(async ({ context, input: { id, ...credential }, errors }) => {
+    const externalId = await externalIdOf(id, context.activeOrganizationId, errors);
+    const added = await addCredential(externalId, credential).catch((err: unknown) => {
+      log.child({ traceId: context.traceId }).error(err);
+      throw errors.CONFLICT({ message: DUPLICATE_LABEL });
+    });
+    if (!added) {
+      throw errors.NOT_FOUND();
+    }
+    return added;
+  });
+
+const relabelExternalCredential = rootOs
+  .use(withOrganization)
+  .use(requirePermission({ modelDeployment: ["update"] }))
+  .use(auditMiddleware)
+  .meta({ audit: { action: "modelDeployment.relabel_credential", resource: "modelDeployment", resourceId: { fromInput: "id" }, captureInput: ["credentialId", "label"] } })
+  .route({ path: "/{id}/credentials/{credentialId}", method: "PATCH", tags, summary: "Relabel Credential" })
+  .input(CredentialPathDto.extend({ label: ExternalCredentialInputDto.shape.label }))
+  .output(ExternalCredentialDto)
+  .errors({ NOT_FOUND: {}, BAD_REQUEST: {}, CONFLICT: {} })
+  .handler(async ({ context, input, errors }) => {
+    const externalId = await externalIdOf(input.id, context.activeOrganizationId, errors);
+    const relabelled = await relabelCredential(externalId, input.credentialId, input.label).catch((err: unknown) => {
+      log.child({ traceId: context.traceId }).error(err);
+      throw errors.CONFLICT({ message: DUPLICATE_LABEL });
+    });
+    if (!relabelled) {
+      throw errors.NOT_FOUND();
+    }
+    return relabelled;
+  });
+
+const removeExternalCredential = rootOs
+  .use(withOrganization)
+  .use(requirePermission({ modelDeployment: ["update"] }))
+  .use(auditMiddleware)
+  .meta({ audit: { action: "modelDeployment.remove_credential", resource: "modelDeployment", resourceId: { fromInput: "id" }, captureInput: ["credentialId"] } })
+  .route({
+    path: "/{id}/credentials/{credentialId}", method: "DELETE", tags, summary: "Remove Credential",
+    description: "Stops using a credential and discards its key. A deployment left without credentials sends requests without authentication",
+  })
+  .input(CredentialPathDto)
+  .output(SuccessDto)
+  .errors({ NOT_FOUND: {}, BAD_REQUEST: {} })
+  .handler(async ({ context, input, errors }) => {
+    const externalId = await externalIdOf(input.id, context.activeOrganizationId, errors);
+    if (!await removeCredential(externalId, input.credentialId)) {
+      throw errors.NOT_FOUND();
+    }
+    return successObject;
+  });
+
 export const deploymentsRouter = rootOs.prefix("/deployments").router({
   create: createDeployment,
   get: getDeployment,
@@ -659,4 +760,8 @@ export const deploymentsRouter = rootOs.prefix("/deployments").router({
   checkCapacity,
   rollout: rolloutDeployment,
   migrate: migrateDeployment,
+  credentials: listExternalCredentials,
+  addCredential: addExternalCredential,
+  relabelCredential: relabelExternalCredential,
+  removeCredential: removeExternalCredential,
 });

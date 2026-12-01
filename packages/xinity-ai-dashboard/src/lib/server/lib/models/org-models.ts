@@ -30,28 +30,49 @@ const SERVING_SPECIFIERS: VariantHandlers<DeploymentOutput, string[]> = {
   },
   managed: ({ managed }) => [managed.specifier],
   canary: ({ canary }) => canary.progress === 100 ? [canary.to.specifier] : [canary.to.specifier, canary.from.specifier],
+  external: () => [],
 };
 
 const servingSpecifiers = (deployment: DeploymentOutput) => handleVariant(SERVING_SPECIFIERS, deployment);
+
+type Catalog = Record<string, ModelWithSpecifier | null>;
+type ModelFacts = Pick<OrgModel, "type" | "tools" | "vision" | "contextWindow">;
+
+function catalogFacts(deployment: DeploymentOutput, catalog: Catalog): ModelFacts {
+  const specifiers = servingSpecifiers(deployment);
+  const entry = catalog[specifiers[0]];
+  return {
+    type: entry?.type ?? null,
+    tools: entry?.tags.includes("tools") ?? false,
+    vision: entry?.tags.includes("vision") ?? false,
+    contextWindow: Math.min(...specifiers.map(specifier => catalog[specifier]?.sizing.maxContextLength ?? DEFAULT_CONTEXT_WINDOW)),
+  };
+}
+
+// What an external model can do is unknown, so it counts as present. The upstream answers if it is not.
+const MODEL_FACTS: VariantHandlers<DeploymentOutput, ModelFacts, [Catalog]> = {
+  legacy: catalogFacts,
+  managed: catalogFacts,
+  canary: catalogFacts,
+  external: ({ external }) => ({
+    type: external.metadata.modelType,
+    tools: true,
+    vision: true,
+    contextWindow: external.metadata.maxContextLength,
+  }),
+};
 
 export async function loadOrgModels(locals: App.Locals): Promise<OrgModel[]> {
   const deployments = (await listDeployments(locals)).filter(d => d.enabled);
   const catalog = await resolveCatalog([...new Set(deployments.flatMap(servingSpecifiers))]);
 
   return deployments
-    .map((deployment) => {
-      const entry = catalog[servingSpecifiers(deployment)[0]];
-      return {
-        publicSpecifier: deployment.publicSpecifier,
-        name: deployment.name,
-        type: entry?.type ?? null,
-        tools: entry?.tags.includes("tools") ?? false,
-        vision: entry?.tags.includes("vision") ?? false,
-        ready: deployment.status?.phase === "ready",
-        contextWindow: Math.min(...servingSpecifiers(deployment)
-          .map(specifier => catalog[specifier]?.sizing.maxContextLength ?? DEFAULT_CONTEXT_WINDOW)),
-      };
-    })
+    .map((deployment) => ({
+      publicSpecifier: deployment.publicSpecifier,
+      name: deployment.name,
+      ready: deployment.status?.phase === "ready",
+      ...handleVariant(MODEL_FACTS, deployment, catalog),
+    }))
     .sort((a, b) => Number(b.ready) - Number(a.ready) || a.name.localeCompare(b.name));
 }
 
@@ -65,7 +86,7 @@ async function listDeployments(locals: App.Locals): Promise<DeploymentOutput[]> 
   }
 }
 
-async function resolveCatalog(specifiers: string[]): Promise<Record<string, ModelWithSpecifier | null>> {
+async function resolveCatalog(specifiers: string[]): Promise<Catalog> {
   try {
     return await catalogClient?.resolveBatch(specifiers) ?? {};
   } catch {

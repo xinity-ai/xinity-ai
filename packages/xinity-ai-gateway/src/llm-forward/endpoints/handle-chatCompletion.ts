@@ -11,7 +11,8 @@ import { rootLogger } from "../../logger";
 import { config } from "../../config";
 import { processMessageMedia, mediaStore } from "../../media-store";
 import { callWillBeLogged } from "../usage";
-import { backendPostJson, createIdleTimeout } from "../backend-fetch";
+import { createIdleTimeout } from "../backend-fetch";
+import { acceptsStructuredOutputs, forwardPostJson } from "../forward-target";
 import { STREAM_USAGE_OPTIONS } from "../stream-usage-options";
 import {
   forwardOpenAIResponse,
@@ -216,10 +217,11 @@ function refuseChatContent(messages: Array<{ role: string; content?: unknown }>)
 
 export const handleChatCompletion = withEndpointGuards({
   modelTypes: ["chat"],
+  operation: "chatCompletions",
   bodySchema: ChatCompletionBodySchema,
   log,
   handler: async ({ auth, body, rawBody, modelInfo, originalModel, req }) => {
-    if (body.structured_outputs && modelInfo.driver !== "vllm") {
+    if (body.structured_outputs && !acceptsStructuredOutputs(modelInfo.target)) {
       return errorResponse("structured_outputs is only supported with the vLLM driver", 400);
     }
 
@@ -290,7 +292,7 @@ export const handleChatCompletion = withEndpointGuards({
     const timeoutSignal = idle?.signal ?? AbortSignal.timeout(config.inference.backendTimeoutMs());
     const signal = AbortSignal.any([req.signal, timeoutSignal]);
 
-    const backendResponse = await backendPostJson(modelInfo, "/v1/chat/completions", fetchBody, signal);
+    const backendResponse = await forwardPostJson(modelInfo.target, "/v1/chat/completions", fetchBody, signal);
 
     return forwardOpenAIResponse({
       backendResponse,

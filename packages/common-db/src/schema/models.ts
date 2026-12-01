@@ -1,7 +1,7 @@
 import { type InferSelectModel, sql } from "drizzle-orm";
 import { pgEnum, pgTable, real, text, timestamp, uuid, boolean, integer, jsonb, index, uniqueIndex, check } from "drizzle-orm/pg-core";
 import { organizationT } from "./orgSchema";
-import { DEPLOYMENT_TYPES, GROUP_STAGES, type DeploymentSettings, type RolloutAdvance, type GpuInfo, type InstallationGroup, type InterconnectPort } from "common-env";
+import { DEPLOYMENT_TYPES, GROUP_STAGES, type CredentialBalancing, type CredentialFailure, type DeploymentSettings, type ExternalConnection, type ExternalModelMetadata, type RolloutAdvance, type GpuInfo, type InstallationGroup, type InterconnectPort } from "common-env";
 import { MODEL_TYPES } from "common-env/model-catalog";
 
 export const lifecycleStateEnum = pgEnum("lifecycle_state", ["downloading", "installing", "ready", "failed"]);
@@ -34,6 +34,7 @@ export const deploymentT = pgTable("deployment", {
   legacyId: uuid("legacy_id").references(() => deploymentLegacyT.id),
   managedId: uuid("managed_id").references(() => deploymentManagedT.id),
   canaryId: uuid("canary_id").references(() => deploymentCanaryT.id),
+  externalId: uuid("external_id").references(() => deploymentExternalT.id),
 
   deletedAt,
   createdAt,
@@ -45,11 +46,13 @@ export const deploymentT = pgTable("deployment", {
   uniqueIndex("deployment_legacy_id_idx").on(table.legacyId),
   uniqueIndex("deployment_managed_id_idx").on(table.managedId),
   uniqueIndex("deployment_canary_id_idx").on(table.canaryId),
+  uniqueIndex("deployment_external_id_idx").on(table.externalId),
   // Every type adds its column to num_nonnulls and its case, so exactly the row of the named type is set.
-  check("deployment_type_row_check", sql`num_nonnulls(${table.legacyId}, ${table.managedId}, ${table.canaryId}) = 1 AND CASE ${table.type}
+  check("deployment_type_row_check", sql`num_nonnulls(${table.legacyId}, ${table.managedId}, ${table.canaryId}, ${table.externalId}) = 1 AND CASE ${table.type}
     WHEN 'legacy' THEN ${table.legacyId} IS NOT NULL
     WHEN 'managed' THEN ${table.managedId} IS NOT NULL
     WHEN 'canary' THEN ${table.canaryId} IS NOT NULL
+    WHEN 'external' THEN ${table.externalId} IS NOT NULL
     ELSE false
   END`),
 ]);
@@ -122,6 +125,41 @@ export const deploymentCanaryT = pgTable("deployment_canary", {
   check("deployment_canary_members_check", sql`${table.fromId} <> ${table.toId}`),
 ]);
 export type DeploymentCanary = InferSelectModel<typeof deploymentCanaryT>;
+
+/** A model served by an endpoint outside the cluster. */
+export const deploymentExternalT = pgTable("deployment_external", {
+  id: uuid().primaryKey().defaultRandom(),
+  connection: jsonb().notNull().$type<ExternalConnection>(),
+  /** Model name the upstream endpoint expects. */
+  model: text().notNull(),
+  metadata: jsonb().notNull().$type<ExternalModelMetadata>(),
+  balancing: jsonb().notNull().$type<CredentialBalancing>().default({ type: "round-robin", version: 1 }),
+
+  createdAt,
+  updatedAt,
+});
+export type DeploymentExternal = InferSelectModel<typeof deploymentExternalT>;
+
+/** A key an external deployment authenticates with. A deployment balances over all of its credentials. */
+export const deploymentExternalCredentialT = pgTable("deployment_external_credential", {
+  id: uuid().primaryKey().defaultRandom(),
+  externalId: uuid("external_id").notNull().references(() => deploymentExternalT.id, { onDelete: "cascade" }),
+  label: text().notNull(),
+  /** Sealed with XINITY_SECRET_KEY under the credential's id as context. Wiped when the credential is removed. */
+  sealedKey: text("sealed_key"),
+  /** The key's last characters, to recognise it by. */
+  keyHint: text("key_hint").notNull(),
+  lastFailure: jsonb("last_failure").$type<CredentialFailure>(),
+
+  createdAt,
+  updatedAt,
+  deletedAt,
+}, table => [
+  uniqueIndex("deployment_external_credential_external_id_label_idx").on(table.externalId, table.label)
+    .where(sql`${table.deletedAt} IS NULL`),
+  check("deployment_external_credential_key_check", sql`(${table.deletedAt} IS NULL) = (${table.sealedKey} IS NOT NULL)`),
+]);
+export type DeploymentExternalCredential = InferSelectModel<typeof deploymentExternalCredentialT>;
 
 /**
  * Represents a known ai node, incl. its reachable ip in the system, estimated capacity and links to models deployed on it

@@ -1,6 +1,7 @@
 import type { Deployment, lifecycleStateEnum } from "common-db";
 import type { DeploymentType } from "common-env";
 import { canaryDeployment, type CanaryPayload } from "./canary-deployment";
+import { externalDeployment, type ExternalPayload } from "./external-deployment";
 import { legacyDeployment, type LegacyPayload } from "./legacy-deployment";
 import { managedDeployment, type ManagedPayload } from "./managed-deployment";
 import type { ModelLookup } from "./model-data";
@@ -19,7 +20,7 @@ export type GatewayDeploymentType<Payload> = {
 };
 
 // Kept in the cache between requests, so it holds plain JSON.
-type Payloads = { legacy: LegacyPayload; managed: ManagedPayload; canary: CanaryPayload };
+type Payloads = { legacy: LegacyPayload; managed: ManagedPayload; canary: CanaryPayload; external: ExternalPayload };
 
 type LoadedOf<T extends DeploymentType> = { [K in T]: { type: K; payload: Payloads[K] } }[T];
 export type LoadedDeployment = LoadedOf<DeploymentType>;
@@ -28,6 +29,7 @@ export const GATEWAY_DEPLOYMENT_TYPES: { [T in DeploymentType]: GatewayDeploymen
   legacy: legacyDeployment,
   managed: managedDeployment,
   canary: canaryDeployment,
+  external: externalDeployment,
 };
 
 // The two helpers carry the type through a type parameter, which ties each handler to its own payload.

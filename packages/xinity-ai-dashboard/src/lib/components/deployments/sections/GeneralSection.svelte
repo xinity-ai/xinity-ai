@@ -1,11 +1,24 @@
 <script lang="ts">
   import { Input } from "$lib/components/ui/input";
   import { Label } from "$lib/components/ui/label";
-  import { DeploymentBaseInputDto } from "$lib/orpc/dtos/model.dto";
+  import { DeploymentBaseInputDto, type DeploymentOutput } from "$lib/orpc/dtos/model.dto";
   import type { SectionProps } from "./deployment-sections";
   import SummaryList from "./SummaryList.svelte";
 
-  let { draft = $bindable(), context, editing, blocked = $bindable() }: SectionProps = $props();
+  type Props = Omit<SectionProps, "draft"> & { draft: Pick<DeploymentOutput, "name" | "publicSpecifier"> };
+
+  let { draft = $bindable(), context, editing, blocked = $bindable() }: Props = $props();
+
+  const publicNameOf = (name: string) =>
+    name.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+
+  // While creating, the public name follows the name until someone changes it by hand.
+  function rename(name: string) {
+    if (context.creating && draft.publicSpecifier === publicNameOf(draft.name)) {
+      draft.publicSpecifier = publicNameOf(name);
+    }
+    draft.name = name;
+  }
 
   const nameError = $derived(draft.name.trim() ? null : "Give the deployment a name.");
   const publicSpecifierError = $derived(
@@ -24,7 +37,7 @@
   <div class="space-y-4">
     <div class="space-y-1.5">
       <Label for="deployment-name">Name</Label>
-      <Input id="deployment-name" bind:value={draft.name} placeholder="e.g. Customer Support" aria-invalid={Boolean(nameError)} aria-describedby="deployment-name-error" />
+      <Input id="deployment-name" bind:value={() => draft.name, rename} placeholder="e.g. Customer Support" aria-invalid={Boolean(nameError)} aria-describedby="deployment-name-error" />
       {#if nameError}
         <p id="deployment-name-error" class="text-xs text-destructive">{nameError}</p>
       {/if}

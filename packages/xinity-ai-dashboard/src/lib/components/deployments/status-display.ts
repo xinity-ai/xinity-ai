@@ -28,6 +28,10 @@ export const PHASE_DISPLAY: Record<StatusPhase, PhaseDisplay> = {
     dot: "bg-destructive", chip: "bg-destructive/15 text-destructive", pulse: false, label: "Failed",
     description: "Its replicas failed to start or stopped with an error. Its page shows the error and the logs, and Retry starts them again.",
   },
+  blocked: {
+    dot: "bg-destructive", chip: "bg-destructive/15 text-destructive", pulse: false, label: "Blocked",
+    description: "The instance's egress policy does not allow requests to its endpoint, so requests to it fail.",
+  },
   scheduling: { dot: "bg-[#98B9FD]", chip: "bg-[#98B9FD]/15 text-[#5b8ae6]", pulse: true, label: "Scheduling", description: ON_ITS_WAY },
   downloading: { dot: "bg-primary", chip: "bg-primary/15 text-primary", pulse: true, label: "Downloading", description: ON_ITS_WAY },
   installing: { dot: "bg-primary", chip: "bg-primary/15 text-primary", pulse: true, label: "Installing", description: ON_ITS_WAY },
@@ -62,11 +66,25 @@ export const UNPLACED_DISPLAY: PhaseDisplay = {
   description: "Enabled, but no machine has taken it yet, for lack of free memory, of room under the license, or of a machine with the engine the model needs. It is placed on its own once that changes.",
 };
 
+// The ladder above speaks of replicas and machines, which a type that runs nothing on the cluster has none of.
+const PHASE_DESCRIPTIONS_OF_TYPE: { [T in DeploymentOutput["type"]]?: Partial<Record<StatusPhase, string>> } = {
+  external: {
+    ready: "Sends requests to its endpoint and answers them.",
+    partial: "Answers requests, but the endpoint refuses some of its keys for now. The other keys carry the requests, and a refused key is tried again after a rest.",
+    down: "The endpoint refuses every key right now, or no key can be read. Requests to it fail until a key works again.",
+  },
+};
+
 export function statusDisplayOf(deployment: DeploymentOutput): PhaseDisplay {
   if (!deployment.enabled) {
     return DISABLED_DISPLAY;
   }
-  return deployment.status ? PHASE_DISPLAY[deployment.status.phase] : UNPLACED_DISPLAY;
+  if (!deployment.status) {
+    return UNPLACED_DISPLAY;
+  }
+  const display = PHASE_DISPLAY[deployment.status.phase];
+  const description = PHASE_DESCRIPTIONS_OF_TYPE[deployment.type]?.[deployment.status.phase];
+  return description ? { ...display, description } : display;
 }
 
 export function isSettling(deployment: DeploymentOutput): boolean {
@@ -76,7 +94,7 @@ export function isSettling(deployment: DeploymentOutput): boolean {
   if (!deployment.status) {
     return true;
   }
-  return !["ready", "failed", "partial", "degraded", "down"].includes(deployment.status.phase);
+  return !["ready", "failed", "partial", "degraded", "down", "blocked"].includes(deployment.status.phase);
 }
 
 export const isServing = (deployment: DeploymentOutput) =>
@@ -87,7 +105,7 @@ export function needsAttention(deployment: DeploymentOutput): boolean {
   if (!deployment.enabled) {
     return false;
   }
-  return !deployment.status || ["failed", "down", "not_in_catalog", "degraded"].includes(deployment.status.phase);
+  return !deployment.status || ["failed", "down", "blocked", "not_in_catalog", "degraded"].includes(deployment.status.phase);
 }
 
 export type LicensedVram = ClusterOverview["licensedVram"];

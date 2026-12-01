@@ -14,10 +14,10 @@ import {
 } from "drizzle-orm/pg-core";
 import { aiApiKeyT } from "./ai-api-key";
 import { aiApplicationT } from "./ai-application";
-import { aiNodeT, modelTypeEnum } from "./models";
+import { aiNodeT, deploymentExternalCredentialT, modelTypeEnum } from "./models";
 import { organizationT } from "./orgSchema";
 import { userT } from "./auth";
-import type { InferSelectModel } from "drizzle-orm";
+import { sql, type InferSelectModel } from "drizzle-orm";
 import type { AudioFormat } from "common-env/media-types";
 import { callDataSchema } from "./pg-schemas";
 
@@ -329,6 +329,8 @@ export const usageEventT = callDataSchema.table("usage_event", {
   /** Node that served the request. Null for rows that predate attribution and for
    * requests that failed before a node was selected. */
   nodeId: uuid("node_id").references(() => aiNodeT.id, { onDelete: "set null" }),
+  /** Credential an external deployment served the request with. Null for requests served by the cluster. */
+  credentialId: uuid("credential_id").references(() => deploymentExternalCredentialT.id, { onDelete: "set null" }),
   /** False for failed requests. Filter on it to count calls, not to sum tokens: failed requests can carry tokens. */
   success: boolean().notNull().default(true),
   /** Catalog type of the model, which decides what inputTokens and outputTokens count. Null when the catalog entry was unavailable. */
@@ -339,6 +341,7 @@ export const usageEventT = callDataSchema.table("usage_event", {
   index("usage_event_created_at_idx").on(table.createdAt),
   index("usage_event_api_key_id_idx").on(table.apiKeyId),
   index("usage_event_node_id_created_at_idx").on(table.nodeId, table.createdAt),
+  index("usage_event_credential_id_created_at_idx").on(table.credentialId, table.createdAt).where(sql`${table.credentialId} IS NOT NULL`),
 ]);
 
 /** A media object (an image or audio clip) referenced from message payloads via xinity-media://{sha256} URLs. */

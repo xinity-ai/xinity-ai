@@ -308,6 +308,8 @@ export function mockBackendFetch(): void {
         body: JSON.stringify(body),
         signal,
       }),
+    backendSocket: () => ({ send: () => {}, close: () => {} }),
+    queuedSocket: () => ({ send: () => {}, close: () => {} }),
     createIdleTimeout: () => ({ signal: new AbortController().signal, reset: () => {}, clear: () => {} }),
     nodeProvider: (target: { host: string; driver: string }) =>
       createOpenAICompatible({ name: target.driver, baseURL: `http://${target.host}/v1`, includeUsage: true }),
@@ -326,14 +328,9 @@ export function setupResponseTestMocks() {
 
   let mockPort = 0;
   const getModelInfo = jest.fn<typeof getModelInfoT>(async () => modelFound({
-    installationId: "inst-1",
-    nodeId: "node-1",
-    host: `localhost:${mockPort}`,
+    target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
     specifier: "test-model",
     model: "test-model",
-    driver: "vllm",
-    authToken: null,
-    tls: false,
     tags: ["tools"],
     requestParams: {},
     maxContextLength: 131072,

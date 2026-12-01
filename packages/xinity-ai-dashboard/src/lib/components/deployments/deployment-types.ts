@@ -5,13 +5,14 @@ export type TypeBadge = { label: string; class: string };
 
 const LEGACY_BADGE: TypeBadge = { label: "Legacy", class: "border-border bg-muted text-muted-foreground" };
 const ROLLOUT_BADGE: TypeBadge = { label: "Rolling out", class: "border-violet-300 bg-violet-50 text-violet-800 dark:border-violet-400/40 dark:bg-violet-400/10 dark:text-violet-300" };
+const EXTERNAL_BADGE: TypeBadge = { label: "External", class: "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-400/40 dark:bg-sky-400/10 dark:text-sky-300" };
 
 type DeploymentTypeView<D extends DeploymentOutput> = {
   badge: (deployment: D) => TypeBadge | null;
   models: (deployment: D) => { from?: string; to: string };
   rollingOut: (deployment: D) => boolean;
   advancesOnItsOwn: (deployment: D) => boolean;
-  replicas: (deployment: D) => number;
+  replicas: (deployment: D) => number | null;
 };
 
 const DEPLOYMENT_TYPE_VIEWS: { [T in DeploymentOutput["type"]]: DeploymentTypeView<DeploymentOf<T>> } = {
@@ -35,6 +36,13 @@ const DEPLOYMENT_TYPE_VIEWS: { [T in DeploymentOutput["type"]]: DeploymentTypeVi
     rollingOut: () => true,
     advancesOnItsOwn: ({ canary }) => canary.advance.type === "time" && canary.progress < 100,
     replicas: ({ canary }) => canary.replicas,
+  },
+  external: {
+    badge: () => EXTERNAL_BADGE,
+    models: ({ external }) => ({ to: external.model }),
+    rollingOut: () => false,
+    advancesOnItsOwn: () => false,
+    replicas: () => null,
   },
 };
 

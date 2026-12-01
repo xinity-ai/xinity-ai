@@ -10,6 +10,7 @@
     legacy: ({ legacy }) => (legacy.earlySpecifier ? { share: legacy.progress, planned: false } : null),
     managed: () => null,
     canary: (entry) => ({ share: entry.canary.progress, planned: entry.enabled && !newModelServes(entry) }),
+    external: () => null,
   };
 
   const rollout = $derived(handleVariant(SHARES, deployment));

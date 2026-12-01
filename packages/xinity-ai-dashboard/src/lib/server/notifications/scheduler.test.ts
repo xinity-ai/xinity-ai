@@ -36,6 +36,14 @@ describe("noticeOnChange", () => {
     expect(noticeOnChange("ready", "down")?.type).toBe(NotificationType.deployment_down);
   });
 
+  test("alerts as down when the egress policy blocks a deployment, naming the refusal", () => {
+    const notice = noticeOnChange("ready", "blocked")!;
+    expect(notice.type).toBe(NotificationType.deployment_down);
+    const refusal = "The instance's egress policy does not allow requests to https://llm.example.com.";
+    expect(notice.data({ phase: "blocked", progress: null, error: refusal, wanted: [] }).cause).toBe(refusal);
+    expect(noticeOnChange("blocked", "ready")?.type).toBe(NotificationType.deployment_ready);
+  });
+
   test("alerts when a deployment fails", () => {
     expect(noticeOnChange("installing", "failed")?.type).toBe(NotificationType.deployment_failed);
   });

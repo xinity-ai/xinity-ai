@@ -3,7 +3,7 @@ import { errorResponse, forwardBackendError, recordUsage, rethrowIfAborted } fro
 import { withEndpointGuards } from "../endpoint-guards";
 import { rootLogger } from "../../logger";
 import { config } from "../../config";
-import { backendPostJson } from "../backend-fetch";
+import { forwardPostJson } from "../forward-target";
 
 const log = rootLogger.child({ name: "handle-embeddings" });
 
@@ -22,6 +22,7 @@ const EmbeddingUsageSchema = z.looseObject({
 
 export const handleEmbeddingGeneration = withEndpointGuards({
   modelTypes: ["embedding"],
+  operation: "embeddings",
   bodySchema: EmbeddingBodySchema,
   log,
   handler: async ({ auth, body, modelInfo, originalModel, req }) => {
@@ -40,7 +41,7 @@ export const handleEmbeddingGeneration = withEndpointGuards({
     }
 
     const signal = AbortSignal.any([req.signal, AbortSignal.timeout(config.inference.backendTimeoutMs())]);
-    const backendResponse = await backendPostJson(modelInfo, "/v1/embeddings", fetchBody, signal);
+    const backendResponse = await forwardPostJson(modelInfo.target, "/v1/embeddings", fetchBody, signal);
 
     if (!backendResponse.ok) {
       return forwardBackendError(backendResponse, log, modelInfo);

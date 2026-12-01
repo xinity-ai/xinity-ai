@@ -3,6 +3,7 @@ import { drizzle, deploymentT } from "common-db";
 import { cache } from "../cache";
 import type { LegacyModel, Model } from "common-env/model-catalog";
 import type { ModelInfo, ModelLookup } from "./model-data";
+import type { DaemonTarget } from "./forward-target";
 
 const db = drizzle.mock();
 const queryQueue: Record<string, unknown>[][] = [];
@@ -97,9 +98,13 @@ function installationResult(r: { host: string; nodePort: number; modelPort: numb
 
 const noop = () => {};
 
-function infoOf(lookup: ModelLookup): ModelInfo | undefined {
+function infoOf(lookup: ModelLookup): (ModelInfo & { target: DaemonTarget }) | undefined {
   expect(lookup.status).toBe("found");
-  return lookup.status === "found" ? lookup.info : undefined;
+  if (lookup.status !== "found") {
+    return undefined;
+  }
+  expect(lookup.info.target.type).toBe("daemon");
+  return lookup.info as ModelInfo & { target: DaemonTarget };
 }
 
 let mockCacheGet: ReturnType<typeof spyOn>;
@@ -160,7 +165,7 @@ describe("getModelInfo", () => {
     mockSelectHost.mockImplementation(async (_strategy: unknown, input: { hosts: string[] }) =>
       input.hosts.length > 0 ? { host: input.hosts[0]!, useFinalModel: true, release: noop } : null);
     mockAdmit.mockImplementation(async (installationId) => (installationId === "full" ? undefined : noop));
-    expect(infoOf(await getModelInfo("org-1", "my-model"))!.installationId).toBe("free");
+    expect(infoOf(await getModelInfo("org-1", "my-model"))!.target.installationId).toBe("free");
 
     mockAdmit.mockImplementation(async () => undefined);
     invalidateModelSources();
@@ -178,9 +183,9 @@ describe("getModelInfo", () => {
     const result = infoOf(await getModelInfo("org-1", "my-model"));
 
     expect(result).toBeDefined();
-    expect(result!.host).toBe("192.168.1.10:11434");
+    expect(result!.target.host).toBe("192.168.1.10:11434");
     expect(result!.model).toBe("llama3:latest");
-    expect(result!.driver).toBe("ollama");
+    expect(result!.target.driver).toBe("ollama");
     expect(result!.type).toBe("chat");
     expect(result!.tags).toEqual(["tools"]);
     expect(typeof result!.release).toBe("function");
@@ -194,8 +199,8 @@ describe("getModelInfo", () => {
 
     const result = infoOf(await getModelInfo("org-1", "my-model"));
 
-    expect(result!.installationId).toBe("early-inst");
-    expect(result!.driver).toBe("ollama");
+    expect(result!.target.installationId).toBe("early-inst");
+    expect(result!.target.driver).toBe("ollama");
   });
 
   test("resolves early model when canary routes to it", async () => {
@@ -208,7 +213,7 @@ describe("getModelInfo", () => {
 
     expect(result).toBeDefined();
     expect(result!.model).toBe("llama2:latest");
-    expect(result!.host).toBe("node-b:11434");
+    expect(result!.target.host).toBe("node-b:11434");
   });
 
   test("reports unavailable when the chosen host serves none of the deployment's installations", async () => {
@@ -231,7 +236,7 @@ describe("getModelInfo", () => {
     ]);
     mockSelectHost.mockResolvedValue({ host: "gpu-b:8000", useFinalModel: true, release: noop });
 
-    expect(infoOf(await getModelInfo("org-1", "my-model"))!.installationId).toBe("inst-b");
+    expect(infoOf(await getModelInfo("org-1", "my-model"))!.target.installationId).toBe("inst-b");
   });
 
   test("correctly resolves vllm driver from driver map", async () => {
@@ -242,7 +247,7 @@ describe("getModelInfo", () => {
     const result = infoOf(await getModelInfo("org-1", "my-model"));
 
     expect(result).toBeDefined();
-    expect(result!.driver).toBe("vllm");
+    expect(result!.target.driver).toBe("vllm");
   });
 
   test("passes canary progress and host lists to selectHost", async () => {
@@ -326,7 +331,7 @@ describe("getModelInfo", () => {
 
     const result = infoOf(await getModelInfo("org-1", "my-model"));
 
-    expect(result!.driver).toBe("vllm");
+    expect(result!.target.driver).toBe("vllm");
     expect(result!.tags).toEqual(["tools", "vision"]);
   });
 
@@ -390,7 +395,7 @@ describe("getModelInfo", () => {
     // Second call without pushing anything into queryQueue: should succeed via in-memory cache
     const second = infoOf(await getModelInfo("org-1", "my-model"));
     expect(second).toBeDefined();
-    expect(second!.host).toBe("192.168.1.10:11434");
+    expect(second!.target.host).toBe("192.168.1.10:11434");
     expect(queryQueue.length).toBe(0);
   });
 
@@ -467,7 +472,7 @@ describe("getModelInfo for a canary deployment", () => {
     const result = infoOf(await getModelInfo("org-1", "my-model"));
 
     expect(result!.model).toBe("llama2:latest");
-    expect(result!.host).toBe("node-b:11434");
+    expect(result!.target.host).toBe("node-b:11434");
   });
 
   test("a busy member keeps the request rather than handing it to the other member", async () => {

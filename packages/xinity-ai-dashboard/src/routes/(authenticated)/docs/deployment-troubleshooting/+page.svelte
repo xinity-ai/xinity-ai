@@ -10,6 +10,7 @@
     { display: [PHASE_DISPLAY.degraded], needsYou: true },
     { display: [PHASE_DISPLAY.down], needsYou: true },
     { display: [PHASE_DISPLAY.failed], more: "The patterns below explain the common errors.", needsYou: true },
+    { display: [PHASE_DISPLAY.blocked], needsYou: true },
     { display: [UNPLACED_DISPLAY], needsYou: true },
     { display: [PHASE_DISPLAY.not_in_catalog], needsYou: true },
     { display: [PHASE_DISPLAY.scheduling, PHASE_DISPLAY.downloading, PHASE_DISPLAY.installing], needsYou: false },

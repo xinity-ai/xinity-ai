@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { configBool, configInt, configNumber, expert, readLeafMeta, secret } from "common-env";
+import { configBool, configInt, configNumber, egressAllowedOriginsSchema, egressModeSchema, expert, readLeafMeta, secret } from "common-env";
 
 export type DynamicSetting = {
   key: string;
@@ -85,6 +85,18 @@ export const DYNAMIC_SETTINGS: DynamicSetting[] = [
     group: "Deep research",
     schema: configNumber(z.number().min(0.1).max(0.95)).default(0.70)
       .describe("Fraction of model context window at which compaction triggers"),
+  },
+  {
+    key: "EGRESS_POLICY",
+    components: ["gateway", "dashboard"],
+    group: "Egress",
+    schema: egressModeSchema(),
+  },
+  {
+    key: "EGRESS_ALLOWED_ORIGINS",
+    components: ["gateway", "dashboard"],
+    group: "Egress",
+    schema: egressAllowedOriginsSchema(),
   },
   {
     key: "SIGNUP_ENABLED",

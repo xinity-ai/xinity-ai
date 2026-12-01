@@ -22,7 +22,7 @@ The Model Hub manages model deployments across the cluster.
 
 ### Deployment list
 
-The Model Hub lists every deployment of the organization with its public name, model, status and how many of its replicas serve. A canary deployment also shows its traffic split. Each deployment opens on a page of its own with its replicas, its model or rollout, and its settings. Deployments that are still changing refresh often, the rest every two minutes.
+The Model Hub lists every deployment of the organization with its public name, model, status and how many of its replicas serve. A canary deployment also shows its traffic split. An external deployment runs nothing on the cluster, so it shows no replica count. Each deployment opens on a page of its own with its replicas, its model or rollout, and its settings. Deployments that are still changing refresh often, the rest every two minutes.
 
 ### Deployment status
 
@@ -35,6 +35,7 @@ The status runs from fine to broken, so an operator sees at a glance which deplo
 | Degraded | Answers requests, but not as configured. During a rollout one model has no serving replica, so all traffic goes to the other one whatever the split says, and the rollout cannot be promoted. | Yes |
 | Down | It ran, but the machines its replicas ran on went offline and no other machine can take them. Requests to it fail. | Yes |
 | Failed | Its replicas failed to start or stopped with an error. Its page shows the error and the logs, and Retry starts them again. | Yes |
+| Blocked | An external deployment whose endpoint the instance's egress policy does not allow, so requests to it fail. | Yes |
 | Not placed | Enabled, but no machine has taken it yet, for lack of free memory, of room under the license, or of a machine with the engine the model needs. It is placed on its own once that changes. | Yes |
 | Not in Catalog | The model catalog no longer lists its model, so it cannot be placed. Change it to a model the catalog has. | Yes |
 | Scheduling, Downloading, Installing | On its way to serving. | |
@@ -42,13 +43,21 @@ The status runs from fine to broken, so an operator sees at a glance which deplo
 
 A single replica shows Serving, Failed, Scheduling, Downloading or Installing, or Not scheduled when it has no machine.
 
+An external deployment has no replicas, so its status speaks of its endpoint and keys instead. Healthy means requests go to its endpoint and are answered. Reduced means the endpoint refuses some of its keys for now, and the other keys carry the requests. Down means the endpoint refuses every key, or no key can be read.
+
 ### Creating a deployment
 
 "Deploy a model" takes two steps. First a model is chosen from the catalog. Then it is set up: a name and the public name requests use, the replicas and KV cache, and settings such as what to optimize for. The page shows where the deployment would run, against the memory free on the machines and the room left under the license. A deployment that does not fit now can be saved disabled and enabled later. Models with a restricted license or with `custom_code` need explicit consent.
 
+The same page can instead connect an endpoint outside the cluster, if the [egress policy](instance-administration.md#egress-policy) allows it.
+
 ### Changing the model
 
 The model of a running deployment changes on the deployment's page. Switching at once stops serving until the new model is installed. A rollout instead runs both models side by side and splits traffic between them, moving it by hand or evenly over a number of hours. A rollout runs on at least two replicas, one per model. A rollout never ends on its own. At 100%, Promote finishes it with the new model, and Roll back returns all traffic to the old one and removes the new model.
+
+### External deployments
+
+The page of an external deployment edits its name and public name, its endpoint and its upstream model. Its keys are listed by label and last characters, since a key is never shown again once saved, together with whether each one is in use or resting and why, and when it last served a request. Keys can be added, relabelled and removed there. A removed key stops being used at once. A deployment without keys sends its requests without authentication. With many keys, the list counts how many rest, puts the resting ones first and can be filtered by label.
 
 ### Inline testing
 

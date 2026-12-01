@@ -10,17 +10,22 @@ import {
   type DeploymentOf,
   type DeploymentOutput,
   type DeploymentUpdate,
+  type ExternalDeploymentInput,
   type ManagedDeploymentInput,
 } from "$lib/orpc/dtos/model.dto";
+import type { EgressPolicy } from "common-env/egress-policy";
 import type { ModelCompatibility } from "$lib/server/orpc/procedures/cluster.procedure";
 import { handleVariant, type VariantHandlers } from "$lib/util";
 import type { LicensedVram } from "../status-display";
 import CapacitySection from "./CapacitySection.svelte";
+import EndpointSection from "./EndpointSection.svelte";
 import GeneralSection from "./GeneralSection.svelte";
 import SettingsSection from "./SettingsSection.svelte";
+import UpstreamModelSection from "./UpstreamModelSection.svelte";
 
-type SectionType = "managed" | "canary";
+type SectionType = "managed" | "canary" | "external";
 export type SectionDraft = DeploymentOf<SectionType>;
+export type ModelDraft = DeploymentOf<"managed" | "canary">;
 
 type SharedField = keyof z.input<typeof DeploymentBaseInputDto>;
 type CanaryMember = (typeof CANARY_MEMBERS)[number];
@@ -32,6 +37,7 @@ type FieldPath = {
     | SharedField
     | `canary.${Exclude<keyof z.infer<typeof CanaryDeploymentPatchDto>, CanaryMember>}`
     | `canary.${CanaryMember}.${keyof CanaryMemberInput}`;
+  external: SharedField | `external.${keyof ExternalDeploymentInput}`;
 };
 
 export type SectionContext = {
@@ -45,17 +51,25 @@ export type SectionContext = {
   licensedVram: LicensedVram;
   nodeCapabilities: NodeCapability[];
   modelCompatibility: ModelCompatibility;
+  egress: EgressPolicy;
 };
 
 // `changed`: the draft differs from what is saved, as a new deployment always does.
 // `blocked`: the section holds input that cannot be saved, or would be refused.
-export type SectionProps = { draft: SectionDraft; context: SectionContext; editing: boolean; changed: boolean; blocked?: boolean };
-export type SectionComponent = Component<SectionProps, object, "draft" | "blocked">;
+export type SectionProps<D extends SectionDraft = SectionDraft> = { draft: D; context: SectionContext; editing: boolean; changed: boolean; blocked?: boolean };
+export type SectionComponent<D extends SectionDraft = SectionDraft> = Component<SectionProps<D>, object, "draft" | "blocked">;
 
 type Section<T extends SectionType> = {
   title: string;
-  component: SectionComponent;
+  component: SectionComponent<DeploymentOf<T>>;
   fields: readonly FieldPath[T][];
+  shown?: (draft: DeploymentOf<T>, context: SectionContext) => boolean;
+};
+
+export type AnySection = {
+  title: string;
+  component: SectionComponent;
+  fields: readonly string[];
   shown?: (draft: SectionDraft, context: SectionContext) => boolean;
 };
 
@@ -73,7 +87,7 @@ export const hasSettings = (model: ModelWithSpecifier) => model.engine === "vllm
 const SETTINGS = {
   title: "Settings",
   component: SettingsSection,
-  shown: (draft: SectionDraft, context: SectionContext) => partsOf(draft).members.some(({ member }) => {
+  shown: (draft: ModelDraft, context: SectionContext) => partsOf(draft).members.some(({ member }) => {
     const model = context.models.get(member.specifier);
     return model ? hasSettings(model) : false;
   }),
@@ -90,6 +104,11 @@ const SECTIONS = {
     { ...CAPACITY, fields: ["canary.replicas", "canary.from.kvCacheSize", "canary.to.kvCacheSize"] },
     { ...SETTINGS, fields: ["canary.from.settings", "canary.to.settings"] },
   ],
+  external: [
+    { ...GENERAL, fields: ["name", "publicSpecifier"] },
+    { title: "Endpoint", component: EndpointSection, fields: ["external.connection"] },
+    { title: "Upstream model", component: UpstreamModelSection, fields: ["external.model", "external.metadata"] },
+  ],
 } as const satisfies { [T in SectionType]: readonly Section<T>[] };
 
 /** Fields the page edits outside the sections: the header's switch, and the model panel, which changes the model. */
@@ -99,26 +118,36 @@ const ELSEWHERE = {
     "enabled", "canary.progress", "canary.advance",
     "canary.from.specifier", "canary.from.preferredDriver", "canary.to.specifier", "canary.to.preferredDriver",
   ],
+  external: ["enabled"],
 } as const satisfies { [T in SectionType]: readonly FieldPath[T][] };
 
 // Kept for API users, who may set them, but not shown in the dashboard.
-const API_ONLY = ["description"] as const satisfies readonly SharedField[];
+const API_ONLY = {
+  managed: ["description"],
+  canary: ["description"],
+  external: ["description", "external.balancing"],
+} as const satisfies { [T in SectionType]: readonly FieldPath[T][] };
 
 type Uncovered<T extends SectionType> = Exclude<
   FieldPath[T],
-  (typeof SECTIONS)[T][number]["fields"][number] | (typeof ELSEWHERE)[T][number] | (typeof API_ONLY)[number]
+  (typeof SECTIONS)[T][number]["fields"][number] | (typeof ELSEWHERE)[T][number] | (typeof API_ONLY)[T][number]
 >;
 // A field no section owns fails here, naming the field.
-const everyFieldHasAnOwner: { [T in SectionType]: [Uncovered<T>] extends [never] ? true : Uncovered<T> } = { managed: true, canary: true };
+const everyFieldHasAnOwner: { [T in SectionType]: [Uncovered<T>] extends [never] ? true : Uncovered<T> } = { managed: true, canary: true, external: true };
 void everyFieldHasAnOwner;
 
-type EditableSections = { deployment: SectionDraft; sections: readonly Section<SectionType>[] };
+type EditableSections = { deployment: SectionDraft; sections: readonly AnySection[] };
+
+// TypeScript cannot relate a type's sections to its deployment once both widen to the union, though SECTIONS guarantees it.
+const editableAs = <T extends SectionType>(deployment: DeploymentOf<T>, sections: readonly Section<T>[]): EditableSections =>
+  ({ deployment, sections: sections as unknown as readonly AnySection[] });
 
 // A legacy deployment is migrated before it can be edited.
 const SECTIONS_OF_TYPE: VariantHandlers<DeploymentOutput, EditableSections | null> = {
   legacy: () => null,
-  managed: (deployment) => ({ deployment, sections: SECTIONS.managed }),
-  canary: (deployment) => ({ deployment, sections: SECTIONS.canary }),
+  managed: (deployment) => editableAs(deployment, SECTIONS.managed),
+  canary: (deployment) => editableAs(deployment, SECTIONS.canary),
+  external: (deployment) => editableAs(deployment, SECTIONS.external),
 };
 
 export function sectionsOf(deployment: DeploymentOutput, context: SectionContext): EditableSections | null {
@@ -131,7 +160,7 @@ export function sectionsOf(deployment: DeploymentOutput, context: SectionContext
 
 type ModelMember = { label: string | null; member: CanaryMemberInput };
 
-const PARTS: VariantHandlers<SectionDraft, { budget: { replicas: number }; minReplicas: number; members: ModelMember[] }> = {
+const PARTS: VariantHandlers<ModelDraft, { budget: { replicas: number }; minReplicas: number; members: ModelMember[] }> = {
   managed: (draft) => ({ budget: draft.managed, minReplicas: 1, members: [{ label: null, member: draft.managed }] }),
   canary: (draft) => ({
     budget: draft.canary,
@@ -140,7 +169,15 @@ const PARTS: VariantHandlers<SectionDraft, { budget: { replicas: number }; minRe
   }),
 };
 
-export const partsOf = (draft: SectionDraft) => handleVariant(PARTS, draft);
+export const partsOf = (draft: ModelDraft) => handleVariant(PARTS, draft);
+
+const MODEL_MEMBERS: VariantHandlers<SectionDraft, CanaryMemberInput[]> = {
+  managed: (draft) => partsOf(draft).members.map(({ member }) => member),
+  canary: (draft) => partsOf(draft).members.map(({ member }) => member),
+  external: () => [],
+};
+
+export const modelMembersOf = (draft: SectionDraft) => handleVariant(MODEL_MEMBERS, draft);
 
 function valueAt(source: unknown, path: string): unknown {
   return path.split(".").reduce<unknown>((value, key) => (value as Record<string, unknown> | undefined)?.[key], source);

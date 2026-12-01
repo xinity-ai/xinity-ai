@@ -5,23 +5,16 @@ import { config } from "../config";
 import { cache } from "../cache";
 import { rootLogger } from "../logger";
 import { loadOfType, resolveLoaded, type LoadedDeployment } from "./deployment-types";
+import type { ForwardTarget } from "./forward-target";
 
 const log = rootLogger.child({ name: "model-data" });
 
 export type ModelInfo = {
-  /** ai_node id serving this request. Recorded on usage events for per-node attribution. */
-  nodeId: string | null;
-  /** Daemon host:port to route requests through. */
-  host: string;
-  installationId: string;
+  /** Where the request is sent. */
+  target: ForwardTarget;
   specifier: string;
   /** Driver-side provider model name (e.g. gemma3:latest); used as the OpenAI body's `model` field. */
   model: string;
-  /** Inference driver for this model installation (e.g. "ollama", "vllm"). */
-  driver: string;
-  /** Per-node auth token for authenticating requests to the daemon. */
-  authToken: string | null;
-  tls: boolean;
   /** Model type from the catalog. Undefined if catalog entry is unavailable. */
   type?: ModelType;
   tags?: string[];
@@ -38,9 +31,12 @@ export type ModelLookup =
   | { status: "found"; info: ModelInfo }
   | { status: "unknown" }
   | { status: "unavailable" }
-  | { status: "busy" };
+  | { status: "busy" }
+  | { status: "blocked" }
+  | { status: "cooling"; retryAfterSeconds: number };
 
-export type ModelLookupFailure = Exclude<ModelLookup["status"], "found">;
+export type FailedLookup = Exclude<ModelLookup, { status: "found" }>;
+export type ModelLookupFailure = FailedLookup["status"];
 
 const DEPLOYMENT_CACHE_PREFIX = "gateway:deployment-entry:";
 

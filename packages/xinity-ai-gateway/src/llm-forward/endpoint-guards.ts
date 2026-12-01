@@ -1,8 +1,9 @@
 import type { z } from "zod";
 import { resolveModel, type BodyReader, type ResolvedModel } from "./ai-sdk";
-import { errorResponse, handleEndpointError, recordFailedRequest, recordUsage, validateModelType, validationError } from "./util";
+import { errorResponse, handleEndpointError, recordFailedRequest, recordUsage, validateModelType, validateOperation, validationError } from "./util";
 import { checkAuth, type AuthResult } from "./auth";
 import type { Logger } from "common-log";
+import type { ProviderOperation } from "common-env";
 
 /** Bun fills `params` in from the route pattern; it is absent on a directly constructed Request. */
 export function pathParam(req: Request, name: string): string | undefined {
@@ -53,6 +54,7 @@ export type EndpointHandlerContext<TBody> = {
 
 export type EndpointGuardOptions<TBody> = {
   modelTypes: string[];
+  operation: ProviderOperation;
   bodySchema: z.ZodType<TBody>;
   log: Logger;
   method?: "POST" | "GET";
@@ -104,7 +106,7 @@ export function withEndpointGuards<TBody>(
       }
       resolved = resolveResult;
 
-      const typeError = validateModelType(resolved.modelInfo, opts.modelTypes);
+      const typeError = validateModelType(resolved.modelInfo, opts.modelTypes) ?? validateOperation(resolved.modelInfo, opts.operation);
       if (typeError) {
         return noteFailedRequest(typeError);
       }

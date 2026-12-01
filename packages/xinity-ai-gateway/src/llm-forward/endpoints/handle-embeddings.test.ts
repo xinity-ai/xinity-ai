@@ -18,14 +18,9 @@ mock.module("../auth", () => ({
 
 let mockPort = 0;
 const getModelInfo = jest.fn<typeof getModelInfoT>(async () => modelFound({
-  installationId: "inst-1",
-  nodeId: "node-1",
-  host: `localhost:${mockPort}`,
+  target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
   specifier: "test-embedding",
   model: "test-embedding",
-  driver: "vllm",
-  authToken: null,
-  tls: false,
   type: "embedding",
   tags: [],
   requestParams: {},
@@ -201,14 +196,9 @@ describe("handleEmbeddingGeneration", () => {
 
   test("returns 400 when model type is wrong", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
-      installationId: "inst-1",
-      nodeId: "node-1",
-      host: `localhost:${mockPort}`,
+      target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
       specifier: "test-chat-model",
       model: "test-chat-model",
-      driver: "vllm",
-      authToken: null,
-      tls: false,
       type: "chat",
       tags: [],
       requestParams: {},
@@ -226,6 +216,22 @@ describe("handleEmbeddingGeneration", () => {
     expect(res.status).toBe(400);
     const body = (await res.json()) as any;
     expect(body.error.message).toContain("not supported");
+  });
+
+  test("refuses an external model whose API offers no embeddings, without sending anything to it", async () => {
+    const credential = { id: "cred-1", label: "team-a", headers: { "x-api-key": "sk-test" } };
+    getModelInfo.mockImplementationOnce(async () => modelFound({
+      target: { type: "external", kind: "anthropic", baseUrl: `http://localhost:${mockPort}`, credentials: [credential], served: credential },
+      specifier: "upstream-model",
+      model: "upstream-model",
+      type: "embedding",
+      maxContextLength: 131072,
+      release: () => {},
+    }));
+
+    const res = await handleEmbeddingGeneration(makeRequest());
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as any).error.message).toContain("does not offer");
   });
 });
 

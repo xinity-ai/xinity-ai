@@ -1,6 +1,6 @@
 import { streamText, isLoopFinished, stepCountIs } from "ai";
 import { resolveAuthorizedModel } from "../ai-sdk";
-import { errorResponse, logChatUsage, recordUsage, validateModelType, toModelMessages, sseResponse, validationError, isUpstreamError, upstreamHttpStatus, modelLacksToolSupport } from "../util";
+import { errorResponse, logChatUsage, recordUsage, validateModelType, validateOperation, toModelMessages, sseResponse, validationError, isUpstreamError, upstreamHttpStatus, modelLacksToolSupport } from "../util";
 import { deleteResponse, getResponse, getResponseMessages, saveResponse, type ResponseCreation } from "../response-store";
 import { rootLogger } from "../../logger";
 import { processMessageMedia, restoreMediaParts, restoreMessageMedia, mediaStore } from "../../media-store";
@@ -58,7 +58,7 @@ async function prepareResponseRequest(req: Request): Promise<PreparedRequest | R
   if (authorized instanceof Response) return authorized;
   const { auth, body: rawBody, originalModel, modelInfo } = authorized;
 
-  const typeError = validateModelType(modelInfo, ["chat"]);
+  const typeError = validateModelType(modelInfo, ["chat"]) ?? validateOperation(modelInfo, "responses");
   if (typeError) return typeError;
 
   const parseResult = CreateResponseBodySchema.safeParse(rawBody);

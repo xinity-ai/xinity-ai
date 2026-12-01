@@ -3,6 +3,7 @@ import { DEPLOYMENT_TYPES, type DeploymentType } from "common-env";
 import type { DeploymentOutput, DeploymentUpdate } from "$lib/orpc/dtos/model.dto";
 import { getDB } from "$lib/server/db";
 import { canaryDeployment } from "./canary-deployment";
+import { externalDeployment } from "./external-deployment";
 import { legacyDeployment } from "./legacy-deployment";
 import { managedDeployment } from "./managed-deployment";
 import type { ModelRequirementTable } from "./requirements";
@@ -30,6 +31,7 @@ export const DASHBOARD_DEPLOYMENT_TYPES: Record<DeploymentType, DashboardDeploym
   legacy: legacyDeployment,
   managed: managedDeployment,
   canary: canaryDeployment,
+  external: externalDeployment,
 };
 
 export async function byType<R>(entries: Deployment[], run: (type: DashboardDeploymentType, entries: Deployment[]) => Promise<R>): Promise<R[]> {

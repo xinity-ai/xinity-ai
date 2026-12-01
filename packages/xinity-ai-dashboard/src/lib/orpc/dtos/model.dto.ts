@@ -4,6 +4,7 @@
 import { z } from "zod";
 import { OPTIMIZATION_GOALS } from "common-env/deployment-settings";
 import { rolloutAdvanceSchema } from "common-env/rollout-advance";
+import { credentialBalancingSchema, credentialFailureSchema, externalConnectionSchema, externalModelMetadataSchema } from "common-env/external-deployment";
 import { CommonDto, commonInputFilter } from "./common.dto";
 
 export const DeploymentSettingsDto = z.object({
@@ -41,7 +42,7 @@ export const ReplicaStatusDto = z.object({
 export type ReplicaStatus = z.infer<typeof ReplicaStatusDto>;
 
 export const DeploymentStatusDto = z.object({
-  phase: z.enum(["ready", "downloading", "installing", "failed", "scheduling", "not_in_catalog", "partial", "degraded", "down"]),
+  phase: z.enum(["ready", "downloading", "installing", "failed", "scheduling", "not_in_catalog", "partial", "degraded", "down", "blocked"]),
   progress: z.number().nullable(),
   error: z.string().nullable().optional(),
   failureLogs: z.string().nullable().optional(),
@@ -109,10 +110,18 @@ export const CanaryDeploymentDto = z.object({
   to: CanaryMemberDto.describe("The model traffic moves to"),
 });
 
+export const ExternalDeploymentDto = z.object({
+  connection: externalConnectionSchema.describe("Where requests are sent"),
+  model: z.string().describe("Model name the upstream endpoint expects"),
+  metadata: externalModelMetadataSchema.describe("What the upstream model is, as entered for the deployment"),
+  balancing: credentialBalancingSchema.describe("How requests are spread over the credentials"),
+});
+
 export const DeploymentDto = z.discriminatedUnion("type", [
   DeploymentBaseDto.extend({ type: z.literal("legacy"), legacy: LegacyDeploymentDto }),
   DeploymentBaseDto.extend({ type: z.literal("managed"), managed: ManagedDeploymentDto }),
   DeploymentBaseDto.extend({ type: z.literal("canary"), canary: CanaryDeploymentDto }),
+  DeploymentBaseDto.extend({ type: z.literal("external"), external: ExternalDeploymentDto }),
 ]);
 export type DeploymentOutput = z.infer<typeof DeploymentDto>;
 export type DeploymentOf<T extends DeploymentOutput["type"]> = Extract<DeploymentOutput, { type: T }>;
@@ -142,9 +151,29 @@ export type ManagedDeploymentInput = z.infer<typeof ManagedDeploymentInputDto>;
 export const CanaryMemberInputDto = ManagedDeploymentInputDto.omit({ replicas: true });
 export type CanaryMemberInput = z.infer<typeof CanaryMemberInputDto>;
 
+export const ExternalDeploymentInputDto = ExternalDeploymentDto.extend({
+  model: z.string().trim().min(1).describe("Model name the upstream endpoint expects"),
+  balancing: credentialBalancingSchema.default({ type: "round-robin", version: 1 }).describe("How requests are spread over the credentials"),
+});
+export type ExternalDeploymentInput = z.infer<typeof ExternalDeploymentInputDto>;
+
+export const ExternalCredentialInputDto = z.object({
+  label: z.string().trim().min(1).describe("Name the credential is shown under, unique within the deployment"),
+  key: z.string().trim().min(1).describe("The key the upstream endpoint expects. It is never returned"),
+});
+export type ExternalCredentialInput = z.infer<typeof ExternalCredentialInputDto>;
+
 export const DeploymentInputDto = z.discriminatedUnion("type", [
   DeploymentBaseInputDto.extend({ type: z.literal("legacy"), legacy: LegacyDeploymentInputDto }),
   DeploymentBaseInputDto.extend({ type: z.literal("managed"), managed: ManagedDeploymentInputDto }),
+  DeploymentBaseInputDto.extend({
+    type: z.literal("external"),
+    external: ExternalDeploymentInputDto,
+    credentials: ExternalCredentialInputDto.array()
+      .refine((credentials) => new Set(credentials.map(({ label }) => label)).size === credentials.length, "Give every credential its own label")
+      .default([])
+      .describe("Keys the deployment starts with, created together with it. Without any it sends requests without authentication"),
+  }),
 ]);
 
 // Zod still applies a default under .optional(), so .partial() alone would reset omitted fields.
@@ -157,6 +186,17 @@ export const LegacyDeploymentPatchDto = LegacyDeploymentInputDto
   .partial();
 
 export const ManagedDeploymentPatchDto = ManagedDeploymentInputDto.extend({ replicas: ReplicasDto }).partial();
+
+export const ExternalCredentialDto = z.object({
+  id: z.uuid(),
+  label: z.string(),
+  keyHint: z.string().describe("The key's last characters, empty for a key too short to show any of it"),
+  lastFailure: credentialFailureSchema.nullable().describe("Why the gateway last stopped using the credential, and until when"),
+  lastUsedAt: z.date().nullable().describe("When the credential last served a request, null when it never has"),
+  createdAt: z.date(),
+});
+
+export const ExternalDeploymentPatchDto =ExternalDeploymentInputDto.extend({ balancing: credentialBalancingSchema }).partial();
 
 const CanaryMemberPatchDto = CanaryMemberInputDto.partial();
 
@@ -209,5 +249,6 @@ export const DeploymentUpdateDto = DeploymentBaseInputDto.partial().extend({
   legacy: LegacyDeploymentPatchDto.optional(),
   managed: ManagedDeploymentPatchDto.optional(),
   canary: CanaryDeploymentPatchDto.optional(),
+  external: ExternalDeploymentPatchDto.optional(),
 });
 export type DeploymentUpdate = z.infer<typeof DeploymentUpdateDto>;

@@ -19,6 +19,8 @@
         "BACKEND_TIMEOUT_MS"
         "DEEP_RESEARCH_MAX_STEPS"
         "DEEP_RESEARCH_COMPACTION_THRESHOLD"
+        "EGRESS_POLICY"
+        "EGRESS_ALLOWED_ORIGINS"
       ];
       # [/sync:dynamic-keys]
 
@@ -93,6 +95,22 @@
             WARNING: DO NOT USE IN PRODUCTION. Set REDIS_URL through environmentFiles, or use redisUrlFile, to keep credentials secure.
             This option exposes secrets in the Nix store.
           '';
+        };
+
+        egressPolicy = lib.mkOption {
+          type = lib.types.nullOr (lib.types.enum [ "off" "allowlist" "any" ]);
+          default = null;
+          description = ''
+            Where requests may leave the instance for: off (nowhere), allowlist (only the origins in
+            egressAllowedOrigins) or any (anywhere). Null leaves it at allowlist, which allows nothing until origins are listed. Set the same value on the dashboard.
+          '';
+        };
+
+        egressAllowedOrigins = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [ ];
+          example = [ "http://llm.internal:8000" ];
+          description = "Origins (scheme, host and port) requests may leave the instance for while egressPolicy is allowlist. Set the same list on the dashboard.";
         };
 
         webSearchProvider = lib.mkOption {
@@ -303,6 +321,12 @@
           }
           // lib.optionalAttrs (cfg.redisUrl != null) {
             REDIS_URL = cfg.redisUrl;
+          }
+          // lib.optionalAttrs (cfg.egressPolicy != null) {
+            EGRESS_POLICY = cfg.egressPolicy;
+          }
+          // lib.optionalAttrs (cfg.egressAllowedOrigins != [ ]) {
+            EGRESS_ALLOWED_ORIGINS = lib.concatStringsSep "," cfg.egressAllowedOrigins;
           }
           // lib.optionalAttrs (cfg.webSearchCredential != null || cfg.webSearchCredentialFile != null) {
             WEB_SEARCH_PROVIDER = cfg.webSearchProvider;

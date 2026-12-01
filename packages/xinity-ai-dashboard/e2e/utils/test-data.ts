@@ -28,7 +28,7 @@ export const API_KEY_STATE = join(AUTH_DIR, "api-key.json");
 
 export const MAILHOG_API = "http://localhost:8025/api";
 
-export const BASE_URL = "http://localhost:5173";
+export const BASE_URL = process.env.ORIGIN ?? "http://localhost:5173";
 
 /** Shape of Playwright storage state files written by global-setup. */
 export type StorageState = {

@@ -9,18 +9,20 @@ import {
   handleStreamError,
   isAbortError,
   modelLookupFailureResponse,
-  readSSEStream,
   recordFailedRequest,
   recordUsage,
   TRUNCATED_STREAM_MESSAGE,
   sseEncoder,
   sseResponse,
   validateModelType,
+  validateOperation,
   type BackendRoute,
   type FailedRequestContext,
   type UsageData,
 } from "../util";
-import { backendPostForm, createIdleTimeout, type IdleTimeout } from "../backend-fetch";
+import { readSSEStream } from "../sse";
+import { createIdleTimeout, type IdleTimeout } from "../backend-fetch";
+import { forwardPostForm } from "../forward-target";
 import { config } from "../../config";
 import { BackendTranscriptionChunkSchema, BackendUsageSchema } from "../backend-schemas";
 import { recordTimeToFirstToken } from "../../metrics";
@@ -277,14 +279,14 @@ export async function handleTranscription(req: Request): Promise<Response> {
 
     const lookup = await getModelInfo(auth.orgId, originalModel);
     if (lookup.status !== "found") {
-      return modelLookupFailureResponse(lookup.status);
+      return modelLookupFailureResponse(lookup);
     }
     const modelInfo = lookup.info;
     releaseCallbacks.set(req, modelInfo.release);
     leased = { auth, modelInfo, callStartTime };
     routed = modelInfo;
 
-    const typeError = validateModelType(modelInfo, [TRANSCRIPTION_MODEL_TYPE]);
+    const typeError = validateModelType(modelInfo, [TRANSCRIPTION_MODEL_TYPE]) ?? validateOperation(modelInfo, "transcription");
     if (typeError) {
       return noteFailedRequest(typeError);
     }
@@ -315,7 +317,7 @@ export async function handleTranscription(req: Request): Promise<Response> {
     const idle = wantsStream ? createIdleTimeout() : undefined;
     const timeoutSignal = idle?.signal ?? AbortSignal.timeout(config.inference.backendTimeoutMs());
     const signal = AbortSignal.any([req.signal, timeoutSignal]);
-    const backendResponse = await backendPostForm(modelInfo, "/v1/audio/transcriptions", form as FormData, signal);
+    const backendResponse = await forwardPostForm(modelInfo.target, "/v1/audio/transcriptions", form as FormData, signal);
     if (!backendResponse.ok) {
       return noteFailedRequest(await forwardBackendError(backendResponse, log, modelInfo));
     }

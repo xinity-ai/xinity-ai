@@ -16,14 +16,9 @@ mock.module("../auth", () => ({ checkAuth }));
 
 let mockPort = 0;
 const imageModel = (overrides: Partial<ModelInfo> = {}): ModelInfo => ({
-  installationId: "inst-1",
-  nodeId: "node-1",
-  host: `localhost:${mockPort}`,
+  target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
   specifier: "test-image",
   model: "engine-image",
-  driver: "vllm",
-  authToken: null,
-  tls: false,
   type: "image",
   tags: ["image_gen"],
   requestParams: { seed: "number", num_inference_steps: "number" },

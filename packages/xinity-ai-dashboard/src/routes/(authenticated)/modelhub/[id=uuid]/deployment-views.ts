@@ -5,6 +5,7 @@ import type { ModelCompatibility } from "$lib/server/orpc/procedures/cluster.pro
 import { newModelServes } from "$lib/components/deployments/rollout-advance";
 import type { LicensedVram } from "$lib/components/deployments/status-display";
 import CanaryModelPanel from "./CanaryModelPanel.svelte";
+import ExternalKeysPanel from "./ExternalKeysPanel.svelte";
 import LegacyModelPanel from "./LegacyModelPanel.svelte";
 import ManagedModelPanel from "./ManagedModelPanel.svelte";
 import MigrateNotice from "./MigrateNotice.svelte";
@@ -21,7 +22,7 @@ export type PanelContext = {
 };
 
 type DetailView<D extends DeploymentOutput> = {
-  modelPanel: Component<{ deployment: D; context: PanelContext }>;
+  panel: Component<{ deployment: D; context: PanelContext }>;
   notice?: Component<{ deployment: D; context: PanelContext }>;
   /** What replicas without a machine mean for this type, beyond not serving. */
   waitingNote?: (deployment: D, nameOf: (specifier: string) => string) => string | null;
@@ -30,14 +31,14 @@ type DetailView<D extends DeploymentOutput> = {
 
 const DETAIL_VIEWS: { [T in DeploymentOutput["type"]]: DetailView<DeploymentOf<T>> } = {
   legacy: {
-    modelPanel: LegacyModelPanel,
+    panel: LegacyModelPanel,
     notice: MigrateNotice,
   },
   managed: {
-    modelPanel: ManagedModelPanel,
+    panel: ManagedModelPanel,
   },
   canary: {
-    modelPanel: CanaryModelPanel,
+    panel: CanaryModelPanel,
     waitingNote: (deployment, nameOf) => {
       if (newModelServes(deployment)) {
         return null;
@@ -52,6 +53,9 @@ const DETAIL_VIEWS: { [T in DeploymentOutput["type"]]: DetailView<DeploymentOf<T
         ? `${nameOf(specifier)}, the new ${what}, ${canary.progress}% of traffic`
         : `${nameOf(specifier)}, the previous ${what}, ${100 - canary.progress}% of traffic`;
     },
+  },
+  external: {
+    panel: ExternalKeysPanel,
   },
 };
 

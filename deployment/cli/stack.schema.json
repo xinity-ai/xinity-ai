@@ -236,6 +236,20 @@
               "type": "string",
               "description": "Largest image or audio file a request may carry, in MB.",
               "default": "40"
+            },
+            "EGRESS_POLICY": {
+              "type": "string",
+              "description": "Where requests may leave the instance for: off (nowhere), allowlist (only the origins in EGRESS_ALLOWED_ORIGINS) or any (anywhere). One of `off`, `allowlist`, `any`. Can be set to `@dynamic` to take its value from the dashboard.",
+              "enum": [
+                "off",
+                "allowlist",
+                "any"
+              ],
+              "default": "allowlist"
+            },
+            "EGRESS_ALLOWED_ORIGINS": {
+              "type": "string",
+              "description": "Comma-separated origins (scheme, host and port) requests may leave the instance for while EGRESS_POLICY is allowlist. Can be set to `@dynamic` to take its value from the dashboard."
             }
           },
           "additionalProperties": false
@@ -465,6 +479,20 @@
               "type": "string",
               "description": "Enable the notification scheduler (deployment status, node health, capacity warnings, weekly reports). Can be set to `@dynamic` to take its value from the dashboard.",
               "default": "true"
+            },
+            "EGRESS_POLICY": {
+              "type": "string",
+              "description": "Where requests may leave the instance for: off (nowhere), allowlist (only the origins in EGRESS_ALLOWED_ORIGINS) or any (anywhere). One of `off`, `allowlist`, `any`. Can be set to `@dynamic` to take its value from the dashboard.",
+              "enum": [
+                "off",
+                "allowlist",
+                "any"
+              ],
+              "default": "allowlist"
+            },
+            "EGRESS_ALLOWED_ORIGINS": {
+              "type": "string",
+              "description": "Comma-separated origins (scheme, host and port) requests may leave the instance for while EGRESS_POLICY is allowlist. Can be set to `@dynamic` to take its value from the dashboard."
             }
           },
           "additionalProperties": false
@@ -921,6 +949,19 @@
                 "type": "string",
                 "description": "Largest image or audio file a request may carry, in MB.",
                 "default": "40"
+              },
+              "EGRESS_POLICY": {
+                "type": "string",
+                "description": "Where requests may leave the instance for: off (nowhere), allowlist (only the origins in EGRESS_ALLOWED_ORIGINS) or any (anywhere). One of `off`, `allowlist`, `any`. Can be set to `@dynamic` to take its value from the dashboard. Used by gateway, dashboard, each with its own default.",
+                "enum": [
+                  "off",
+                  "allowlist",
+                  "any"
+                ]
+              },
+              "EGRESS_ALLOWED_ORIGINS": {
+                "type": "string",
+                "description": "Comma-separated origins (scheme, host and port) requests may leave the instance for while EGRESS_POLICY is allowlist. Can be set to `@dynamic` to take its value from the dashboard. Used by gateway, dashboard, each with its own default."
               },
               "HTTP_PORT": {
                 "type": "string",

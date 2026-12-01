@@ -3,7 +3,7 @@
   import { Pencil } from "@lucide/svelte";
   import { orpc } from "$lib/orpc/orpc-client";
   import { Button } from "$lib/components/ui/button";
-  import { changedFields, partsOf, patchOf, type SectionComponent, type SectionContext, type SectionDraft } from "$lib/components/deployments/sections/deployment-sections";
+  import { changedFields, modelMembersOf, patchOf, type SectionComponent, type SectionContext, type SectionDraft } from "$lib/components/deployments/sections/deployment-sections";
   import PanelCard from "$lib/components/deployments/PanelCard.svelte";
 
   let {
@@ -25,7 +25,7 @@
   // Every member carries settings, so the settings fields bind to an object from the start.
   function draftOf(source: SectionDraft): SectionDraft {
     const copy = $state.snapshot(source) as SectionDraft;
-    for (const { member } of partsOf(copy).members) {
+    for (const member of modelMembersOf(copy)) {
       member.settings ??= { version: 1 };
     }
     return copy;

@@ -29,14 +29,9 @@ mock.module("../auth", () => ({
 
 let mockPort = 0;
 const getModelInfo = jest.fn<typeof getModelInfoT>(async () => modelFound({
-  installationId: "inst-1",
-  nodeId: "node-1",
-  host: `localhost:${mockPort}`,
+  target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
   specifier: "test-model",
   model: "test-model",
-  driver: "vllm",
-  authToken: null,
-  tls: false,
   tags: ["tools"],
   requestParams: {},
   maxContextLength: 131072,
@@ -61,7 +56,7 @@ mock.module("../../usageRecorder", () => ({ recordUsageEvent }));
 
 const { handleChatCompletion } = await import("./handle-chatCompletion");
 // Imported after the module mocks above so util's transitive imports see them.
-const { readSSEStream } = await import("../util");
+const { readSSEStream } = await import("../sse");
 
 const MOCK_TOOL_CALLS = [{ id: "call_test123", name: "get_weather", arguments: '{"location":"Boston"}' }];
 
@@ -286,14 +281,9 @@ describe("handleChatCompletion", () => {
 
   test("should reject structured_outputs for non-vLLM driver", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
-      installationId: "inst-1",
-      nodeId: "node-1",
-      host: `localhost:${mockPort}`,
+      target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "ollama", authToken: null, tls: false },
       specifier: "test-model",
       model: "test-model",
-      driver: "ollama",
-      authToken: null,
-      tls: false,
       tags: [],
       requestParams: {},
       maxContextLength: 131072,
@@ -314,6 +304,39 @@ describe("handleChatCompletion", () => {
     expect(res.status).toBe(400);
     const body = await res.json() as any;
     expect(body.error?.message).toContain("structured_outputs");
+  });
+
+  test("forwards tools and structured_outputs to an external endpoint, whose capabilities are unknown", async () => {
+    getModelInfo.mockImplementationOnce(async () => modelFound({
+      target: {
+        type: "external",
+        kind: "openai-compatible",
+        baseUrl: `http://localhost:${mockPort}/v1`,
+        credentials: [{ id: "cred-1", label: "team-a", headers: { authorization: "Bearer sk-test" } }],
+        served: { id: "cred-1", label: "team-a", headers: { authorization: "Bearer sk-test" } },
+      },
+      specifier: "upstream-model",
+      model: "upstream-model",
+      type: "chat",
+      maxContextLength: 131072,
+      release: () => {},
+    }));
+
+    const req = new Request("http://localhost:4000/v1/chat/completions", {
+      method: "POST",
+      headers: { "Authorization": "Bearer test" },
+      body: JSON.stringify({
+        model: "test-model",
+        messages: [{ role: "user", content: "Hi" }],
+        tools: [{ type: "function", function: { name: "lookup", parameters: { type: "object" } } }],
+        structured_outputs: { regex: "\\d+" },
+      })
+    });
+
+    const res = await handleChatCompletion(req);
+    expect(res.status).toBe(200);
+    expect(lastUpstreamBody?.structured_outputs).toEqual({ regex: "\\d+" });
+    expect(lastUpstreamBody?.tools).toHaveLength(1);
   });
 });
 
@@ -365,14 +388,9 @@ describe("handleChatCompletion, reasoning_effort", () => {
 
   test("lets a model's requestParams allowlist override the top-level field", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
-      installationId: "inst-1",
-      nodeId: "node-1",
-      host: `localhost:${mockPort}`,
+      target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
       specifier: "test-model",
       model: "test-model",
-      driver: "vllm",
-      authToken: null,
-      tls: false,
       tags: ["tools"],
       requestParams: { reasoning_effort: "string" },
       maxContextLength: 131072,
@@ -608,14 +626,9 @@ describe("handleChatCompletion, tool calling", () => {
 
   test("should reject tools when catalog explicitly says model does not support them", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
-      installationId: "inst-1",
-      nodeId: "node-1",
-      host: `localhost:${mockPort}`,
+      target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
       specifier: "test-model",
       model: "test-model",
-      driver: "vllm",
-      authToken: null,
-      tls: false,
       tags: [],
       requestParams: {},
       maxContextLength: 131072,
@@ -641,14 +654,9 @@ describe("handleChatCompletion, tool calling", () => {
 
   test("should allow tools when catalog entry is missing (legacy fallback, tags undefined)", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
-      installationId: "inst-1",
-      nodeId: "node-1",
-      host: `localhost:${mockPort}`,
+      target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
       specifier: "test-model",
       model: "test-model",
-      driver: "vllm",
-      authToken: null,
-      tls: false,
       tags: undefined,
       requestParams: undefined,
       maxContextLength: 131072,
@@ -1321,14 +1329,9 @@ describe("handleChatCompletion, usage recording", () => {
 
   test("a model's requestParams cannot turn off continuous_usage_stats", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
-      installationId: "inst-1",
-      nodeId: "node-1",
-      host: `localhost:${mockPort}`,
+      target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
       specifier: "test-model",
       model: "test-model",
-      driver: "vllm",
-      authToken: null,
-      tls: false,
       tags: ["tools"],
       requestParams: { "stream_options.continuous_usage_stats": "boolean" },
       maxContextLength: 131072,

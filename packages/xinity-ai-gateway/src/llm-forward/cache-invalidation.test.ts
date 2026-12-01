@@ -65,6 +65,8 @@ describe("cache-invalidation", () => {
       "deployment_legacy",
       "deployment_managed",
       "deployment_canary",
+      "deployment_external",
+      "deployment_external_credential",
     ]);
     await h.invalidation.stop();
   });
@@ -110,6 +112,6 @@ describe("cache-invalidation", () => {
     await h.invalidation.stop();
     await h.invalidation.stop();
 
-    expect(h.unlistenCalls()).toBe(7);
+    expect(h.unlistenCalls()).toBe(9);
   });
 });

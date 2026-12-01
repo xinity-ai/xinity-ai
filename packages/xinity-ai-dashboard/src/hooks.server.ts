@@ -19,6 +19,7 @@ import { createClientAddressResolver, stampClientAddress } from "$lib/server/lib
 import { flushAuditEvents } from "$lib/server/audit/audit-forwarder";
 import { onShutdown, installShutdownHandlers } from "$lib/server/shutdown";
 import { startHealthProbe } from "$lib/server/lib/instance/health";
+import { resealUnderCurrentKey } from "$lib/server/lib/instance/secret-rotation";
 
 const log = rootLogger.child({ name: "hooks" });
 const resolveClientAddress = createClientAddressResolver(config.proxy);
@@ -45,6 +46,10 @@ if (isMigrationOk()) {
   } catch (err) {
     log.error({ err }, "Failed to load deployment instance ID; instance binding will be skipped");
   }
+}
+
+if (isMigrationOk() && !building) {
+  void resealUnderCurrentKey();
 }
 
 const MIGRATION_ERROR_ALLOWED_PATH_PREFIXES = [

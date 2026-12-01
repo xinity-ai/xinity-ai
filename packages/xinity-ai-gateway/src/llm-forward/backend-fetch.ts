@@ -1,6 +1,7 @@
 import { createOpenAICompatible, type OpenAICompatibleProvider } from "@ai-sdk/openai-compatible";
 import { signRequest } from "common-env";
 import { config } from "../config";
+import type { DaemonTarget } from "./forward-target";
 
 const customCa = config.inference.ca;
 const tlsOptions = customCa ? { ca: customCa } : undefined;
@@ -23,7 +24,7 @@ export function backendFetch(url: string | URL | Request, init?: RequestInit & {
   return fetch(url, { ...init, headers, ...(tlsOptions ? { tls: tlsOptions } : {}) });
 }
 
-type BackendTarget = { host: string; installationId: string; tls: boolean; authToken: string | null };
+type BackendTarget = Omit<DaemonTarget, "type" | "nodeId" | "driver">;
 
 export type BackendSocketHandlers = {
   onMessage: (data: string) => void;
@@ -32,14 +33,18 @@ export type BackendSocketHandlers = {
 
 export type BackendSocket = { send: (data: string) => void; close: () => void };
 
-/** Open a WebSocket to a daemon inference proxy. Frames sent before it connects are queued. */
+/** Open a WebSocket to a daemon inference proxy. */
 export function backendSocket(target: BackendTarget, path: string, handlers: BackendSocketHandlers): BackendSocket {
   const url = new URL(backendUrl(target.host, target.installationId, path, target.tls));
   url.protocol = target.tls ? "wss:" : "ws:";
   const headers = target.authToken
     ? { authorization: signRequest(target.authToken, { method: "GET", path: `${url.pathname}${url.search}` }) }
     : undefined;
-  const socket = new WebSocket(url, { headers, ...(tlsOptions ? { tls: tlsOptions } : {}) });
+  return queuedSocket(new WebSocket(url, { headers, ...(tlsOptions ? { tls: tlsOptions } : {}) }), handlers);
+}
+
+/** Frames sent before the socket connects are queued. */
+export function queuedSocket(socket: WebSocket, handlers: BackendSocketHandlers): BackendSocket {
   const pending: string[] = [];
 
   socket.addEventListener("open", () => {
@@ -62,7 +67,7 @@ export function backendSocket(target: BackendTarget, path: string, handlers: Bac
   };
 }
 
-export function nodeProvider(target: BackendTarget & { driver: string }): OpenAICompatibleProvider {
+export function nodeProvider(target: DaemonTarget): OpenAICompatibleProvider {
   const authToken = target.authToken ?? undefined;
   return createOpenAICompatible({
     name: target.driver,

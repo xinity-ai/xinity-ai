@@ -145,6 +145,15 @@ How the gateway picks a node, how long it waits, and how it trusts one.
 | `DEEP_RESEARCH_MAX_STEPS` | `30` | Maximum tool-call steps for deep research mode. Can be set to `@dynamic` to take its value from the dashboard. |
 | `DEEP_RESEARCH_COMPACTION_THRESHOLD` | `0.7` | Fraction of model context window at which compaction triggers. Can be set to `@dynamic` to take its value from the dashboard. |
 
+### Egress
+
+Which destinations outside the instance requests may be sent to.
+
+| Variable | Default | Description |
+|---|---|---|
+| `EGRESS_POLICY` | `allowlist` | Where requests may leave the instance for: off (nowhere), allowlist (only the origins in EGRESS_ALLOWED_ORIGINS) or any (anywhere). One of `off`, `allowlist`, `any`. Can be set to `@dynamic` to take its value from the dashboard. |
+| `EGRESS_ALLOWED_ORIGINS` | (empty) | Comma-separated origins (scheme, host and port) requests may leave the instance for while EGRESS_POLICY is allowlist. Can be set to `@dynamic` to take its value from the dashboard. |
+
 ### Other
 
 | Variable | Default | Description |

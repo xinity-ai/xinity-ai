@@ -10,6 +10,7 @@
     dashboardUrl = "",
     appName = "Xinity",
     preferencesUrl = "",
+    cause = null,
   } = $props();
 </script>
 
@@ -27,7 +28,7 @@
     Model: <strong>{publicSpecifier}</strong>
   </EmailText>
   <EmailText>
-    The machines its replicas ran on went offline, and no other machine can take them.
+    {cause ?? "The machines its replicas ran on went offline, and no other machine can take them."}
   </EmailText>
   <EmailButton href={dashboardUrl} color="#dc2626">View Deployment</EmailButton>
 </EmailLayout>
