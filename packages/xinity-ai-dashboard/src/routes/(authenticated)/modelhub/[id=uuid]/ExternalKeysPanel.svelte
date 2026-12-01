@@ -3,6 +3,7 @@
   import type { CredentialFailure } from "common-env/external-deployment";
   import { orpc } from "$lib/orpc/orpc-client";
   import type { DeploymentOf } from "$lib/orpc/dtos/model.dto";
+  import { formatRelativeTime } from "$lib/compute/format";
   import { humanDateTime } from "$lib/util";
   import { Button } from "$lib/components/ui/button";
   import { Input } from "$lib/components/ui/input";
@@ -13,7 +14,7 @@
 
   let { deployment, context }: { deployment: DeploymentOf<"external">; context: PanelContext } = $props();
 
-  type Credential = { id: string; label: string; keyHint: string; lastFailure: CredentialFailure | null; createdAt: Date };
+  type Credential = { id: string; label: string; keyHint: string; lastFailure: CredentialFailure | null; lastUsedAt: Date | null; createdAt: Date };
 
   const FAILURE_LABELS: Record<CredentialFailure["reason"], string> = {
     "rate-limited": "rate limited",
@@ -169,6 +170,7 @@
                 <span class="font-medium">{credential.label}</span>
                 <span class="font-mono text-xs text-muted-foreground">{credential.keyHint ? `…${credential.keyHint}` : "short key"}</span>
                 <span class="text-xs {failure ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground'}">{failure ? restingText(failure) : "In use"}</span>
+                <span class="text-xs text-muted-foreground" title={credential.lastUsedAt ? humanDateTime(credential.lastUsedAt) : undefined}>{credential.lastUsedAt ? `last used ${formatRelativeTime(credential.lastUsedAt.valueOf(), Date.now())}` : "never used"}</span>
                 {#if context.canEdit}
                   <span class="ml-auto flex items-center">
                     <Button variant="ghost" size="icon" class="h-8 w-8" aria-label="Relabel {credential.label}" onclick={() => (renaming = { id: credential.id, label: credential.label })}>

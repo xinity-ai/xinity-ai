@@ -112,7 +112,7 @@ describe("External deployments", () => {
       const added = await ownerFetch(credentials, { method: "POST", body: JSON.stringify({ label: "team a", key: "sk-e2e-secret-abcd" }) });
       expect(added.status).toBe(200);
       const credential = (await added.json()) as ExternalCredential;
-      expect(credential).toMatchObject({ label: "team a", keyHint: "abcd", lastFailure: null });
+      expect(credential).toMatchObject({ label: "team a", keyHint: "abcd", lastFailure: null, lastUsedAt: null });
 
       const listed = await ownerFetch(credentials);
       const body = await listed.text();

@@ -192,6 +192,7 @@ export const ExternalCredentialDto = z.object({
   label: z.string(),
   keyHint: z.string().describe("The key's last characters, empty for a key too short to show any of it"),
   lastFailure: credentialFailureSchema.nullable().describe("Why the gateway last stopped using the credential, and until when"),
+  lastUsedAt: z.date().nullable().describe("When the credential last served a request, null when it never has"),
   createdAt: z.date(),
 });
 

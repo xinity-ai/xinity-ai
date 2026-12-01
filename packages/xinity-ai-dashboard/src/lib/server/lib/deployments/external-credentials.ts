@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { deploymentExternalCredentialT, inArray, sql } from "common-db";
+import { deploymentExternalCredentialT, inArray, sql, usageEventT } from "common-db";
 import type { SecretKeyring } from "common-env";
 import { getDB } from "$lib/server/db";
 import { secretKeyring } from "$lib/server/lib/instance/secret-keyring";
@@ -20,6 +20,9 @@ const listed = {
   keyHint: deploymentExternalCredentialT.keyHint,
   lastFailure: deploymentExternalCredentialT.lastFailure,
   createdAt: deploymentExternalCredentialT.createdAt,
+  // Read through usage_event_credential_id_created_at_idx, one index entry per key.
+  lastUsedAt: sql<Date | null>`(SELECT max(${usageEventT.createdAt}) FROM ${usageEventT} WHERE ${usageEventT.credentialId} = ${deploymentExternalCredentialT.id})`
+    .mapWith(usageEventT.createdAt),
 };
 
 const live = (externalId: string, id?: string) => sql`

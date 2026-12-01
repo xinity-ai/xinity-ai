@@ -57,7 +57,7 @@ The model of a running deployment changes on the deployment's page. Switching at
 
 ### External deployments
 
-The page of an external deployment edits its name and public name, its endpoint and its upstream model. Its keys are listed by label and last characters, since a key is never shown again once saved, together with whether each one is in use or resting and why. Keys can be added, relabelled and removed there. A removed key stops being used at once. A deployment without keys sends its requests without authentication. With many keys, the list counts how many rest, puts the resting ones first and can be filtered by label.
+The page of an external deployment edits its name and public name, its endpoint and its upstream model. Its keys are listed by label and last characters, since a key is never shown again once saved, together with whether each one is in use or resting and why, and when it last served a request. Keys can be added, relabelled and removed there. A removed key stops being used at once. A deployment without keys sends its requests without authentication. With many keys, the list counts how many rest, puts the resting ones first and can be filtered by label.
 
 ### Inline testing
 
