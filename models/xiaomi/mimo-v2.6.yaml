@@ -91,3 +91,53 @@ models:
       <<: *mimo-kv
       weightGb: 173.7  # measured resident across two nodes, 2 x 80.88 GiB
       nonLayerWeightGb: 4.28
+
+  mimo-v2.6-distill-9b-ollama: &mimo-9b-ollama
+    name: MiMo V2.6 9B (Ollama)
+    description: |
+      A small model Xiaomi trained on its large MiMo V2.6's work for coding and agent
+      tasks: working through a codebase or a terminal, calling tools, and turning
+      screenshots into code. It reads images and takes a 262K window, and it runs on very
+      little memory. Xiaomi publishes it as a starting point for research rather than a
+      finished assistant, so expect less polish than the large MiMo entries.
+
+      Thinking is on by default and comes back separately from the answer.
+      `reasoning_effort: "none"` makes it answer straight away.
+
+      The Q8 entry read small text in images more reliably in our checks, at about half
+      again the memory.
+    url: https://ollama.com/library/mimo-v2.6
+    license: mit
+    createdAt: 2026-09-21
+    registeredAt: 2026-12-01
+    engine: ollama
+    engineSpecifier: mimo-v2.6:9b
+    sizing: &mimo-9b-ollama-sizing
+      # Qwen3.5 9B's hybrid layout: 8 of 32 layers attend to the full context, 4 kv heads
+      # at head_dim 256 -> 2 * 8 * 4 * 256 * 2. The 24 linear layers keep a fixed state,
+      # derived the same way as the Qwen3.8 figure. Ollama opens the full trained context
+      # on a large GPU: 15.5 GB in total at 262144 tokens on Ollama 0.40.19.
+      kvBytesPerToken: 32768
+      stateBytesPerSequence: 51511296
+      maxContextLength: 262144
+      weightGb: 6.82
+      weightBits: 4
+    type: chat
+    family: MiMo V2.6
+    tags: [vision, tools]
+    engineVersions:
+      min: "0.40.19"   # the only Ollama version tested
+
+  mimo-v2.6-distill-9b-q8-ollama:
+    <<: *mimo-9b-ollama
+    name: MiMo V2.6 9B Q8 (Ollama)
+    description: |
+      MiMo V2.6 9B in its larger Ollama build. It read small text in images correctly
+      every time in our checks, where the default entry occasionally slipped. Thinking,
+      tool calling and the 262K window behave as on the default entry.
+    engineSpecifier: mimo-v2.6:9b-q8_0
+    # 18.8 GB in total at Ollama's 262144 default on Ollama 0.40.19.
+    sizing:
+      <<: *mimo-9b-ollama-sizing
+      weightGb: 10.21
+      weightBits: 8
