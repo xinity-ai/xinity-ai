@@ -105,7 +105,7 @@ export function needsAttention(deployment: DeploymentOutput): boolean {
   if (!deployment.enabled) {
     return false;
   }
-  return !deployment.status || ["failed", "down", "not_in_catalog", "degraded"].includes(deployment.status.phase);
+  return !deployment.status || ["failed", "down", "blocked", "not_in_catalog", "degraded"].includes(deployment.status.phase);
 }
 
 export type LicensedVram = ClusterOverview["licensedVram"];
