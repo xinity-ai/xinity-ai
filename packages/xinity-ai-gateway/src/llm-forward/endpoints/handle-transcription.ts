@@ -9,7 +9,6 @@ import {
   handleStreamError,
   isAbortError,
   modelLookupFailureResponse,
-  readSSEStream,
   recordFailedRequest,
   recordUsage,
   TRUNCATED_STREAM_MESSAGE,
@@ -21,6 +20,7 @@ import {
   type FailedRequestContext,
   type UsageData,
 } from "../util";
+import { readSSEStream } from "../sse";
 import { createIdleTimeout, type IdleTimeout } from "../backend-fetch";
 import { forwardPostForm } from "../forward-target";
 import { config } from "../../config";

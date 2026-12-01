@@ -1,3 +1,5 @@
+import { readSSEStream } from "./sse";
+
 // Speaks the Anthropic Messages API for an OpenAI chat completion. Fields with no counterpart there
 // (seed, penalties, logprobs, json_object) are dropped, and the upstream refuses what its model cannot do.
 
@@ -244,4 +246,93 @@ export function openAIError(body: unknown, status: number): Json {
       code: null,
     },
   };
+}
+
+type StreamState = { id: string; model: string; created: number; toolIndex: Map<number, number>; usage: Json; stopped: boolean };
+
+function streamChunk(state: StreamState, delta: Json, finishReason: string | null = null): Json {
+  return {
+    id: state.id,
+    object: "chat.completion.chunk",
+    created: state.created,
+    model: state.model,
+    choices: [{ index: 0, delta, finish_reason: finishReason, logprobs: null }],
+  };
+}
+
+const STREAM_DELTAS: Record<string, (delta: Json, blockIndex: number, state: StreamState) => Json[]> = {
+  text_delta: (delta, _index, state) => [streamChunk(state, { content: String(delta.text ?? "") })],
+  thinking_delta: (delta, _index, state) => [streamChunk(state, { reasoning_content: String(delta.thinking ?? "") })],
+  input_json_delta: (delta, blockIndex, state) => [
+    streamChunk(state, { tool_calls: [{ index: state.toolIndex.get(blockIndex) ?? 0, function: { arguments: String(delta.partial_json ?? "") } }] }),
+  ],
+};
+
+const STREAM_EVENTS: Record<string, (event: Json, state: StreamState) => Json[]> = {
+  message_start: (event, state) => {
+    const message = asObject(event.message);
+    state.id = String(message.id ?? "");
+    state.model = String(message.model ?? "");
+    state.usage = asObject(message.usage);
+    return [streamChunk(state, { role: "assistant", content: "" })];
+  },
+  content_block_start: (event, state) => {
+    const block = asObject(event.content_block);
+    if (block.type !== "tool_use") {
+      return [];
+    }
+    const index = state.toolIndex.size;
+    state.toolIndex.set(Number(event.index), index);
+    return [streamChunk(state, { tool_calls: [{ index, id: block.id, type: "function", function: { name: block.name, arguments: "" } }] })];
+  },
+  content_block_delta: (event, state) => {
+    const delta = asObject(event.delta);
+    return STREAM_DELTAS[String(delta.type)]?.(delta, Number(event.index), state) ?? [];
+  },
+  message_delta: (event, state) => {
+    state.usage = { ...state.usage, ...asObject(event.usage) };
+    return [streamChunk(state, {}, FINISH_REASONS[String(asObject(event.delta).stop_reason)] ?? "stop")];
+  },
+  message_stop: (_event, state) => {
+    state.stopped = true;
+    return [{ id: state.id, object: "chat.completion.chunk", created: state.created, model: state.model, choices: [], usage: openAIUsage(state.usage) }];
+  },
+  error: (event) => [openAIError(event, 500)],
+};
+
+// Without message_stop the stream ends without [DONE], which the gateway reports as truncated.
+export function toChatCompletionStream(upstream: Response): Response {
+  const state: StreamState = { id: "", model: "", created: Math.floor(Date.now() / 1000), toolIndex: new Map(), usage: {}, stopped: false };
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      try {
+        for await (const event of readSSEStream(upstream)) {
+          const json = parsedEvent(event.data);
+          const chunks = json ? STREAM_EVENTS[String(json.type)]?.(json, state) ?? [] : [];
+          for (const chunk of chunks) {
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`));
+          }
+        }
+        if (state.stopped) {
+          controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+        }
+        controller.close();
+      } catch (err) {
+        controller.error(err);
+      }
+    },
+    cancel() {
+      void upstream.body?.cancel();
+    },
+  });
+  return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+}
+
+function parsedEvent(data: string): Json | null {
+  try {
+    return asObject(JSON.parse(data));
+  } catch {
+    return null;
+  }
 }

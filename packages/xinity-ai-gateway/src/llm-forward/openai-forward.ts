@@ -7,7 +7,6 @@ import {
   handleStreamError,
   isAbortError,
   logChatUsage,
-  readSSEStream,
   recordFailedRequest,
   recordUsage,
   rethrowIfAborted,
@@ -19,6 +18,7 @@ import {
 import { recordBackendError, recordTimeToFirstToken } from "../metrics";
 import { BackendUsageSchema } from "./backend-schemas";
 import { createUsageTracker, observeParsedChunk } from "./usage-tracker";
+import { readSSEStream } from "./sse";
 import type { CallLogFields } from "./usage";
 import { usageAttribution } from "./forward-target";
 import type { ChatStreamData, ChatSyncData } from "../callLogger";

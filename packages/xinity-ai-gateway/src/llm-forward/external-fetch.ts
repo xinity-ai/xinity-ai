@@ -2,7 +2,7 @@ import { createOpenAICompatible, type OpenAICompatibleProvider } from "@ai-sdk/o
 import type { ProviderKind } from "common-env";
 import { queuedSocket, type BackendSocket, type BackendSocketHandlers } from "./backend-fetch";
 import { isCredentialFailure, noteUpstreamResponse } from "./credential-cooldown";
-import { ANTHROPIC_VERSION, fromMessagesResponse, openAIError, toMessagesRequest } from "./anthropic-messages";
+import { ANTHROPIC_VERSION, fromMessagesResponse, openAIError, toChatCompletionStream, toMessagesRequest } from "./anthropic-messages";
 import type { ExternalTarget } from "./forward-target";
 
 // Endpoints name OpenAI paths with their /v1 prefix, which an external base URL already ends in.
@@ -49,21 +49,21 @@ async function anthropicPostJson(target: ExternalTarget, _path: string, body: un
   if ("refusal" in translated) {
     return jsonResponse(openAIError({ error: { type: "invalid_request_error", message: translated.refusal } }, 400), 400);
   }
-  if (translated.request.stream) {
-    return jsonResponse(openAIError({ error: { type: "invalid_request_error", message: "Streaming from an Anthropic endpoint is not available yet" } }, 400), 400);
-  }
   const response = await upstreamFetch(target, `${target.baseUrl.replace(/\/+$/, "")}/v1/messages`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "anthropic-version": ANTHROPIC_VERSION },
     body: JSON.stringify(translated.request),
     signal,
   });
-  const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null);
     const retryAfter = response.headers.get("retry-after");
     return jsonResponse(openAIError(payload, response.status), response.status, retryAfter ? { "Retry-After": retryAfter } : {});
   }
-  return jsonResponse(fromMessagesResponse(payload as Record<string, unknown>), 200);
+  if (translated.request.stream) {
+    return toChatCompletionStream(response);
+  }
+  return jsonResponse(fromMessagesResponse((await response.json()) as Record<string, unknown>), 200);
 }
 
 const POST_JSON: Record<ProviderKind, typeof openAIPostJson> = {

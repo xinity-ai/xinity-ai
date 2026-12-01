@@ -124,6 +124,64 @@ describe("a chat completion for an Anthropic endpoint", () => {
     expect(await res.json()).toEqual({ error: { message: "Slow down", type: "rate_limit_error", param: null, code: null } });
   });
 
+  const eventStream = (events: Record<string, unknown>[]) => () =>
+    new Response(events.map((event) => `event: ${String(event.type)}\ndata: ${JSON.stringify(event)}\n\n`).join(""), {
+      headers: { "Content-Type": "text/event-stream" },
+    });
+
+  const dataLines = async (res: Response) =>
+    (await res.text()).split("\n\n").filter(Boolean).map((frame) => frame.replace(/^data: /, ""));
+
+  test("streams Anthropic events as chat completion chunks, ending with usage and [DONE]", async () => {
+    answer = eventStream([
+      { type: "message_start", message: { id: "msg_2", model: "claude-upstream", usage: { input_tokens: 9, output_tokens: 1, cache_read_input_tokens: 4 } } },
+      { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Hm" } },
+      { type: "content_block_stop", index: 0 },
+      { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "Hi" } },
+      { type: "ping" },
+      { type: "content_block_start", index: 2, content_block: { type: "tool_use", id: "toolu_3", name: "weather", input: {} } },
+      { type: "content_block_delta", index: 2, delta: { type: "input_json_delta", partial_json: "{\"city\":" } },
+      { type: "content_block_delta", index: 2, delta: { type: "input_json_delta", partial_json: "\"Oslo\"}" } },
+      { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 20 } },
+      { type: "message_stop" },
+    ]);
+
+    const res = await chat({ stream: true, messages: [{ role: "user", content: "Hi" }] });
+
+    expect(received[0]?.body.stream).toBe(true);
+    expect(res.headers.get("content-type")).toBe("text/event-stream");
+    const lines = await dataLines(res);
+    expect(lines.at(-1)).toBe("[DONE]");
+    const chunks = lines.slice(0, -1).map((line) => JSON.parse(line) as Record<string, any>);
+    expect(chunks.every((chunk) => chunk.id === "msg_2" && chunk.object === "chat.completion.chunk")).toBe(true);
+    expect(chunks.map((chunk) => chunk.choices[0]?.delta ?? null)).toEqual([
+      { role: "assistant", content: "" },
+      { reasoning_content: "Hm" },
+      { content: "Hi" },
+      { tool_calls: [{ index: 0, id: "toolu_3", type: "function", function: { name: "weather", arguments: "" } }] },
+      { tool_calls: [{ index: 0, function: { arguments: "{\"city\":" } }] },
+      { tool_calls: [{ index: 0, function: { arguments: "\"Oslo\"}" } }] },
+      {},
+      null,
+    ]);
+    expect(chunks.at(-2)?.choices[0].finish_reason).toBe("tool_calls");
+    expect(chunks.at(-1)?.usage).toEqual({ prompt_tokens: 13, completion_tokens: 20, total_tokens: 33, prompt_tokens_details: { cached_tokens: 4 } });
+  });
+
+  test("leaves out [DONE] when the upstream stream breaks off before it ends", async () => {
+    answer = eventStream([
+      { type: "message_start", message: { id: "msg_3", model: "claude-upstream", usage: { input_tokens: 1, output_tokens: 1 } } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Hal" } },
+    ]);
+
+    const lines = await dataLines(await chat({ stream: true, messages: [{ role: "user", content: "Hi" }] }));
+
+    expect(lines).not.toContain("[DONE]");
+    expect(lines).toHaveLength(2);
+  });
+
   test("refuses what the Messages API cannot take, without sending anything", async () => {
     const res = await chat({ messages: [{ role: "user", content: [{ type: "input_audio", input_audio: { data: "AAAA", format: "wav" } }] }] });
 

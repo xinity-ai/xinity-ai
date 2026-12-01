@@ -56,7 +56,7 @@ mock.module("../../usageRecorder", () => ({ recordUsageEvent }));
 
 const { handleChatCompletion } = await import("./handle-chatCompletion");
 // Imported after the module mocks above so util's transitive imports see them.
-const { readSSEStream } = await import("../util");
+const { readSSEStream } = await import("../sse");
 
 const MOCK_TOOL_CALLS = [{ id: "call_test123", name: "get_weather", arguments: '{"location":"Boston"}' }];
 
