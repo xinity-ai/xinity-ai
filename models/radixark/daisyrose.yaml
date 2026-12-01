@@ -1,0 +1,163 @@
+# yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
+
+models:
+  daisyrose-27b-fp8-vllm: &daisyrose
+    name: DaisyRose 27B FP8
+    description: |
+      Qwen3.8 27B retrained by RadixArk for long agent tasks: working through a terminal
+      or a browser over many steps and carrying the job to the end. It keeps everything
+      else from Qwen3.8 27B, so it reads text, images and video, calls tools and takes a
+      262K window, and it can stand in wherever Qwen3.8 27B is used today.
+
+      Thinking is on by default and comes back separately from the answer. Depth is set
+      per request with `reasoning_effort`: `xhigh` (the default), `medium` or `low`. Other
+      values such as `high` are refused. `chat_template_kwargs: {"enable_thinking": false}`
+      makes it answer straight away.
+      RadixArk measured it with `temperature` 1.0, `top_p` 0.95, `top_k` 20 and `min_p` 0.
+      Leave `max_tokens` generous, because it reasons at length.
+
+      This is RadixArk's own FP8 build. The NVFP4 entry needs about a third less memory,
+      and its fast decode variant answers much faster for a single user.
+    url: https://huggingface.co/RadixArk/DaisyRose-27B-FP8
+    license: apache-2.0
+    createdAt: 2026-11-18
+    registeredAt: 2026-12-01
+    engine: vllm
+    engineSpecifier: RadixArk/DaisyRose-27B-FP8
+    # Qwen3.8 27B's architecture unchanged: 64 layers, 16 full attention + 48 linear,
+    # 4 kv heads at head_dim 256, so the geometry is the one on models/qwen/qwen3.8.yaml.
+    # minKvCacheGb is authored. vLLM 0.34 still starts at Qwen3.8's 17.58, nightly
+    # 0.34.1rc1.dev353 needs more: 17.77 aborts, 17.78 starts at 1.00x.
+    sizing: &daisyrose-sizing
+      kvBytesPerToken: 65536
+      attentionHeads: 24
+      kvHeads: 4
+      stateBytesPerSequence: 154140672
+      minKvCacheGb: 17.78
+      maxContextLength: 262144
+      weightGb: 30.52  # measured resident, 28.42 GiB
+      layers: 64
+      attentionLayers: 16
+      stateLayers: 48
+      nonLayerWeightGb: 6.01
+      weightBits: 8
+    type: chat
+    family: DaisyRose
+    tags: [vision, tools]
+    engineArgs: &daisyrose-parsers
+      - --tool-call-parser
+      - qwen3_coder
+      - --reasoning-parser
+      - qwen3
+    requestParams:
+      top_k: number
+      min_p: number
+      repetition_penalty: number
+      chat_template_kwargs.enable_thinking: boolean
+    engineVersions:
+      min: "0.20.1"   # lowest image tested, serves correctly there and up to nightly
+
+  daisyrose-27b-nvfp4-vllm: &daisyrose-nvfp4
+    <<: *daisyrose
+    name: DaisyRose 27B NVFP4
+    description: |
+      RadixArk's own 4-bit build of DaisyRose 27B, about a third smaller than the FP8
+      entry with vision and tool calling intact. It runs only on recent NVIDIA hardware.
+
+      Thinking, `reasoning_effort`, sampling and the 262K window behave exactly as on the
+      FP8 entry. For one user at a time, the fast decode entry answers much faster.
+    url: https://huggingface.co/RadixArk/DaisyRose-27B-NVFP4
+    engineSpecifier: RadixArk/DaisyRose-27B-NVFP4
+    variantOf: daisyrose-27b-fp8-vllm
+    platforms: [nvidia]
+    sizing:
+      <<: *daisyrose-sizing
+      weightGb: 21.29  # measured resident, 19.83 GiB
+      weightBits: 4
+    engineVersions:
+      # The output head is quantized too, and 0.20.1 cannot load it (no lm_head.input_scale).
+      # 0.31 is the lowest image tested above that, nothing in between was available.
+      min: "0.31.0"
+
+  daisyrose-27b-nvfp4-mtp-vllm:
+    <<: *daisyrose-nvfp4
+    name: DaisyRose 27B NVFP4 (fast decode)
+    description: |
+      The NVFP4 build with speculative decoding enabled: the same weights and answers of
+      the same quality, written markedly faster for a single user, most of all for code.
+      The speedup shrinks as more requests share the hardware, so choose the plain NVFP4
+      entry for throughput serving.
+
+      Thinking is off on this entry and cannot be switched on, because speculative
+      decoding together with thinking corrupts structured output on older engines. Use
+      the plain NVFP4 entry when a workload needs the reasoning. `min_p` is rejected
+      here, since the engine does not support it alongside speculative decoding.
+
+      Tool calling, vision and the 262K window behave exactly as on the FP8 entry.
+    # The MTP head is one more attention layer with its own cache.
+    # Bracketed on nightly 0.34.1rc1.dev353: 19.40 aborts, 19.41 starts at 1.00x.
+    sizing:
+      <<: *daisyrose-sizing
+      weightGb: 22.16  # measured resident with the MTP head, 20.64 GiB
+      attentionLayers: 17
+      minKvCacheGb: 19.41
+      weightBits: 4
+    requestParams:
+      top_k: number
+      repetition_penalty: number
+    engineArgs:
+      - *daisyrose-parsers
+      - --default-chat-template-kwargs
+      - '{"enable_thinking": false}'
+      - --speculative-config
+      - '{"method":"mtp","num_speculative_tokens":3}'
+
+  daisyrose-27b-q4-ollama: &daisyrose-ollama
+    <<: *daisyrose
+    name: DaisyRose 27B (Ollama)
+    description: |
+      DaisyRose 27B in RadixArk's own compact build for Ollama, the smallest way to run
+      it. It reads images, calls tools and takes the full 262K window, like the vLLM
+      entries.
+
+      Thinking is on by default and comes back separately from the answer.
+      `reasoning_effort: "none"` makes it answer straight away. Leave `max_tokens`
+      generous, because it reasons at length.
+
+      The Q8 entry sits closer to the FP8 entry's precision at a little under twice the
+      memory.
+    url: https://huggingface.co/RadixArk/DaisyRose-27B-GGUF
+    engine: ollama
+    engineSpecifier: hf.co/RadixArk/DaisyRose-27B-GGUF:Q4_K_XL
+    variantOf: daisyrose-27b-fp8-vllm
+    # The vLLM entries' geometry. Ollama opens the full trained context on a large GPU:
+    # 35.0 GB in total at 262144 tokens on Ollama 0.40.19.
+    sizing: &daisyrose-ollama-sizing
+      kvBytesPerToken: 65536
+      stateBytesPerSequence: 154140672
+      maxContextLength: 262144
+      weightGb: 17.71
+      largestFileGb: 17.68
+      weightBits: 4
+    requestParams: {}
+    engineArgs: []
+    engineVersions:
+      min: "0.40.19"   # the only Ollama version tested
+
+  daisyrose-27b-q8-ollama:
+    <<: *daisyrose-ollama
+    name: DaisyRose 27B Q8 (Ollama)
+    description: |
+      DaisyRose 27B in RadixArk's larger Ollama build, closest to the FP8 entry's
+      precision. Thinking, tool calling, vision and the 262K window behave as on the
+      default Ollama entry.
+
+      Take this when the default Ollama entry's answers are not good enough and the node
+      has the memory to spare.
+    engineSpecifier: hf.co/RadixArk/DaisyRose-27B-GGUF:Q8_0
+    # 45.7 GB in total at Ollama's 262144 default on Ollama 0.40.19.
+    sizing:
+      <<: *daisyrose-ollama-sizing
+      weightGb: 28.33
+      largestFileGb: 29.04
+      weightBits: 8
