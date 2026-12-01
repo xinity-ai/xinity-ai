@@ -1,0 +1,92 @@
+# yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
+
+models:
+  inkling-2-mini-nvfp4-vllm: &inkling-2-mini
+    name: Inkling 2 Mini
+    description: |
+      Thinking Machines' general-purpose assistant model for text and images, built for
+      coding, tool use and agentic work across many languages. Only a small part of the
+      model runs for each word it writes, and its middle layers run three times, so it
+      reasons well above its footprint while staying quick. It reads up to one million
+      tokens at once.
+
+      It always reasons before it answers, and the reasoning comes back separately. Set
+      how much with `reasoning_effort`, from `minimal` up to `max` (the default is
+      `high`). Even `none` does not switch the reasoning off entirely, it only shortens
+      it. Thinking Machines notes it can get stuck re-checking its own work, so set a
+      sensible `max_tokens` and a limit on agent turns.
+
+      For coding agents and other structured output, the fast decode entry writes
+      answers of the same quality markedly faster.
+    url: https://huggingface.co/thinkingmachines/Inkling-2-Mini
+    license: apache-2.0
+    createdAt: 2026-11-20
+    registeredAt: 2026-12-01
+    engine: vllm
+    engineSpecifier: thinkingmachines/Inkling-2-Mini
+    platforms: [nvidia]
+    sizing:
+      <<: &inkling-2-mini-shape
+        attentionHeads: 24
+        kvHeads: 8
+        maxContextLength: 1048576
+        layers: 24
+        nonLayerWeightGb: 2.49
+        activeWeightGb: 4.2
+        largestFileGb: 19.53
+        weightBits: 4
+      # 24 layers, 6 to 17 run three passes with a cache each. 4 layers attend globally,
+      # 20 to a 1024-token window, all with 8 kv heads at head_dim 128 and a bf16 cache.
+      # Counting passes that is 8 global and 40 windowed attention layers:
+      # 2 * 8 * 8 * 128 * 2 per token, and 40 * 2 * 8 * 128 * 2 * 1024 per request in flight.
+      # minKvCacheGb is authored: the short convolutions and relative attention add state
+      # on top. Bracketed on nightly 0.34.1rc1.dev353: 38.45 aborts, 38.46 starts at 1.00x.
+      kvBytesPerToken: 32768
+      stateBytesPerSequence: 167772160
+      attentionLayers: 8
+      minKvCacheGb: 38.46
+      weightGb: 19.59  # measured resident, 18.24 GiB
+    type: chat
+    family: Inkling 2
+    tags: [tools, vision]
+    engineArgs:
+      - &inkling-parsers
+        - --reasoning-parser
+        - inkling
+        - --tool-call-parser
+        - inkling
+    engineVersions:
+      # Served from upstream main (#69028, merged after the 0.34.0 cut). Verified on nightly
+      # 0.34.1rc1.dev353.
+      min: "0.35.0"
+
+  inkling-2-mini-nvfp4-dspark-vllm:
+    <<: *inkling-2-mini
+    name: Inkling 2 Mini (fast decode)
+    description: |
+      Inkling 2 Mini with speculative decoding enabled: the same weights and answers of
+      the same quality, written faster when the output is predictable. Code comes out
+      markedly faster than on the plain entry, while prose runs at about the same speed
+      or slightly slower.
+
+      The speedup is a low-concurrency effect, largest when few requests share the
+      hardware. Choose this entry for coding agents and latency-sensitive work, and the
+      plain entry for prose and throughput serving.
+
+      Reasoning, `reasoning_effort`, tool calling, images and the one million token window
+      behave exactly as on the plain entry.
+    variantOf: inkling-2-mini-nvfp4-vllm
+    sizing:
+      <<: *inkling-2-mini-shape
+      # The bundled DSpark speculator adds one global and two windowed attention layers.
+      # Bracketed on nightly 0.34.1rc1.dev353: 43.39 aborts, 43.40 starts at 1.00x.
+      kvBytesPerToken: 36864
+      stateBytesPerSequence: 176160768
+      attentionLayers: 9
+      minKvCacheGb: 43.40
+      weightGb: 21.21  # measured resident with the speculator, 19.75 GiB
+    engineArgs:
+      - *inkling-parsers
+      # DSpark takes exactly the checkpoint's block size minus one draft tokens.
+      - --speculative-config
+      - '{"method":"dspark","num_speculative_tokens":7,"draft_sample_method":"probabilistic"}'
