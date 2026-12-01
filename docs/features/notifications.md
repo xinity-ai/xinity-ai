@@ -10,7 +10,7 @@ The dashboard sends email notifications for deployment lifecycle events, system 
 | `deployment_ready` | Deployment "{name}" is ready | Model deployment starts serving, with at least one replica |
 | `deployment_failed` | Deployment "{name}" has failed | Model deployment fails |
 | `deployment_degraded` | Deployment "{name}" is degraded | One model of a rollout has no serving replica, so the other one takes all traffic |
-| `deployment_down` | Deployment "{name}" is down | The machines a deployment ran on went offline and no other machine can take it |
+| `deployment_down` | Deployment "{name}" is down | The machines a deployment ran on went offline and no other machine can take it, an external deployment's endpoint refuses every key, or the egress policy blocks its endpoint |
 | `deployment_created` | New deployment "{name}" created | New deployment is created |
 | `node_offline` | Node {host} went offline | Compute node becomes unavailable |
 | `node_online` | Node {host} is back online | Compute node comes back online |

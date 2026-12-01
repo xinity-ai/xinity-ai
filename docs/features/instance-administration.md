@@ -75,3 +75,19 @@ Rotating the key means setting `XINITY_SECRET_KEY` to the new value and `XINITY_
 ### Settings that travel together
 
 A few settings are only meaningful as a set, such as a web search provider and the credential it authenticates with, where what counts as a valid credential depends on which provider is chosen. These appear as one block with a single Save, are written in one transaction, and are judged together, so no component ever sees one half of a pair. Clearing one clears the whole set.
+
+## Egress Policy
+
+The egress policy decides which destinations outside the instance [external deployments](dashboard.md#external-deployments) may send requests to. It has three modes:
+
+| Mode | Requests may go to |
+|---|---|
+| Off | Nowhere. No external deployment can be created or answer requests. |
+| Allowlist (default) | Only the listed origins, each a scheme, host and port such as `https://llm.example.com`. The list starts empty, so a fresh instance sends nothing out. |
+| Any | Any destination. |
+
+The mode is `EGRESS_POLICY` and the list `EGRESS_ALLOWED_ORIGINS`, read by the gateway and the dashboard. Both can be [managed from the dashboard](#dynamic-configuration).
+
+The policy is checked when a deployment is created or its endpoint changes, and again for every request. Narrowing it therefore takes effect on deployments that already exist: those outside it show as Blocked, callers get an error, and the organization is notified as for a deployment that is down. Members who create external deployments see the allowed origins, so they can pick an endpoint that passes.
+
+The keys of external deployments are secrets like those above. They are encrypted with `XINITY_SECRET_KEY` and never shown again once saved.
