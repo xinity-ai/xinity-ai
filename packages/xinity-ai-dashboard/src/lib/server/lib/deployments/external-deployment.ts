@@ -39,7 +39,9 @@ export async function createExternal(tx: Transaction, input: ExternalDeploymentI
   return external.id;
 }
 
-const NO_USABLE_KEY = "The endpoint refuses every key right now, or no key can be read.";
+const KIND_IS_FIXED = "An external deployment keeps the API it was created with. Create a new deployment for another one.";
+
+const NO_USABLE_KEY ="The endpoint refuses every key right now, or no key can be read.";
 
 // A deployment without credentials sends requests without authentication, so it never runs out of keys.
 function externalStatus(baseUrl: string, { live, usable }: CredentialHealth): DeploymentStatus {
@@ -71,9 +73,17 @@ export const externalDeployment: DashboardDeploymentType = {
   withStatus,
   requirements: async () => ({}),
 
-  async reviewUpdate(_entry, input): Promise<UpdateReview> {
+  async reviewUpdate(entry, input): Promise<UpdateReview> {
     const connection = input.external?.connection;
-    const refusal = connection ? egressRefusal(connection.baseUrl) : null;
+    if (!connection || !entry.externalId) {
+      return {};
+    }
+    const [stored] = await getDB().select({ connection: deploymentExternalT.connection }).from(deploymentExternalT)
+      .where(sql`${deploymentExternalT.id} = ${entry.externalId}`);
+    if (stored && stored.connection.kind !== connection.kind) {
+      return { rejected: KIND_IS_FIXED };
+    }
+    const refusal = egressRefusal(connection.baseUrl);
     return refusal === null ? {} : { rejected: refusal };
   },
 

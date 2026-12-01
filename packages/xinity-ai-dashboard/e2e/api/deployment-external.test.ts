@@ -17,7 +17,7 @@ type ExternalDeployment = {
   };
 };
 
-type ExternalCredential = { id: string; label: string; keyHint: string; auth: { type: string; version: number }; lastFailure: unknown };
+type ExternalCredential = { id: string; label: string; keyHint: string; lastFailure: unknown };
 
 function createBody(baseUrl: string) {
   const publicSpecifier = `external-e2e-${randomUUID()}`;
@@ -93,13 +93,26 @@ describe("External deployments", () => {
     });
   });
 
+  test("keep the API they were created with, while their base URL can change", async () => {
+    await withExternalDeployment(async (deployment) => {
+      const patch = (connection: Record<string, unknown>) =>
+        ownerFetch(`/api/deployments/${deployment.id}`, { method: "PATCH", body: JSON.stringify({ external: { connection } }) });
+
+      expect((await patch({ kind: "anthropic", version: 1, baseUrl: "http://llm.e2e.test:8000" })).status).toBe(400);
+      expect((await patch({ kind: "openai-compatible", version: 1, baseUrl: "http://llm.e2e.test:8000/v2" })).status).toBe(200);
+
+      const read = (await (await ownerFetch(`/api/deployments/${deployment.id}`)).json()) as ExternalDeployment;
+      expect(read.external.connection).toEqual({ kind: "openai-compatible", version: 1, baseUrl: "http://llm.e2e.test:8000/v2" });
+    });
+  });
+
   test("take credentials whose keys are never returned, only their last characters", async () => {
     await withExternalDeployment(async (deployment) => {
       const credentials = `/api/deployments/${deployment.id}/credentials`;
       const added = await ownerFetch(credentials, { method: "POST", body: JSON.stringify({ label: "team a", key: "sk-e2e-secret-abcd" }) });
       expect(added.status).toBe(200);
       const credential = (await added.json()) as ExternalCredential;
-      expect(credential).toMatchObject({ label: "team a", keyHint: "abcd", auth: { type: "bearer", version: 1 }, lastFailure: null });
+      expect(credential).toMatchObject({ label: "team a", keyHint: "abcd", lastFailure: null });
 
       const listed = await ownerFetch(credentials);
       const body = await listed.text();

@@ -1,7 +1,7 @@
 import { type InferSelectModel, sql } from "drizzle-orm";
 import { pgEnum, pgTable, real, text, timestamp, uuid, boolean, integer, jsonb, index, uniqueIndex, check } from "drizzle-orm/pg-core";
 import { organizationT } from "./orgSchema";
-import { DEPLOYMENT_TYPES, GROUP_STAGES, type CredentialAuth, type CredentialBalancing, type CredentialFailure, type DeploymentSettings, type ExternalConnection, type ExternalModelMetadata, type RolloutAdvance, type GpuInfo, type InstallationGroup, type InterconnectPort } from "common-env";
+import { DEPLOYMENT_TYPES, GROUP_STAGES, type CredentialBalancing, type CredentialFailure, type DeploymentSettings, type ExternalConnection, type ExternalModelMetadata, type RolloutAdvance, type GpuInfo, type InstallationGroup, type InterconnectPort } from "common-env";
 import { MODEL_TYPES } from "common-env/model-catalog";
 
 export const lifecycleStateEnum = pgEnum("lifecycle_state", ["downloading", "installing", "ready", "failed"]);
@@ -149,7 +149,6 @@ export const deploymentExternalCredentialT = pgTable("deployment_external_creden
   sealedKey: text("sealed_key"),
   /** The key's last characters, to recognise it by. */
   keyHint: text("key_hint").notNull(),
-  auth: jsonb().notNull().$type<CredentialAuth>().default({ type: "bearer", version: 1 }),
   lastFailure: jsonb("last_failure").$type<CredentialFailure>(),
 
   createdAt,

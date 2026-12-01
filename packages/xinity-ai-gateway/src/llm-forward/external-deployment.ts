@@ -2,8 +2,8 @@ import { inArray, sql, deploymentExternalT, deploymentExternalCredentialT, type 
 import {
   createSecretKeyring,
   egressAllowed,
-  type CredentialAuth,
   type ExternalConnection,
+  type ProviderKind,
   type ExternalModelMetadata,
   type SecretKeyring,
 } from "common-env";
@@ -17,7 +17,7 @@ import { coolingUntil } from "./credential-cooldown";
 
 const log = rootLogger.child({ name: "external-deployment" });
 
-type SealedCredential = { id: string; label: string; sealedKey: string; auth: CredentialAuth };
+type SealedCredential = { id: string; label: string; sealedKey: string };
 
 // Cached between requests, so keys stay sealed in it and are opened per request.
 export type ExternalPayload = {
@@ -28,8 +28,10 @@ export type ExternalPayload = {
   credentials: SealedCredential[];
 };
 
-const CREDENTIAL_HEADERS: Record<CredentialAuth["type"], (key: string) => Record<string, string>> = {
-  bearer: (key) => ({ authorization: `Bearer ${key}` }),
+// How each kind of endpoint expects a key.
+const KEY_HEADERS: Record<ProviderKind, (key: string) => Record<string, string>> = {
+  "openai-compatible": (key) => ({ authorization: `Bearer ${key}` }),
+  anthropic: (key) => ({ "x-api-key": key }),
 };
 
 // A deployment without credentials talks to an endpoint that takes requests without authentication.
@@ -63,7 +65,6 @@ export async function loadExternalRow(id: string): Promise<ExternalPayload | und
       id: deploymentExternalCredentialT.id,
       label: deploymentExternalCredentialT.label,
       sealedKey: deploymentExternalCredentialT.sealedKey,
-      auth: deploymentExternalCredentialT.auth,
     })
     .from(deploymentExternalCredentialT)
     .where(sql`${deploymentExternalCredentialT.externalId} = ${id} AND ${deploymentExternalCredentialT.deletedAt} IS NULL`)
@@ -95,7 +96,7 @@ export async function resolveExternal(payload: ExternalPayload): Promise<ModelLo
     const key = cooling.has(credential.id) ? undefined : openKey(payload, credential);
     return key === undefined
       ? []
-      : [{ index, credential: { id: credential.id, label: credential.label, headers: CREDENTIAL_HEADERS[credential.auth.type](key) } }];
+      : [{ index, credential: { id: credential.id, label: credential.label, headers: KEY_HEADERS[payload.connection.kind](key) } }];
   });
 
   const [first] = usable;

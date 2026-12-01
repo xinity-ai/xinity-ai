@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { deploymentExternalCredentialT, inArray, sql } from "common-db";
-import type { CredentialAuth, SecretKeyring } from "common-env";
+import type { SecretKeyring } from "common-env";
 import { getDB } from "$lib/server/db";
 import { secretKeyring } from "$lib/server/lib/instance/secret-keyring";
 import type { ResealOutcome } from "$lib/server/lib/instance/secret-rotation";
@@ -18,7 +18,6 @@ const listed = {
   id: deploymentExternalCredentialT.id,
   label: deploymentExternalCredentialT.label,
   keyHint: deploymentExternalCredentialT.keyHint,
-  auth: deploymentExternalCredentialT.auth,
   lastFailure: deploymentExternalCredentialT.lastFailure,
   createdAt: deploymentExternalCredentialT.createdAt,
 };
@@ -35,7 +34,7 @@ export async function listCredentials(externalId: string) {
     .orderBy(deploymentExternalCredentialT.createdAt);
 }
 
-type CredentialInput = { label: string; key: string; auth: CredentialAuth };
+type CredentialInput = { label: string; key: string };
 
 function credentialRow(externalId: string, input: CredentialInput) {
   const id = randomUUID();
@@ -45,7 +44,6 @@ function credentialRow(externalId: string, input: CredentialInput) {
     label: input.label,
     sealedKey: secretKeyring().seal(input.key, id),
     keyHint: keyHintOf(input.key),
-    auth: input.auth,
   };
 }
 

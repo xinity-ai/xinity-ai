@@ -29,25 +29,36 @@ export const externalConnectionSchema = z.discriminatedUnion("kind", [
     version: z.literal(1),
     baseUrl: httpUrl.describe("Base URL of the OpenAI compatible API, including its version path such as /v1"),
   }),
+  z.object({
+    kind: z.literal("anthropic"),
+    version: z.literal(1),
+    baseUrl: httpUrl.describe("Base URL of the Anthropic Messages API, without a version path, such as https://api.anthropic.com"),
+  }),
 ]);
 export type ExternalConnection = z.infer<typeof externalConnectionSchema>;
 export type ProviderKind = ExternalConnection["kind"];
 
-export const PROVIDER_KINDS: Record<ProviderKind, { label: string; operations: readonly ProviderOperation[] }> = {
+type ProviderKindInfo = {
+  label: string;
+  operations: readonly ProviderOperation[];
+  exampleBaseUrl: string;
+  baseUrlHint: string;
+};
+
+export const PROVIDER_KINDS: Record<ProviderKind, ProviderKindInfo> = {
   "openai-compatible": {
     label: "OpenAI compatible",
     operations: PROVIDER_OPERATIONS,
+    exampleBaseUrl: "https://llm.example.com/v1",
+    baseUrlHint: "including its version path such as /v1",
+  },
+  anthropic: {
+    label: "Anthropic",
+    operations: ["chatCompletions"],
+    exampleBaseUrl: "https://api.anthropic.com",
+    baseUrlHint: "without a version path",
   },
 };
-
-/** How a credential authenticates. Stored as is, so every type carries its own version. */
-export const credentialAuthSchema = z.discriminatedUnion("type", [
-  z.object({
-    type: z.literal("bearer"),
-    version: z.literal(1),
-  }),
-]);
-export type CredentialAuth = z.infer<typeof credentialAuthSchema>;
 
 /** How requests are spread over a deployment's credentials. Stored as is, so every type carries its own version. */
 export const credentialBalancingSchema = z.discriminatedUnion("type", [

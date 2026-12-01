@@ -31,7 +31,7 @@ const ring = createSecretKeyring({ current: TEST_ENV.XINITY_SECRET_KEY });
 const BASE_URL = "http://llm.internal:8000/v1";
 
 function credential(id: string, key: string, sealedUnder = id) {
-  return { id, label: `label-${id}`, sealedKey: ring.seal(key, sealedUnder), auth: { type: "bearer" as const, version: 1 as const } };
+  return { id, label: `label-${id}`, sealedKey: ring.seal(key, sealedUnder) };
 }
 
 function payload(id: string, credentials: ExternalPayload["credentials"]): ExternalPayload {

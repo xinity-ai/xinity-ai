@@ -4,7 +4,7 @@
 import { z } from "zod";
 import { OPTIMIZATION_GOALS } from "common-env/deployment-settings";
 import { rolloutAdvanceSchema } from "common-env/rollout-advance";
-import { credentialAuthSchema, credentialBalancingSchema, credentialFailureSchema, externalConnectionSchema, externalModelMetadataSchema } from "common-env/external-deployment";
+import { credentialBalancingSchema, credentialFailureSchema, externalConnectionSchema, externalModelMetadataSchema } from "common-env/external-deployment";
 import { CommonDto, commonInputFilter } from "./common.dto";
 
 export const DeploymentSettingsDto = z.object({
@@ -160,7 +160,6 @@ export type ExternalDeploymentInput = z.infer<typeof ExternalDeploymentInputDto>
 export const ExternalCredentialInputDto = z.object({
   label: z.string().trim().min(1).describe("Name the credential is shown under, unique within the deployment"),
   key: z.string().trim().min(1).describe("The key the upstream endpoint expects. It is never returned"),
-  auth: credentialAuthSchema.default({ type: "bearer", version: 1 }).describe("How the key is sent"),
 });
 export type ExternalCredentialInput = z.infer<typeof ExternalCredentialInputDto>;
 
@@ -192,7 +191,6 @@ export const ExternalCredentialDto = z.object({
   id: z.uuid(),
   label: z.string(),
   keyHint: z.string().describe("The key's last characters, empty for a key too short to show any of it"),
-  auth: credentialAuthSchema,
   lastFailure: credentialFailureSchema.nullable().describe("Why the gateway last stopped using the credential, and until when"),
   createdAt: z.date(),
 });

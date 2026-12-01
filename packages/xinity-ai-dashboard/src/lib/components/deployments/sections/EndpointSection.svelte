@@ -1,8 +1,9 @@
 <script lang="ts">
   import { egressAllowed } from "common-env/egress-policy";
-  import { PROVIDER_KINDS, externalConnectionSchema } from "common-env/external-deployment";
+  import { PROVIDER_KINDS, externalConnectionSchema, type ProviderKind } from "common-env/external-deployment";
   import { Input } from "$lib/components/ui/input";
   import { Label } from "$lib/components/ui/label";
+  import * as Select from "$lib/components/ui/select";
   import type { DeploymentOf } from "$lib/orpc/dtos/model.dto";
   import type { SectionProps } from "./deployment-sections";
   import SummaryList from "./SummaryList.svelte";
@@ -10,6 +11,7 @@
   let { draft = $bindable(), context, editing, blocked = $bindable() }: SectionProps<DeploymentOf<"external">> = $props();
 
   const connection = $derived(draft.external.connection);
+  const kind = $derived(PROVIDER_KINDS[connection.kind]);
 
   const baseUrlError = $derived.by(() => {
     if (!connection.baseUrl.trim()) {
@@ -32,22 +34,43 @@
 </script>
 
 {#if !editing}
-  <SummaryList rows={[["Base URL", connection.baseUrl], ["API", PROVIDER_KINDS[connection.kind].label]]} />
+  <SummaryList rows={[["API", kind.label], ["Base URL", connection.baseUrl]]} />
 {:else}
-  <div class="space-y-1.5">
-    <Label for="external-base-url">Base URL</Label>
-    <Input
-      id="external-base-url"
-      bind:value={() => connection.baseUrl, (baseUrl) => (draft.external.connection = { ...connection, baseUrl: baseUrl.trim() })}
-      placeholder="https://llm.example.com/v1"
-      aria-invalid={Boolean(shownError)}
-      aria-describedby="external-base-url-hint"
-    />
-    <p id="external-base-url-hint" class="text-xs {shownError ? 'text-destructive' : 'text-muted-foreground'}">
-      {shownError ?? `An endpoint that speaks the ${PROVIDER_KINDS[connection.kind].label} API, including its version path such as /v1.`}
-    </p>
-    {#if context.egress.mode === "allowlist"}
-      <p class="text-xs text-muted-foreground">This instance sends requests only to {context.egress.allowedOrigins.join(", ")}.</p>
+  <div class="space-y-4">
+    {#if context.creating}
+      <div class="space-y-1.5">
+        <Label for="external-kind">API</Label>
+        <Select.Root
+          type="single"
+          bind:value={() => connection.kind, (next) => (draft.external.connection = { kind: next as ProviderKind, version: 1, baseUrl: connection.baseUrl })}
+        >
+          <Select.Trigger id="external-kind" class="w-full">{kind.label}</Select.Trigger>
+          <Select.Content>
+            {#each Object.entries(PROVIDER_KINDS) as [value, { label }] (value)}
+              <Select.Item {value} {label} />
+            {/each}
+          </Select.Content>
+        </Select.Root>
+        <p class="text-xs text-muted-foreground">Fixed once the deployment exists.</p>
+      </div>
+    {:else}
+      <SummaryList rows={[["API", kind.label]]} />
     {/if}
+    <div class="space-y-1.5">
+      <Label for="external-base-url">Base URL</Label>
+      <Input
+        id="external-base-url"
+        bind:value={() => connection.baseUrl, (baseUrl) => (draft.external.connection = { ...connection, baseUrl: baseUrl.trim() })}
+        placeholder={kind.exampleBaseUrl}
+        aria-invalid={Boolean(shownError)}
+        aria-describedby="external-base-url-hint"
+      />
+      <p id="external-base-url-hint" class="text-xs {shownError ? 'text-destructive' : 'text-muted-foreground'}">
+        {shownError ?? `The base URL of the ${kind.label} API, ${kind.baseUrlHint}.`}
+      </p>
+      {#if context.egress.mode === "allowlist"}
+        <p class="text-xs text-muted-foreground">This instance sends requests only to {context.egress.allowedOrigins.join(", ")}.</p>
+      {/if}
+    </div>
   </div>
 {/if}
