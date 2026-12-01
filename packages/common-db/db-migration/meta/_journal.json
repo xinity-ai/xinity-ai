@@ -155,6 +155,20 @@
       "when": 1795608169780,
       "tag": "0021_image_calls",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796156371010,
+      "tag": "0022_rare_carmella_unuscione",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796156376387,
+      "tag": "0023_deployment_change_notifications",
+      "breakpoints": true
     }
   ]
 }
