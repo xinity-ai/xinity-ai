@@ -13,7 +13,7 @@ import { installationOwnersOf, uninstallOwnedBy } from "$lib/server/lib/deployme
 import { reviewRollout } from "$lib/server/lib/deployments/rollouts";
 import { createManaged } from "$lib/server/lib/deployments/managed-deployment";
 import { createExternal, egressRefusal } from "$lib/server/lib/deployments/external-deployment";
-import { addCredential, listCredentials, relabelCredential, removeCredential } from "$lib/server/lib/deployments/external-credentials";
+import { addCredential, addCredentials, listCredentials, relabelCredential, removeCredential } from "$lib/server/lib/deployments/external-credentials";
 import { DEPLOYMENT_TYPES, deploymentSettingsSchema, FOOTPRINT_PART_MEMORY, type FootprintPart, type FootprintPartKind } from "common-env";
 import { resolveSchedulable } from "$lib/server/lib/models/model-catalog";
 import { rootLogger } from "$lib/server/logging";
@@ -478,11 +478,15 @@ const CREATIONS: VariantHandlers<z.infer<typeof DeploymentInputDto>, DeploymentC
     mismatch: async () => null,
     insert: async (tx) => ({ managedId: await createManaged(tx, managed) }),
   }),
-  external: ({ external }) => ({
+  external: ({ external, credentials }) => ({
     specifiers: [],
     requirements: {},
     mismatch: async () => egressRefusal(external.connection.baseUrl),
-    insert: async (tx) => ({ externalId: await createExternal(tx, external) }),
+    insert: async (tx) => {
+      const externalId = await createExternal(tx, external);
+      await addCredentials(tx, externalId, credentials);
+      return { externalId };
+    },
   }),
 };
 

@@ -2,11 +2,11 @@
   import { resolveOptimizeFor, type DeploymentSettings } from "common-env/deployment-settings";
   import type { ModelWithSpecifier } from "common-env/model-catalog";
   import DeploymentSettingsSection from "./DeploymentSettingsSection.svelte";
-  import { hasSettings, partsOf, type SectionProps } from "./deployment-sections";
+  import { hasSettings, partsOf, type ModelDraft, type SectionProps } from "./deployment-sections";
   import { OPTIMIZATION_GOAL_DISPLAY } from "./optimization-goals";
   import SummaryList from "./SummaryList.svelte";
 
-  let { draft = $bindable(), context, editing }: SectionProps = $props();
+  let { draft = $bindable(), context, editing }: SectionProps<ModelDraft> = $props();
 
   function optimizedForRow(settings: DeploymentSettings | undefined): [string, string] {
     const { label, summary } = OPTIMIZATION_GOAL_DISPLAY[resolveOptimizeFor(settings)];

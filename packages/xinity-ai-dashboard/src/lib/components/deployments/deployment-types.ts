@@ -12,7 +12,7 @@ type DeploymentTypeView<D extends DeploymentOutput> = {
   models: (deployment: D) => { from?: string; to: string };
   rollingOut: (deployment: D) => boolean;
   advancesOnItsOwn: (deployment: D) => boolean;
-  replicas: (deployment: D) => number;
+  replicas: (deployment: D) => number | null;
 };
 
 const DEPLOYMENT_TYPE_VIEWS: { [T in DeploymentOutput["type"]]: DeploymentTypeView<DeploymentOf<T>> } = {
@@ -42,7 +42,7 @@ const DEPLOYMENT_TYPE_VIEWS: { [T in DeploymentOutput["type"]]: DeploymentTypeVi
     models: ({ external }) => ({ to: external.model }),
     rollingOut: () => false,
     advancesOnItsOwn: () => false,
-    replicas: () => 0,
+    replicas: () => null,
   },
 };
 

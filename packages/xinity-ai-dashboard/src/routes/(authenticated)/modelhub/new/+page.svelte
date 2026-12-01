@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { ArrowLeft, Rocket } from "@lucide/svelte";
+  import { ArrowLeft, Globe, Rocket } from "@lucide/svelte";
+  import type { EgressMode } from "common-env/egress-policy";
   import { SvelteMap } from "svelte/reactivity";
   import type { ModelWithSpecifier } from "common-env/model-catalog";
   import { goto } from "$app/navigation";
@@ -18,8 +19,16 @@
   import ModelCard from "$lib/components/deployments/picker/ModelCard.svelte";
   import ModelSelector from "$lib/components/deployments/picker/ModelSelector.svelte";
   import PanelCard from "$lib/components/deployments/PanelCard.svelte";
+  import ExternalSetup from "./ExternalSetup.svelte";
 
   let { data }: { data: PageData } = $props();
+
+  const ALLOWS_ANY_DESTINATION: Record<EgressMode, (allowedOrigins: readonly string[]) => boolean> = {
+    off: () => false,
+    allowlist: (allowedOrigins) => allowedOrigins.length > 0,
+    any: () => true,
+  };
+  const externalAllowed = $derived(ALLOWS_ANY_DESTINATION[data.egress.mode](data.egress.allowedOrigins));
 
   const models = new SvelteMap<string, ModelWithSpecifier | null>();
   let draft = $state<DeploymentOf<"managed"> | null>(null);
@@ -103,6 +112,7 @@
     canEdit: true,
     takenPublicSpecifiers,
     licensedVram: data.cluster.licensedVram,
+    egress: data.egress,
   });
 
   const blockedSections = $state<Record<string, boolean>>({});
@@ -147,16 +157,43 @@
       Model Hub
     </a>
 
-    <header class="space-y-1">
-      <h1 class="text-2xl font-bold">Deploy a model</h1>
-      <ol class="flex items-center gap-2 text-sm text-muted-foreground">
-        <li class={page.url.searchParams.has("model") ? "" : "font-medium text-foreground"}>1. Choose a model</li>
-        <li aria-hidden="true">›</li>
-        <li class={page.url.searchParams.has("model") ? "font-medium text-foreground" : ""}>2. Set it up</li>
-      </ol>
-    </header>
+    {#if page.url.searchParams.has("external")}
+      <header class="flex flex-wrap items-end justify-between gap-3">
+        <div class="space-y-1">
+          <h1 class="text-2xl font-bold">Connect an external endpoint</h1>
+          <p class="text-sm text-muted-foreground">Serves a model that another server runs, under a public name of this organization.</p>
+        </div>
+        <a href="/modelhub/new" class="text-sm text-primary hover:underline">Deploy a catalog model instead</a>
+      </header>
+    {:else}
+      <header class="flex flex-wrap items-end justify-between gap-3">
+        <div class="space-y-1">
+          <h1 class="text-2xl font-bold">Deploy a model</h1>
+          <ol class="flex items-center gap-2 text-sm text-muted-foreground">
+            <li class={page.url.searchParams.has("model") ? "" : "font-medium text-foreground"}>1. Choose a model</li>
+            <li aria-hidden="true">›</li>
+            <li class={page.url.searchParams.has("model") ? "font-medium text-foreground" : ""}>2. Set it up</li>
+          </ol>
+        </div>
+        {#if !page.url.searchParams.has("model")}
+          <a href="/modelhub/new?external" class="inline-flex items-center gap-1.5 text-sm text-primary hover:underline">
+            <Globe class="w-4 h-4" />
+            Connect an external endpoint
+          </a>
+        {/if}
+      </header>
+    {/if}
 
-    {#if !page.url.searchParams.has("model")}
+    {#if page.url.searchParams.has("external")}
+      {#if externalAllowed}
+        <ExternalSetup context={sectionContext} />
+      {:else}
+        <div class="rounded-xl border bg-card px-4 py-3 text-sm space-y-1">
+          <p class="font-medium">External endpoints are turned off on this instance</p>
+          <p class="text-muted-foreground">Its egress policy allows no destination outside the instance.</p>
+        </div>
+      {/if}
+    {:else if !page.url.searchParams.has("model")}
       <div class="h-[calc(100vh-14rem)] min-h-[32rem] overflow-hidden rounded-xl border bg-card">
         <ModelSelector
           nodeCapabilities={data.cluster.nodeCapabilities}

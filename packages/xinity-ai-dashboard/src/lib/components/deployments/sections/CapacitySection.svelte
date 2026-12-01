@@ -5,12 +5,12 @@
   import type { ModelWithSpecifier } from "common-env/model-catalog";
   import { capacityPreview, capacityRequestOf } from "./capacity-preview.svelte";
   import DeploymentCapacitySummary from "./DeploymentCapacitySummary.svelte";
-  import { kvCacheMode, kvCacheSettable, partsOf, type KvCacheMode, type SectionProps } from "./deployment-sections";
+  import { kvCacheMode, kvCacheSettable, partsOf, type KvCacheMode, type ModelDraft, type SectionProps } from "./deployment-sections";
   import { MODEL_TYPE_LABELS } from "../picker/model-labels";
   import SummaryList from "./SummaryList.svelte";
   import { formatGb } from "$lib/util";
 
-  let { draft = $bindable(), context, editing, changed, blocked = $bindable() }: SectionProps = $props();
+  let { draft = $bindable(), context, editing, changed, blocked = $bindable() }: SectionProps<ModelDraft> = $props();
 
   const kvCacheLocked = $derived(context.enabled && !context.creating);
   const clusterFreeGb = $derived(context.nodeCapabilities.reduce((sum, node) => sum + node.free, 0));

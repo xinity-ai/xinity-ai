@@ -157,10 +157,24 @@ export const ExternalDeploymentInputDto = ExternalDeploymentDto.extend({
 });
 export type ExternalDeploymentInput = z.infer<typeof ExternalDeploymentInputDto>;
 
+export const ExternalCredentialInputDto = z.object({
+  label: z.string().trim().min(1).describe("Name the credential is shown under, unique within the deployment"),
+  key: z.string().trim().min(1).describe("The key the upstream endpoint expects. It is never returned"),
+  auth: credentialAuthSchema.default({ type: "bearer", version: 1 }).describe("How the key is sent"),
+});
+export type ExternalCredentialInput = z.infer<typeof ExternalCredentialInputDto>;
+
 export const DeploymentInputDto = z.discriminatedUnion("type", [
   DeploymentBaseInputDto.extend({ type: z.literal("legacy"), legacy: LegacyDeploymentInputDto }),
   DeploymentBaseInputDto.extend({ type: z.literal("managed"), managed: ManagedDeploymentInputDto }),
-  DeploymentBaseInputDto.extend({ type: z.literal("external"), external: ExternalDeploymentInputDto }),
+  DeploymentBaseInputDto.extend({
+    type: z.literal("external"),
+    external: ExternalDeploymentInputDto,
+    credentials: ExternalCredentialInputDto.array()
+      .refine((credentials) => new Set(credentials.map(({ label }) => label)).size === credentials.length, "Give every credential its own label")
+      .default([])
+      .describe("Keys the deployment starts with, created together with it. Without any it sends requests without authentication"),
+  }),
 ]);
 
 // Zod still applies a default under .optional(), so .partial() alone would reset omitted fields.
@@ -181,12 +195,6 @@ export const ExternalCredentialDto = z.object({
   auth: credentialAuthSchema,
   lastFailure: credentialFailureSchema.nullable().describe("Why the gateway last stopped using the credential, and until when"),
   createdAt: z.date(),
-});
-
-export const ExternalCredentialInputDto = z.object({
-  label: z.string().trim().min(1).describe("Name the credential is shown under, unique within the deployment"),
-  key: z.string().trim().min(1).describe("The key the upstream endpoint expects. It is never returned"),
-  auth: credentialAuthSchema.default({ type: "bearer", version: 1 }).describe("How the key is sent"),
 });
 
 export const ExternalDeploymentPatchDto =ExternalDeploymentInputDto.extend({ balancing: credentialBalancingSchema }).partial();

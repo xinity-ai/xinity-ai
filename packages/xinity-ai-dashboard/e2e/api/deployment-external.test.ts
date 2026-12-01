@@ -108,6 +108,22 @@ describe("External deployments", () => {
     });
   });
 
+  test("take their first credentials with the create request, all or none", async () => {
+    const credentials = [{ label: "team a", key: "sk-e2e-0123456789" }, { label: "team b", key: "sk-e2e-9876543210" }];
+    const res = await ownerFetch("/api/deployments/", { method: "POST", body: JSON.stringify({ ...createBody(ALLOWED_BASE_URL), credentials }) });
+    expect(res.status).toBe(200);
+    const deployment = (await res.json()) as ExternalDeployment;
+    try {
+      const listed = (await (await ownerFetch(`/api/deployments/${deployment.id}/credentials`)).json()) as ExternalCredential[];
+      expect(listed.map(({ label, keyHint }) => ({ label, keyHint }))).toEqual([{ label: "team a", keyHint: "6789" }, { label: "team b", keyHint: "3210" }]);
+    } finally {
+      await ownerFetch(`/api/deployments/${deployment.id}`, { method: "DELETE" });
+    }
+
+    const clashing = await ownerFetch("/api/deployments/", { method: "POST", body: JSON.stringify({ ...createBody(ALLOWED_BASE_URL), credentials: [credentials[0], credentials[0]] }) });
+    expect(clashing.status).toBe(400);
+  });
+
   test("keep credential labels unique, and free a label once its credential is removed", async () => {
     await withExternalDeployment(async (deployment) => {
       const credentials = `/api/deployments/${deployment.id}/credentials`;

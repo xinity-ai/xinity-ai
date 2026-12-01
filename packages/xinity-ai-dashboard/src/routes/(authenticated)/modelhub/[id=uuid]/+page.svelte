@@ -126,6 +126,7 @@
     canEdit: permissions.canManageDeployments,
     takenPublicSpecifiers,
     licensedVram: data.cluster.licensedVram,
+    egress: data.egress,
   });
 
   const panelContext = $derived<PanelContext>({
@@ -194,8 +195,9 @@
 {:else}
   {@const view = viewOf(deployment)}
   {@const badge = view.badge(deployment)}
+  {@const runsReplicas = view.replicas(deployment) !== null}
   {@const detail = detailViewOf(deployment)}
-  {@const ModelPanel = detail.modelPanel}
+  {@const TypePanel = detail.panel}
   {@const editable = sectionsOf(deployment, sectionContext)}
   <div class="p-6 compact:p-3 space-y-5 compact:space-y-3">
     <a href="/modelhub/" class="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
@@ -248,22 +250,24 @@
       <TypeNotice {deployment} context={panelContext} />
     {/if}
 
-    <PanelCard title="Replicas">
-      {#if deployment.enabled}
-        <ReplicaAlerts
-          {deployment}
-          canEdit={permissions.canManageDeployments}
-          waitingNote={detail.waitingNote?.(deployment, nameOf) ?? null}
-          onRetry={retry}
-          onEditReplicas={editable?.sections.some((section) => section.title === "Capacity") ? editCapacity : undefined}
-        />
-        <ReplicaStatus {deployment} titleOf={(group) => detail.replicaGroupTitle?.(deployment, group, nameOf) ?? nameOf(group.specifier)} />
-      {:else}
-        <p class="text-sm text-muted-foreground">This deployment is disabled, so it runs nowhere and callers get errors.</p>
-      {/if}
-    </PanelCard>
+    {#if runsReplicas}
+      <PanelCard title="Replicas">
+        {#if deployment.enabled}
+          <ReplicaAlerts
+            {deployment}
+            canEdit={permissions.canManageDeployments}
+            waitingNote={detail.waitingNote?.(deployment, nameOf) ?? null}
+            onRetry={retry}
+            onEditReplicas={editable?.sections.some((section) => section.title === "Capacity") ? editCapacity : undefined}
+          />
+          <ReplicaStatus {deployment} titleOf={(group) => detail.replicaGroupTitle?.(deployment, group, nameOf) ?? nameOf(group.specifier)} />
+        {:else}
+          <p class="text-sm text-muted-foreground">This deployment is disabled, so it runs nowhere and callers get errors.</p>
+        {/if}
+      </PanelCard>
+    {/if}
 
-    <ModelPanel {deployment} context={panelContext} />
+    <TypePanel {deployment} context={panelContext} />
 
     {#if editable && editable.sections.length > 0}
       <div class="grid grid-cols-[minmax(0,1fr)] gap-5 compact:gap-3 {CONFIG_COLUMNS[editable.sections.length] ?? CONFIG_COLUMNS[3]}">
@@ -297,7 +301,7 @@
   <ConfirmDialog
     open={confirmingDisable}
     title="Disable Deployment"
-    description="Callers of {deployment.publicSpecifier} get errors until it is enabled again. Its replicas are uninstalled, and the deployment keeps its settings."
+    description="Callers of {deployment.publicSpecifier} get errors until it is enabled again.{viewOf(deployment).replicas(deployment) === null ? '' : ' Its replicas are uninstalled.'} The deployment keeps its settings."
     confirmLabel="Disable"
     onConfirm={() => { confirmingDisable = false; void setEnabled(false); }}
     onCancel={() => (confirmingDisable = false)}

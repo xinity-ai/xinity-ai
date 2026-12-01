@@ -4,6 +4,7 @@ import type { CredentialAuth, SecretKeyring } from "common-env";
 import { getDB } from "$lib/server/db";
 import { secretKeyring } from "$lib/server/lib/instance/secret-keyring";
 import type { ResealOutcome } from "$lib/server/lib/instance/secret-rotation";
+import type { Transaction } from "./deployment-types";
 
 // Below this length the last characters give away too much of the key.
 const MIN_HINTED_KEY_LENGTH = 12;
@@ -34,17 +35,30 @@ export async function listCredentials(externalId: string) {
     .orderBy(deploymentExternalCredentialT.createdAt);
 }
 
-export async function addCredential(externalId: string, input: { label: string; key: string; auth: CredentialAuth }) {
+type CredentialInput = { label: string; key: string; auth: CredentialAuth };
+
+function credentialRow(externalId: string, input: CredentialInput) {
   const id = randomUUID();
-  const [credential] = await getDB().insert(deploymentExternalCredentialT).values({
+  return {
     id,
     externalId,
     label: input.label,
     sealedKey: secretKeyring().seal(input.key, id),
     keyHint: keyHintOf(input.key),
     auth: input.auth,
-  }).returning(listed);
+  };
+}
+
+export async function addCredential(externalId: string, input: CredentialInput) {
+  const [credential] = await getDB().insert(deploymentExternalCredentialT).values(credentialRow(externalId, input)).returning(listed);
   return credential;
+}
+
+export async function addCredentials(tx: Transaction, externalId: string, inputs: CredentialInput[]) {
+  if (inputs.length === 0) {
+    return;
+  }
+  await tx.insert(deploymentExternalCredentialT).values(inputs.map((input) => credentialRow(externalId, input)));
 }
 
 export async function relabelCredential(externalId: string, id: string, label: string) {

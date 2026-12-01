@@ -28,7 +28,7 @@ export function egressRefusal(baseUrl: string): string | null {
   const policy = { mode: config.egress.mode(), allowedOrigins: config.egress.allowedOrigins() };
   return egressAllowed(policy, baseUrl)
     ? null
-    : `The instance's egress policy does not allow requests to ${new URL(baseUrl).origin}. An instance admin decides which destinations are allowed.`;
+    : `The instance's egress policy does not allow requests to ${new URL(baseUrl).origin}.`;
 }
 
 export async function createExternal(tx: Transaction, input: ExternalDeploymentInput): Promise<string> {
