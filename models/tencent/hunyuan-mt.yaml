@@ -85,3 +85,176 @@ models:
       <<: *hy-mt2-sizing
       maxContextLength: 262144
     engineArgs: []
+
+  hy-mt3-30b-a3b-fp8-vllm: &hy-mt3-30b
+    name: Hy-MT3 30B-A3B FP8
+    description: |
+      Tencent's third-generation dedicated translation model and the largest of the
+      family, covering 102 languages. Only a small part of it runs for each word, so it
+      translates quickly for its size, and Tencent reports it ahead of far larger
+      general-purpose models at the job. It is not a general assistant: it translates.
+
+      It has no default system prompt, so the instruction goes in the user message.
+      Tencent's form is `Translate the following text into {target language}. Note that
+      you should only output the translated result without any additional explanation:`
+      followed by a blank line and the source text. Name the language in full ("German",
+      not "de"). The documented variants extend that shape: a glossary given as lines of
+      `{term} translates to {term}` under `Reference the following translations:`, a
+      required style, and structured data whose keys and placeholders must survive.
+
+      Tencent recommend `temperature` 0.7 and `top_p` 1.0 for this size. It always
+      answers directly, and `reasoning_effort` makes no difference.
+
+      This entry serves a 32K window, ample for documents. Split longer texts. The 7B and
+      1.8B entries need much less memory where translation quality can give a little.
+    url: https://huggingface.co/tencent/Hy-MT3-30B-A3B-FP8
+    engineVersions:
+      min: "0.20.1"   # lowest image tested, serves correctly there and up to nightly
+    license: apache-2.0
+    createdAt: 2026-11-17
+    registeredAt: 2026-12-01
+    engine: vllm
+    engineSpecifier: tencent/Hy-MT3-30B-A3B-FP8
+    sizing:
+      # 48 layers, 4 kv heads, head_dim 128 -> 2 * 48 * 4 * 128 * 2
+      kvBytesPerToken: 98304
+      attentionHeads: 32
+      kvHeads: 4
+      maxContextLength: 32768
+      weightGb: 30.71  # measured resident, 28.6 GiB
+      layers: 48
+      attentionLayers: 48
+      nonLayerWeightGb: 0.99
+      activeWeightGb: 3.46
+      largestFileGb: 5
+      weightBits: 8
+    type: chat
+    family: Hy-MT3
+    tags: []
+    requestParams:
+      top_k: number
+      repetition_penalty: number
+    engineArgs:
+      - --max-model-len
+      - "32768"
+      # The model answers without reasoning even when asked for it, but then opens its reply
+      # with a closing think tag that only the parser removes.
+      - --reasoning-parser
+      - hy_v3
+
+  hy-mt3-7b-fp8-vllm: &hy-mt3-dense
+    <<: *hy-mt3-30b
+    name: Hy-MT3 7B FP8
+    description: |
+      The mid-sized model of Tencent's Hy-MT3 translation family, covering the same 102
+      languages in about a quarter of the memory of the 30B-A3B entry. A sensible
+      default where a dedicated translator has to share a node with other models.
+
+      Prompt it exactly like the 30B-A3B entry: the instruction in the user message, the
+      target language named in full, with the same glossary, style and structured data
+      variants. Tencent recommend `temperature` 0.7, `top_p` 0.6, `top_k` 20 and
+      `repetition_penalty` 1.05 for this size. It answers directly. The window is 32K.
+    url: https://huggingface.co/tencent/Hy-MT3-7B-FP8
+    engineSpecifier: tencent/Hy-MT3-7B-FP8
+    variantOf: hy-mt3-30b-a3b-fp8-vllm
+    sizing:
+      # 32 layers, 8 kv heads, head_dim 128 -> 2 * 32 * 8 * 128 * 2
+      kvBytesPerToken: 131072
+      attentionHeads: 32
+      kvHeads: 8
+      maxContextLength: 32768
+      minKvCacheGb: 4.31  # bracketed on nightly 0.34.1rc1.dev353: 4.30 aborts
+      weightGb: 8.04  # measured resident, 7.49 GiB
+      layers: 32
+      attentionLayers: 32
+      nonLayerWeightGb: 1.05
+      largestFileGb: 5
+      weightBits: 8
+    engineArgs:
+      - --max-model-len
+      - "32768"
+
+  hy-mt3-1.8b-vllm:
+    <<: *hy-mt3-dense
+    name: Hy-MT3 1.8B
+    description: |
+      The smallest model of Tencent's Hy-MT3 translation family, for 102 languages on very
+      little memory. It succeeds Hunyuan MT2 1.8B, with almost three times the languages.
+      Expect less polish than the 7B and 30B-A3B entries on difficult text.
+
+      Prompt it exactly like the 30B-A3B entry: the instruction in the user message, the
+      target language named in full, with the same glossary, style and structured data
+      variants. Tencent recommend `temperature` 0.7, `top_p` 0.6, `top_k` 20 and
+      `repetition_penalty` 1.05 for this size. It answers directly. The window is 32K.
+    url: https://huggingface.co/tencent/Hy-MT3-1.8B
+    engineSpecifier: tencent/Hy-MT3-1.8B
+    sizing:
+      # 32 layers, 4 kv heads, head_dim 128 -> 2 * 32 * 4 * 128 * 2
+      kvBytesPerToken: 65536
+      attentionHeads: 16
+      kvHeads: 4
+      maxContextLength: 32768
+      minKvCacheGb: 2.16  # bracketed on nightly 0.34.1rc1.dev353: 2.15 aborts
+      weightGb: 3.59  # measured resident, 3.34 GiB
+      layers: 32
+      attentionLayers: 32
+      nonLayerWeightGb: 0.49
+      largestFileGb: 3.58
+      weightBits: 16
+
+  hy-mt3-30b-a3b-q4-ollama:
+    <<: *hy-mt3-30b
+    name: Hy-MT3 30B-A3B (Ollama)
+    description: |
+      The largest Hy-MT3 translation model in Tencent's own compact build for Ollama. It
+      translates the same 102 languages in about two thirds of the memory of the FP8
+      entry, and in a check across German, Japanese, French and Chinese it gave the same
+      translations.
+
+      Prompt it exactly like the FP8 entry: the instruction in the user message, the
+      target language named in full, with the same glossary, style and structured data
+      variants. Tencent recommend `temperature` 0.7 and `top_p` 1.0. It answers directly.
+    url: https://huggingface.co/tencent/Hy-MT3-30B-A3B-GGUF
+    engine: ollama
+    engineSpecifier: hf.co/tencent/Hy-MT3-30B-A3B-GGUF:Q4_K_M
+    variantOf: hy-mt3-30b-a3b-fp8-vllm
+    sizing:
+      # 48 layers, 4 kv heads, head_dim 128. Ollama opens the full trained context on a
+      # large GPU: 46.0 GB in total at 262144 tokens on Ollama 0.40.19.
+      kvBytesPerToken: 98304
+      maxContextLength: 262144
+      weightGb: 20.23
+      activeWeightGb: 1.9
+      largestFileGb: 19.5
+      weightBits: 4
+    requestParams: {}
+    engineArgs: []
+    engineVersions:
+      min: "0.40.19"   # the only Ollama version tested
+
+  hy-mt3-7b-q4-ollama:
+    <<: *hy-mt3-30b
+    name: Hy-MT3 7B (Ollama)
+    description: |
+      The mid-sized Hy-MT3 translation model in Tencent's own compact build for Ollama,
+      covering the same 102 languages on a fraction of the memory of the 30B-A3B entries.
+
+      Prompt it exactly like the 30B-A3B entries: the instruction in the user message, the
+      target language named in full, with the same glossary, style and structured data
+      variants. Tencent recommend `temperature` 0.7 and `top_p` 0.6. It answers directly.
+    url: https://huggingface.co/tencent/Hy-MT3-7B-GGUF
+    engine: ollama
+    engineSpecifier: hf.co/tencent/Hy-MT3-7B-GGUF:Q4_K_M
+    variantOf: hy-mt3-7b-fp8-vllm
+    sizing:
+      # 32 layers, 8 kv heads, head_dim 128. 41.1 GB in total at Ollama's 262144 default
+      # on Ollama 0.40.19.
+      kvBytesPerToken: 131072
+      maxContextLength: 262144
+      weightGb: 6.70
+      largestFileGb: 5.14
+      weightBits: 4
+    requestParams: {}
+    engineArgs: []
+    engineVersions:
+      min: "0.40.19"   # the only Ollama version tested
