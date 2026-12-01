@@ -1,0 +1,111 @@
+# yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
+
+models:
+  granite-docling-v2-2b-vllm: &granite-docling
+    name: Granite Docling V2 2B
+    description: |
+      IBM's document conversion model. It takes a picture of one page and returns the
+      whole page as structured markup: headings, paragraphs, lists, tables with their
+      cell structure, formulas, code, pictures with their captions, page headers and
+      footers, each with its position and in reading order. The markup converts to
+      Markdown, HTML or JSON with IBM's open-source docling tools. It is not a chat model
+      and does not answer questions.
+
+      Send one page image per request with the text `<doclang>` and
+      `skip_special_tokens: false`. Without that flag the structure is stripped and only
+      the bare text comes back. Add tasks in square brackets to ask for less, for example
+      `<doclang> [<table>]` for only the tables, or `<doclang> [<detailed>]` to add a
+      description of every picture. Use `temperature` 0 and allow up to 16384 tokens for a
+      dense page. A PDF has to be turned into page images first.
+
+      The fast decode entry converts a page markedly quicker, and the 500M entry is the
+      smallest and quickest at slightly lower accuracy.
+    url: https://huggingface.co/ibm-granite/granite-docling-v2-2b
+    license: apache-2.0
+    createdAt: 2026-11-23
+    registeredAt: 2026-12-01
+    engine: vllm
+    engineSpecifier: ibm-granite/granite-docling-v2-2b
+    sizing:
+      # 24 layers, 4 kv heads, head_dim 128 -> 2 * 24 * 4 * 128 * 2
+      kvBytesPerToken: 49152
+      attentionHeads: 16
+      kvHeads: 4
+      maxContextLength: 32768
+      weightGb: 4.45  # measured resident, 4.14 GiB
+      layers: 24
+      attentionLayers: 24
+      nonLayerWeightGb: 1.48
+      largestFileGb: 5.37
+      weightBits: 16
+    type: chat
+    family: Granite Docling
+    tags: [vision]
+    # The markup is made of special tokens, so a request has to be able to keep them.
+    requestParams:
+      skip_special_tokens: boolean
+    engineArgs: &granite-docling-args
+      - --max-model-len
+      - "32768"
+      - --limit-mm-per-prompt
+      - '{"image":1}'
+    engineVersions:
+      # Only upstream main registers the architecture. Verified on nightly 0.34.1rc1.dev353.
+      min: "0.35.0"
+
+  granite-docling-v2-2b-mtp-vllm:
+    <<: *granite-docling
+    name: Granite Docling V2 2B (fast decode)
+    description: |
+      Granite Docling V2 2B with its built-in speculative decoding enabled, as IBM
+      recommends for serving: a page converts markedly faster, with practically the same
+      output as the standard entry.
+
+      Prompting is exactly as on the standard entry: one page image, the text `<doclang>`
+      with optional tasks, and `skip_special_tokens: false`.
+    variantOf: granite-docling-v2-2b-vllm
+    sizing:
+      # 24 layers plus one MTP layer, 4 kv heads, head_dim 128.
+      # Bracketed on nightly 0.34.1rc1.dev353: 1.81 aborts, 1.82 starts at 1.00x.
+      kvBytesPerToken: 51200
+      attentionHeads: 16
+      kvHeads: 4
+      maxContextLength: 32768
+      minKvCacheGb: 1.82
+      weightGb: 4.86  # measured resident with the MTP layer, 4.53 GiB
+      layers: 24
+      attentionLayers: 25
+      nonLayerWeightGb: 1.48
+      largestFileGb: 5.37
+      weightBits: 16
+    engineArgs:
+      - *granite-docling-args
+      - --speculative-config
+      - '{"method":"mtp","num_speculative_tokens":3}'
+
+  granite-docling-v2-500m-vllm:
+    <<: *granite-docling
+    name: Granite Docling V2 500M
+    description: |
+      The small sibling of Granite Docling V2 2B: the same page-to-markup conversion at a
+      quarter of the memory and faster, with slightly lower accuracy than the 2B entry.
+
+      Prompting is exactly as on the 2B entry: one page image, the text `<doclang>` with
+      optional tasks, and `skip_special_tokens: false`.
+    url: https://huggingface.co/ibm-granite/granite-docling-v2-500m
+    engineSpecifier: ibm-granite/granite-docling-v2-500m
+    variantOf: granite-docling-v2-2b-vllm
+    sizing:
+      # 28 layers, 4 kv heads, head_dim 64 -> 2 * 28 * 4 * 64 * 2
+      # Bracketed on nightly 0.34.1rc1.dev353: 0.94 aborts, 0.95 starts at 1.00x.
+      kvBytesPerToken: 28672
+      attentionHeads: 16
+      kvHeads: 4
+      maxContextLength: 32768
+      minKvCacheGb: 0.95
+      weightGb: 1.12  # measured resident, 1.04 GiB
+      layers: 28
+      attentionLayers: 28
+      nonLayerWeightGb: 0.59
+      largestFileGb: 1.15
+      weightBits: 16
