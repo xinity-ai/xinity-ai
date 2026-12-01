@@ -78,6 +78,8 @@ export async function handleProxyRequest(req: Request, url: URL): Promise<Respon
       headers: req.headers,
       body: req.body,
       signal: req.signal,
+      // The gateway enforces the request deadline. Bun's idle timer would cut silent non-streaming generations.
+      timeout: false,
     });
   } catch (err) {
     log.error({ err, installationId, specifier: installation.specifier, port: installation.port, path: backendPath }, "Proxy backend error");

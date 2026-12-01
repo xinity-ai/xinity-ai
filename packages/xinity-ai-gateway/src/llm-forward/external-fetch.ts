@@ -22,7 +22,8 @@ async function upstreamFetch(target: ExternalTarget, url: string | URL | Request
     for (const [name, value] of Object.entries(credential.headers)) {
       headers.set(name, value);
     }
-    response = await fetch(url, { ...init, headers });
+    // A non-streaming completion stays silent until done, so Bun's idle timer would cut it before BACKEND_TIMEOUT_MS.
+    response = await fetch(url, { ...init, headers, timeout: false });
     void noteUpstreamResponse(credential, response);
     if (!isCredentialFailure(response.status)) {
       return response;

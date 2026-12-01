@@ -21,7 +21,8 @@ export function backendFetch(url: string | URL | Request, init?: RequestInit & {
       path: `${pathname}${search}`,
     }));
   }
-  return fetch(url, { ...init, headers, ...(tlsOptions ? { tls: tlsOptions } : {}) });
+  // A non-streaming completion stays silent until done, so Bun's idle timer would cut it before BACKEND_TIMEOUT_MS.
+  return fetch(url, { ...init, headers, timeout: false, ...(tlsOptions ? { tls: tlsOptions } : {}) });
 }
 
 type BackendTarget = Omit<DaemonTarget, "type" | "nodeId" | "driver">;
