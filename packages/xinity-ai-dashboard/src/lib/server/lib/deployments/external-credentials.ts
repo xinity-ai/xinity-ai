@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { deploymentExternalCredentialT, sql } from "common-db";
+import { deploymentExternalCredentialT, inArray, sql } from "common-db";
 import type { CredentialAuth, SecretKeyring } from "common-env";
 import { getDB } from "$lib/server/db";
 import { secretKeyring } from "$lib/server/lib/instance/secret-keyring";
@@ -62,6 +62,45 @@ export async function removeCredential(externalId: string, id: string): Promise<
     .where(live(externalId, id))
     .returning({ id: deploymentExternalCredentialT.id });
   return removed.length > 0;
+}
+
+export type CredentialHealth = { live: number; usable: number };
+
+/** A credential is usable while the gateway is not cooling it down and its key opens. */
+export async function credentialHealth(externalIds: string[]): Promise<Map<string, CredentialHealth>> {
+  const health = new Map(externalIds.map((id) => [id, { live: 0, usable: 0 }]));
+  if (externalIds.length === 0) {
+    return health;
+  }
+  const rows = await getDB()
+    .select({
+      id: deploymentExternalCredentialT.id,
+      externalId: deploymentExternalCredentialT.externalId,
+      sealedKey: deploymentExternalCredentialT.sealedKey,
+      lastFailure: deploymentExternalCredentialT.lastFailure,
+    })
+    .from(deploymentExternalCredentialT)
+    .where(sql`${inArray(deploymentExternalCredentialT.externalId, externalIds)} AND ${deploymentExternalCredentialT.deletedAt} IS NULL`);
+
+  const now = Date.now();
+  for (const row of rows) {
+    const counts = health.get(row.externalId)!;
+    counts.live++;
+    const cooling = row.lastFailure !== null && Date.parse(row.lastFailure.until) > now;
+    if (!cooling && row.sealedKey !== null && opens(row.sealedKey, row.id)) {
+      counts.usable++;
+    }
+  }
+  return health;
+}
+
+function opens(sealedKey: string, id: string): boolean {
+  try {
+    secretKeyring().open(sealedKey, id);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function resealCredentials(ring: SecretKeyring): Promise<ResealOutcome> {

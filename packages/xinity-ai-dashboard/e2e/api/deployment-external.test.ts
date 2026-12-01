@@ -57,6 +57,15 @@ describe("External deployments", () => {
     });
   });
 
+  test("serve as soon as they exist, with nothing for the scheduler to place", async () => {
+    await withExternalDeployment(async (deployment) => {
+      await ownerFetch(`/api/deployments/${deployment.id}/credentials`, { method: "POST", body: JSON.stringify({ label: "team a", key: "sk-e2e-0123456789" }) });
+
+      const read = await ownerFetch(`/api/deployments/${deployment.id}?withStatus=true`);
+      expect(((await read.json()) as { status: unknown }).status).toEqual({ phase: "ready", progress: null, error: null, wanted: [] });
+    });
+  });
+
   test("are refused for an origin the egress policy does not allow", async () => {
     const res = await ownerFetch("/api/deployments/", { method: "POST", body: JSON.stringify(createBody(UNLISTED_BASE_URL)) });
 

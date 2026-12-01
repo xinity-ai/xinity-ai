@@ -42,7 +42,7 @@ export const ReplicaStatusDto = z.object({
 export type ReplicaStatus = z.infer<typeof ReplicaStatusDto>;
 
 export const DeploymentStatusDto = z.object({
-  phase: z.enum(["ready", "downloading", "installing", "failed", "scheduling", "not_in_catalog", "partial", "degraded", "down"]),
+  phase: z.enum(["ready", "downloading", "installing", "failed", "scheduling", "not_in_catalog", "partial", "degraded", "down", "blocked"]),
   progress: z.number().nullable(),
   error: z.string().nullable().optional(),
   failureLogs: z.string().nullable().optional(),

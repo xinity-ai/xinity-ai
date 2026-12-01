@@ -1,8 +1,9 @@
-import { deploymentExternalT, deploymentT, externalOfDeployment, inArray, sql } from "common-db";
+import { deploymentExternalT, deploymentT, externalOfDeployment, inArray, sql, type Deployment } from "common-db";
 import { egressAllowed } from "common-env";
 import { getDB } from "$lib/server/db";
 import { config } from "$lib/server/config";
-import type { DeploymentOutput, ExternalDeploymentInput } from "$lib/orpc/dtos/model.dto";
+import type { DeploymentOutput, DeploymentStatus, ExternalDeploymentInput } from "$lib/orpc/dtos/model.dto";
+import { credentialHealth, type CredentialHealth } from "./external-credentials";
 import type { DashboardDeploymentType, Transaction, UpdateReview } from "./deployment-types";
 import { hasChanges } from "./managed-deployment";
 
@@ -38,10 +39,36 @@ export async function createExternal(tx: Transaction, input: ExternalDeploymentI
   return external.id;
 }
 
+const NO_USABLE_KEY = "The endpoint refuses every key right now, or no key can be read.";
+
+// A deployment without credentials sends requests without authentication, so it never runs out of keys.
+function externalStatus(baseUrl: string, { live, usable }: CredentialHealth): DeploymentStatus {
+  const settled = { progress: null, wanted: [] };
+  const refusal = egressRefusal(baseUrl);
+  if (refusal !== null) {
+    return { ...settled, phase: "blocked", error: refusal };
+  }
+  if (live > 0 && usable === 0) {
+    return { ...settled, phase: "down", error: NO_USABLE_KEY };
+  }
+  return { ...settled, phase: usable < live ? "partial" : "ready", error: null };
+}
+
+async function withStatus(entries: Deployment[]): Promise<DeploymentOutput[]> {
+  const externalIdOf = new Map(entries.flatMap(({ id, externalId }) => (externalId ? [[id, externalId] as const] : [])));
+  const [deployments, health] = await Promise.all([read(entries), credentialHealth([...externalIdOf.values()])]);
+  return deployments.map((deployment) => {
+    const counts = health.get(externalIdOf.get(deployment.id) ?? "");
+    return deployment.type === "external" && counts
+      ? { ...deployment, status: externalStatus(deployment.external.connection.baseUrl, counts) }
+      : deployment;
+  });
+}
+
 /** Nothing of an external deployment runs on the cluster, so it never needs capacity. */
 export const externalDeployment: DashboardDeploymentType = {
   read,
-  withStatus: read,
+  withStatus,
   requirements: async () => ({}),
 
   async reviewUpdate(_entry, input): Promise<UpdateReview> {

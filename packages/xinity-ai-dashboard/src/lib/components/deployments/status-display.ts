@@ -28,6 +28,10 @@ export const PHASE_DISPLAY: Record<StatusPhase, PhaseDisplay> = {
     dot: "bg-destructive", chip: "bg-destructive/15 text-destructive", pulse: false, label: "Failed",
     description: "Its replicas failed to start or stopped with an error. Its page shows the error and the logs, and Retry starts them again.",
   },
+  blocked: {
+    dot: "bg-destructive", chip: "bg-destructive/15 text-destructive", pulse: false, label: "Blocked",
+    description: "The instance's egress policy does not allow requests to its endpoint, so requests to it fail. An instance admin decides which destinations are allowed.",
+  },
   scheduling: { dot: "bg-[#98B9FD]", chip: "bg-[#98B9FD]/15 text-[#5b8ae6]", pulse: true, label: "Scheduling", description: ON_ITS_WAY },
   downloading: { dot: "bg-primary", chip: "bg-primary/15 text-primary", pulse: true, label: "Downloading", description: ON_ITS_WAY },
   installing: { dot: "bg-primary", chip: "bg-primary/15 text-primary", pulse: true, label: "Installing", description: ON_ITS_WAY },
@@ -76,7 +80,7 @@ export function isSettling(deployment: DeploymentOutput): boolean {
   if (!deployment.status) {
     return true;
   }
-  return !["ready", "failed", "partial", "degraded", "down"].includes(deployment.status.phase);
+  return !["ready", "failed", "partial", "degraded", "down", "blocked"].includes(deployment.status.phase);
 }
 
 export const isServing = (deployment: DeploymentOutput) =>
