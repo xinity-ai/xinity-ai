@@ -75,7 +75,7 @@ function advanceChange(current: DeploymentCanary, progress: number | undefined, 
 const PROGRESS_NOW: VariantHandlers<RolloutAdvance, number | undefined> = {
   manual: () => undefined,
   time: ({ startProgress, from, until }) =>
-    calcRolloutProgress({ progress: startProgress, canaryProgressFrom: new Date(from), canaryProgressUntil: new Date(until) }),
+    Math.floor(calcRolloutProgress({ progress: startProgress, canaryProgressFrom: new Date(from), canaryProgressUntil: new Date(until) })),
 };
 
 /** Writes the progress each canary's advance has reached by now, which is what the gateway splits traffic by. */
