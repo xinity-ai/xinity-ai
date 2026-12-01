@@ -100,7 +100,7 @@ const NOTICE_ON_ENTERING: Partial<Record<TrackedPhase, DeploymentNotice>> = {
     label: "degraded",
     data: (status) => ({ notServing: status ? modelsNotServing(status).map(({ specifier }) => specifier) : [] }),
   },
-  down: { type: NotificationType.deployment_down, label: "down", data: () => ({}) },
+  down: { type: NotificationType.deployment_down, label: "down", data: (status) => ({ cause: status?.error ?? null }) },
   failed: {
     type: NotificationType.deployment_failed,
     label: "failed",
