@@ -217,6 +217,22 @@ describe("handleEmbeddingGeneration", () => {
     const body = (await res.json()) as any;
     expect(body.error.message).toContain("not supported");
   });
+
+  test("refuses an external model whose API offers no embeddings, without sending anything to it", async () => {
+    const credential = { id: "cred-1", label: "team-a", headers: { "x-api-key": "sk-test" } };
+    getModelInfo.mockImplementationOnce(async () => modelFound({
+      target: { type: "external", kind: "anthropic", baseUrl: `http://localhost:${mockPort}`, credentials: [credential], served: credential },
+      specifier: "upstream-model",
+      model: "upstream-model",
+      type: "embedding",
+      maxContextLength: 131072,
+      release: () => {},
+    }));
+
+    const res = await handleEmbeddingGeneration(makeRequest());
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as any).error.message).toContain("does not offer");
+  });
 });
 
 // ---------------------------------------------------------------------------

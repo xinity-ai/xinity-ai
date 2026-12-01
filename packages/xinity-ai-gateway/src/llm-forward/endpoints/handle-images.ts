@@ -389,6 +389,7 @@ async function respondWithImages(call: ImageCall, backendResponse: Response): Pr
 
 export const handleImageGeneration = withEndpointGuards({
   modelTypes: [IMAGE_MODEL_TYPE],
+  operation: "images",
   bodySchema: ImageGenerationBodySchema,
   log,
   handler: async ({ auth, body, rawBody, modelInfo, originalModel, req }) => {
@@ -480,6 +481,7 @@ function engineForm(fields: Record<string, unknown>, images: DecodedImage[], mas
 
 export const handleImageEdit = withEndpointGuards({
   modelTypes: [IMAGE_MODEL_TYPE],
+  operation: "images",
   bodySchema: ImageEditBodySchema,
   readBody: readEditForm,
   log,

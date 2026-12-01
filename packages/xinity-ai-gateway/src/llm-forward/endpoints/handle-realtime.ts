@@ -1,7 +1,7 @@
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { resolveAuth } from "../ai-sdk";
 import type { AuthResult } from "../auth";
-import { capabilitiesKnown, forwardSocket, targetLogFields } from "../forward-target";
+import { capabilitiesKnown, forwardSocket, offersOperation, targetLogFields } from "../forward-target";
 import { getModelInfo, type ModelLookupFailure } from "../model-data";
 import { recordFailedRequest, recordUsage } from "../usage";
 import { errorResponse } from "../util";
@@ -33,7 +33,8 @@ async function resolveRealtimeModel(auth: AuthResult, publicModel: string): Prom
     return { status: "refused", ...LOOKUP_REFUSALS[lookup.status] };
   }
   const info = lookup.info;
-  if (capabilitiesKnown(info.target) && (info.type !== TRANSCRIPTION_MODEL_TYPE || !info.tags?.includes(REALTIME_TAG))) {
+  const realtimeKnownMissing = capabilitiesKnown(info.target) && (info.type !== TRANSCRIPTION_MODEL_TYPE || !info.tags?.includes(REALTIME_TAG));
+  if (realtimeKnownMissing || !offersOperation(info.target, "realtime")) {
     info.release();
     return { status: "refused", code: "model_not_realtime", message: `Model '${publicModel}' does not support realtime transcription` };
   }

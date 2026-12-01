@@ -22,6 +22,7 @@ const RerankUsageSchema = z.looseObject({
 
 export const handleRerank = withEndpointGuards({
   modelTypes: ["rerank"],
+  operation: "rerank",
   bodySchema: RerankBodySchema,
   log,
   handler: async ({ auth, body, modelInfo, originalModel, req }) => {

@@ -1,9 +1,10 @@
 import type { Logger } from "common-log";
 import { recordBackendError } from "../metrics";
 import { BLOCKED_REQUEST_PARAM_PREFIXES } from "common-env/model-catalog";
+import type { ProviderOperation } from "common-env";
 import { isMediaPartInvalid, isMediaTooLarge, isMediaTypeUnsupported } from "../media-store";
 import type { FailedLookup, ModelLookupFailure } from "./model-data";
-import { capabilitiesKnown, targetLogFields, type ForwardTarget } from "./forward-target";
+import { capabilitiesKnown, offersOperation, targetLogFields, type ForwardTarget } from "./forward-target";
 
 export { toModelMessages } from "./message-convert";
 export { recordUsage, recordFailedRequest, logChatUsage } from "./usage";
@@ -535,4 +536,10 @@ export function validateModelType(
     );
   }
   return null;
+}
+
+export function validateOperation(modelInfo: { target: ForwardTarget }, operation: ProviderOperation): Response | null {
+  return offersOperation(modelInfo.target, operation)
+    ? null
+    : errorResponse("This endpoint is not available for the model: the API behind it does not offer it", 400);
 }

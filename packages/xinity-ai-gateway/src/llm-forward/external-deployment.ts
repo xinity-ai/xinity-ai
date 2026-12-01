@@ -107,6 +107,7 @@ export async function resolveExternal(payload: ExternalPayload): Promise<ModelLo
       info: {
         target: {
           type: "external",
+          kind: payload.connection.kind,
           baseUrl: payload.connection.baseUrl,
           credentials: usable.map(({ credential }) => credential),
           served: first.credential,

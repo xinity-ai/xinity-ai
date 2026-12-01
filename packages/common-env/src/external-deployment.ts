@@ -9,6 +9,7 @@ export const PROVIDER_OPERATIONS = [
   "embeddings",
   "rerank",
   "transcription",
+  "images",
 ] as const;
 export type ProviderOperation = (typeof PROVIDER_OPERATIONS)[number];
 
@@ -17,7 +18,7 @@ const OPERATIONS_OF_MODEL_TYPE: Record<ModelType, readonly ProviderOperation[]> 
   embedding: ["embeddings"],
   rerank: ["rerank"],
   transcription: ["transcription", "realtime"],
-  image: [],
+  image: ["images"],
 };
 
 const httpUrl = z.url({ protocol: /^https?$/ });

@@ -41,7 +41,7 @@ beforeEach(() => {
 const credential = (id: string): ExternalCredential => ({ id, label: `label-${id}`, headers: { authorization: `Bearer ${id}` } });
 
 function target(...credentials: ExternalCredential[]): ExternalTarget {
-  return { type: "external", baseUrl: `http://127.0.0.1:${server.port}/v1/`, credentials, served: credentials[0]! };
+  return { type: "external", kind: "openai-compatible", baseUrl: `http://127.0.0.1:${server.port}/v1/`, credentials, served: credentials[0]! };
 }
 
 const post = (to: ExternalTarget) => forwardPostJson(to, "/v1/embeddings", { input: "hi" }, AbortSignal.timeout(5_000));

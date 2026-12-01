@@ -86,6 +86,7 @@ const completionNonStreamSpec: NonStreamSpec<z.infer<typeof CompletionSyncChoice
 
 export const handleCompletion = withEndpointGuards({
   modelTypes: ["chat"],
+  operation: "completions",
   bodySchema: CompletionBodySchema,
   log,
   method: "POST",

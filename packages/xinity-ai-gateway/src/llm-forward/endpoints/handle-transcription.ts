@@ -16,6 +16,7 @@ import {
   sseEncoder,
   sseResponse,
   validateModelType,
+  validateOperation,
   type BackendRoute,
   type FailedRequestContext,
   type UsageData,
@@ -285,7 +286,7 @@ export async function handleTranscription(req: Request): Promise<Response> {
     leased = { auth, modelInfo, callStartTime };
     routed = modelInfo;
 
-    const typeError = validateModelType(modelInfo, [TRANSCRIPTION_MODEL_TYPE]);
+    const typeError = validateModelType(modelInfo, [TRANSCRIPTION_MODEL_TYPE]) ?? validateOperation(modelInfo, "transcription");
     if (typeError) {
       return noteFailedRequest(typeError);
     }

@@ -22,6 +22,7 @@ const EmbeddingUsageSchema = z.looseObject({
 
 export const handleEmbeddingGeneration = withEndpointGuards({
   modelTypes: ["embedding"],
+  operation: "embeddings",
   bodySchema: EmbeddingBodySchema,
   log,
   handler: async ({ auth, body, modelInfo, originalModel, req }) => {

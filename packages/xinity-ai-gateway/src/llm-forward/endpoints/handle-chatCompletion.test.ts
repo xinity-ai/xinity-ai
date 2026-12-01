@@ -310,6 +310,7 @@ describe("handleChatCompletion", () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
       target: {
         type: "external",
+        kind: "openai-compatible",
         baseUrl: `http://localhost:${mockPort}/v1`,
         credentials: [{ id: "cred-1", label: "team-a", headers: { authorization: "Bearer sk-test" } }],
         served: { id: "cred-1", label: "team-a", headers: { authorization: "Bearer sk-test" } },

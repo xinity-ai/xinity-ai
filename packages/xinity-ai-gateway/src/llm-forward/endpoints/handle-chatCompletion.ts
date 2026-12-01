@@ -217,6 +217,7 @@ function refuseChatContent(messages: Array<{ role: string; content?: unknown }>)
 
 export const handleChatCompletion = withEndpointGuards({
   modelTypes: ["chat"],
+  operation: "chatCompletions",
   bodySchema: ChatCompletionBodySchema,
   log,
   handler: async ({ auth, body, rawBody, modelInfo, originalModel, req }) => {

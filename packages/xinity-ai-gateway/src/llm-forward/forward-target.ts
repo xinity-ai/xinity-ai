@@ -1,4 +1,5 @@
 import type { OpenAICompatibleProvider } from "@ai-sdk/openai-compatible";
+import { PROVIDER_KINDS, type ProviderKind, type ProviderOperation } from "common-env";
 import {
   backendPostForm,
   backendPostJson,
@@ -34,6 +35,7 @@ export type ExternalCredential = {
 /** An endpoint outside the cluster, reached with its deployment's credentials. */
 export type ExternalTarget = {
   type: "external";
+  kind: ProviderKind;
   baseUrl: string;
   /** The usable credentials, in the order a request tries them. */
   credentials: ExternalCredential[];
@@ -52,6 +54,7 @@ type TargetHandlers<T extends ForwardTarget> = {
   socket: (target: T, path: string, handlers: BackendSocketHandlers) => BackendSocket;
   provider: (target: T) => OpenAICompatibleProvider;
   acceptsStructuredOutputs: (target: T) => boolean;
+  offers: (target: T, operation: ProviderOperation) => boolean;
   /** Whether the catalog knows what the model can do. Unknown capabilities are never refused, the upstream answers. */
   capabilitiesKnown: boolean;
   logFields: (target: T) => Record<string, unknown>;
@@ -65,6 +68,7 @@ const FORWARD_TARGETS: { [K in ForwardTarget["type"]]: TargetHandlers<Extract<Fo
     socket: backendSocket,
     provider: nodeProvider,
     acceptsStructuredOutputs: (target) => target.driver === "vllm",
+    offers: () => true,
     capabilitiesKnown: true,
     logFields: (target) => ({
       nodeId: target.nodeId,
@@ -80,6 +84,7 @@ const FORWARD_TARGETS: { [K in ForwardTarget["type"]]: TargetHandlers<Extract<Fo
     socket: externalSocket,
     provider: externalProvider,
     acceptsStructuredOutputs: () => true,
+    offers: (target, operation) => PROVIDER_KINDS[target.kind].operations.includes(operation),
     capabilitiesKnown: false,
     logFields: (target) => ({ origin: new URL(target.baseUrl).origin, credential: target.served.label }),
     attribution: (target) => ({ nodeId: null, credentialId: target.served.id }),
@@ -124,4 +129,8 @@ export function targetLogFields(target: ForwardTarget): Record<string, unknown> 
 
 export function usageAttribution(target: ForwardTarget | undefined): UsageAttribution {
   return target ? handlersOf(target).attribution(target) : { nodeId: null, credentialId: null };
+}
+
+export function offersOperation(target: ForwardTarget, operation: ProviderOperation): boolean {
+  return handlersOf(target).offers(target, operation);
 }
