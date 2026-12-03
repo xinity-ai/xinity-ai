@@ -10,6 +10,7 @@
   let { data, children }: { data: LayoutServerData; children: Snippet } = $props();
 
   $effect(()=> { document.body.classList.toggle("compact", data.displaySettings.compactView); });
+  $effect(()=> { document.documentElement.dataset.theme = data.displaySettings.theme; });
   $effect(()=> { permissions.setRole(data.memberRole); });
 </script>
 

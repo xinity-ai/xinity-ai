@@ -14,14 +14,16 @@ export type NotificationSettings = {
   weeklyReports: boolean;
   apiUsageAlerts: boolean;
 };
+export const themes = ["light", "dark", "system"] as const;
+export type Theme = (typeof themes)[number];
 export type DisplaySettings = {
-  darkMode: boolean;
+  theme: Theme;
   compactView: boolean;
   showDetailedMetrics: boolean;
   gettingStartedDismissed: boolean;
 };
 export const defaultDisplaySettings: DisplaySettings = {
-  darkMode: false,
+  theme: "light",
   compactView: false,
   showDetailedMetrics: true,
   gettingStartedDismissed: false,
