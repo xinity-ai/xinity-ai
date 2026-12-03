@@ -1,18 +1,22 @@
 import {
   canonicalHeartbeatReport,
   canonicalInterconnectReport,
+  canonicalMeshReport,
   canonicalRegistration,
   canonicalStateReport,
   desiredStateSchema,
   HEARTBEAT_PATH,
   INTERCONNECT_PATH,
   KEEPALIVE_INTERVAL_HEADER,
+  MESH_PATH,
+  meshReportAnswerSchema,
   serviceUrl,
   signRequest,
   STATUS_PATH,
   STREAM_PATH,
   tetherRefusalReasonSchema,
   type DesiredState,
+  type MeshReportAnswer,
   type TetherConnection,
   type TetherRefusal,
   type TetherRefusalReason,
@@ -20,6 +24,7 @@ import {
   type UnsignedHeartbeatReport,
   type UnsignedInstallationStateReport,
   type UnsignedInterconnectReport,
+  type UnsignedMeshReport,
   type UnsignedNodeRegistration,
 } from "common-env";
 import { rotateNodeIdentity, signPayloadAsNode } from "./statekeeper";
@@ -230,7 +235,7 @@ export async function* connectSSE(currentRegistration: () => Promise<UnsignedNod
   }
 }
 
-async function postSigned<T>(path: string, report: T, canonical: (report: T, authorization: string) => string, name: string): Promise<boolean> {
+async function sendSigned<T>(path: string, report: T, canonical: (report: T, authorization: string) => string, name: string): Promise<Response | null> {
   try {
     const authorization = authorizePost(path);
     const res = await fetch(serviceUrl(config.tether.url, path), {
@@ -242,12 +247,26 @@ async function postSigned<T>(path: string, report: T, canonical: (report: T, aut
     if (!res.ok) {
       const { message, reason } = await readRefusal(res);
       log.error({ status: res.status, reason, refusal: message }, `${name} POST failed`);
+      return null;
     }
-    return res.ok;
+    return res;
   } catch (err) {
     log.error({ err }, `${name} POST error`);
-    return false;
+    return null;
   }
+}
+
+async function postSigned<T>(path: string, report: T, canonical: (report: T, authorization: string) => string, name: string): Promise<boolean> {
+  return (await sendSigned(path, report, canonical, name)) !== null;
+}
+
+export async function reportMesh(report: UnsignedMeshReport): Promise<MeshReportAnswer | null> {
+  const res = await sendSigned(MESH_PATH, report, canonicalMeshReport, "Mesh");
+  const answer = meshReportAnswerSchema.safeParse(await res?.json().catch(() => null));
+  if (res && !answer.success) {
+    log.error({ error: answer.error.message }, "Invalid mesh report answer");
+  }
+  return answer.success ? answer.data : null;
 }
 
 export function reportInstallationStates(report: UnsignedInstallationStateReport): Promise<boolean> {

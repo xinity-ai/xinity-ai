@@ -8,6 +8,7 @@ import { startMetricsSampler, type MetricsSampler } from "./modules/metrics-samp
 import { startServer } from "./modules/serverfront/webserver";
 import { buildRegistration, checkInterconnect } from "./modules/statekeeper";
 import { connectSSE, reportInterconnect } from "./modules/tether-client";
+import { startMesh } from "./modules/mesh-network";
 import { tetherConfigFeed } from "./modules/config-feed";
 import { config, configStore } from "./config";
 import { rootLogger } from "./logger";
@@ -19,6 +20,7 @@ let metricsSampler: MetricsSampler | undefined;
 const INTERCONNECT_CHECK_MS = 30_000;
 let interconnectTimer: Timer | undefined;
 let reportedInterconnect: InterconnectPort[] = [];
+let stopMesh: (() => void) | undefined;
 const tetherStream = new AbortController();
 
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
@@ -63,6 +65,7 @@ async function main() {
     unseal: createSecretUnsealer({ current: config.secretKey, previous: config.previousSecretKey }, rootLogger),
   });
 
+  stopMesh = startMesh(registration.nodeId);
   for await (const state of connectSSE(async () => ({ ...registration, interconnect: reportedInterconnect }), tetherStream.signal)) {
     if (shuttingDown) {
       break;
@@ -92,6 +95,7 @@ async function shutdown(exitCode = 0) {
   shuttingDown = true;
 
   clearInterval(interconnectTimer);
+  stopMesh?.();
   tetherStream.abort();
   await metricsSampler?.stop();
   await configStore.stop();
