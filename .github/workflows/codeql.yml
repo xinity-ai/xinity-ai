@@ -19,9 +19,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Suppress a finding only when it cannot be exploited, with `// codeql[<rule id>] <reason>` on the line above it.
+          # Suppress with `// codeql[<rule id>] <reason>` on the line above. Security findings only when they cannot be exploited, quality findings only when the flagged code is deliberate.
           - language: javascript-typescript
-            packs: codeql/javascript-queries:AlertSuppression.ql
+            packs: codeql/javascript-queries:AlertSuppression.ql,codeql/javascript-queries:codeql-suites/javascript-code-quality.qls
           - language: actions
             packs: ""
     steps:
