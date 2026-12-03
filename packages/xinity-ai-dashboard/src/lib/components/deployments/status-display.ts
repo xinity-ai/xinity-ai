@@ -9,15 +9,15 @@ const ON_ITS_WAY = "On its way to serving.";
 // A ladder from fine to broken, so an operator sees at a glance how much a deployment needs them.
 export const PHASE_DISPLAY: Record<StatusPhase, PhaseDisplay> = {
   ready: {
-    dot: "bg-[#4ade80]", chip: "bg-[#4ade80]/15 text-[#16a34a]", pulse: false, label: "Healthy",
+    dot: "bg-success", chip: "bg-success/15 text-success", pulse: false, label: "Healthy",
     description: "Every replica the deployment asks for runs and answers requests.",
   },
   partial: {
-    dot: "bg-[#4ade80]/50", chip: "bg-[#4ade80]/10 text-[#16a34a]", pulse: false, label: "Reduced",
+    dot: "bg-success/50", chip: "bg-success/10 text-success", pulse: false, label: "Reduced",
     description: "Answers requests correctly, with fewer replicas than it asks for, because some have no machine or failed. It handles less traffic at once.",
   },
   degraded: {
-    dot: "bg-amber-400", chip: "bg-amber-100 text-amber-700", pulse: false, label: "Degraded",
+    dot: "bg-warning", chip: "bg-warning/15 text-warning", pulse: false, label: "Degraded",
     description: "Answers requests, but not as configured. During a rollout one model has no serving replica, so all traffic goes to the other one whatever the split says, and the rollout cannot be promoted.",
   },
   down: {
@@ -32,11 +32,11 @@ export const PHASE_DISPLAY: Record<StatusPhase, PhaseDisplay> = {
     dot: "bg-destructive", chip: "bg-destructive/15 text-destructive", pulse: false, label: "Blocked",
     description: "The instance's egress policy does not allow requests to its endpoint, so requests to it fail.",
   },
-  scheduling: { dot: "bg-[#98B9FD]", chip: "bg-[#98B9FD]/15 text-[#5b8ae6]", pulse: true, label: "Scheduling", description: ON_ITS_WAY },
+  scheduling: { dot: "bg-info", chip: "bg-info/15 text-info", pulse: true, label: "Scheduling", description: ON_ITS_WAY },
   downloading: { dot: "bg-primary", chip: "bg-primary/15 text-primary", pulse: true, label: "Downloading", description: ON_ITS_WAY },
   installing: { dot: "bg-primary", chip: "bg-primary/15 text-primary", pulse: true, label: "Installing", description: ON_ITS_WAY },
   not_in_catalog: {
-    dot: "bg-[#f59e0b]", chip: "bg-[#f59e0b]/15 text-[#d97706]", pulse: false, label: "Not in Catalog",
+    dot: "bg-warning", chip: "bg-warning/15 text-warning", pulse: false, label: "Not in Catalog",
     description: "The model catalog no longer lists its model, so it cannot be placed. Change it to a model the catalog has.",
   },
 };
@@ -62,7 +62,7 @@ export const DISABLED_DISPLAY: PhaseDisplay = {
 };
 
 export const UNPLACED_DISPLAY: PhaseDisplay = {
-  dot: "bg-amber-400", chip: "bg-amber-100 text-amber-700", pulse: false, label: "Not placed",
+  dot: "bg-warning", chip: "bg-warning/15 text-warning", pulse: false, label: "Not placed",
   description: "Enabled, but no machine has taken it yet, for lack of free memory, of room under the license, or of a machine with the engine the model needs. It is placed on its own once that changes.",
 };
 

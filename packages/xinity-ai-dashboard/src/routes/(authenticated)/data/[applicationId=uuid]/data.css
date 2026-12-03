@@ -1,6 +1,6 @@
 .code-block {
-  background-color: hsl(var(--muted) / 0.5);
-  border: 1px solid hsl(var(--border));
+  background-color: color-mix(in oklch, var(--muted) 50%, transparent);
+  border: 1px solid var(--border);
   border-radius: 6px;
   padding: 16px;
   max-height: 500px;
@@ -19,12 +19,12 @@
 }
 
 .call-item:hover {
-  background-color: hsl(var(--muted) / 0.5);
+  background-color: color-mix(in oklch, var(--muted) 50%, transparent);
 }
 
 .call-item.selected {
-  background-color: hsl(var(--muted));
-  border-left-color: hsl(var(--primary));
+  background-color: var(--muted);
+  border-left-color: var(--primary);
 }
 
 .status-indicator {
@@ -36,7 +36,7 @@
 }
 
 .status-completed {
-  background-color: #10b981;
+  background-color: var(--success);
 }
 
 .edit-toolbar {
@@ -48,17 +48,17 @@
 
 .edit-status {
   font-size: 12px;
-  color: hsl(var(--muted-foreground));
+  color: var(--muted-foreground);
   font-style: italic;
   margin-left: 8px;
 }
 
 .edit-status.saved {
-  color: #10b981;
+  color: var(--success);
 }
 
 .edit-status.edited {
-  color: #f59e0b;
+  color: var(--warning);
 }
 
 .rating-controls {
@@ -74,8 +74,8 @@
   justify-content: center;
   width: 44px;
   height: 44px;
-  background: linear-gradient(180deg, hsl(var(--background)) 0%, hsl(var(--muted) / 0.3) 100%);
-  border: 1px solid hsl(var(--border));
+  background: linear-gradient(180deg, var(--background) 0%, color-mix(in oklch, var(--muted) 30%, transparent) 100%);
+  border: 1px solid var(--border);
   cursor: pointer;
   padding: 6px;
   border-radius: 999px;
@@ -86,15 +86,15 @@
     background-color 0.2s ease;
   box-shadow:
     0 1px 2px rgba(15, 23, 42, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+    inset 0 1px 0 color-mix(in oklch, var(--background) 80%, transparent);
 }
 
 .rating-btn:hover {
-  background-color: hsl(var(--background));
+  background-color: var(--background);
   transform: translateY(-1px) scale(1.06);
   box-shadow:
     0 6px 16px rgba(15, 23, 42, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    inset 0 1px 0 color-mix(in oklch, var(--background) 90%, transparent);
 }
 
 .rating-btn svg {
@@ -104,71 +104,71 @@
 }
 
 .rating-btn:first-child svg {
-  stroke: #64748b;
+  stroke: var(--muted-foreground);
   stroke-width: 2.2;
 }
 
 .rating-btn:first-child:hover svg {
-  stroke: #16a34a;
+  stroke: var(--success);
 }
 
 .rating-btn.liked svg {
-  stroke: #16a34a;
-  fill: rgba(22, 163, 74, 0.18);
+  stroke: var(--success);
+  fill: color-mix(in oklch, var(--success) 18%, transparent);
 }
 
 .rating-btn.liked {
-  border-color: rgba(22, 163, 74, 0.5);
-  background: linear-gradient(180deg, #ecfdf5 0%, #dcfce7 100%);
+  border-color: color-mix(in oklch, var(--success) 50%, transparent);
+  background: linear-gradient(180deg, color-mix(in oklch, var(--success) 6%, var(--background)) 0%, color-mix(in oklch, var(--success) 14%, var(--background)) 100%);
   box-shadow:
-    0 10px 18px rgba(22, 163, 74, 0.18),
-    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+    0 10px 18px color-mix(in oklch, var(--success) 18%, transparent),
+    inset 0 1px 0 color-mix(in oklch, var(--background) 70%, transparent);
 }
 
 .rating-btn:last-of-type svg {
-  stroke: #64748b;
+  stroke: var(--muted-foreground);
   stroke-width: 2.2;
 }
 
 .rating-btn:last-of-type:hover svg {
-  stroke: #dc2626;
+  stroke: var(--destructive);
 }
 
 .rating-btn.disliked svg {
-  stroke: #dc2626;
-  fill: rgba(220, 38, 38, 0.18);
+  stroke: var(--destructive);
+  fill: color-mix(in oklch, var(--destructive) 18%, transparent);
 }
 
 .rating-btn.disliked {
-  border-color: rgba(220, 38, 38, 0.5);
-  background: linear-gradient(180deg, #fef2f2 0%, #fee2e2 100%);
+  border-color: color-mix(in oklch, var(--destructive) 50%, transparent);
+  background: linear-gradient(180deg, color-mix(in oklch, var(--destructive) 6%, var(--background)) 0%, color-mix(in oklch, var(--destructive) 14%, var(--background)) 100%);
   box-shadow:
-    0 10px 18px rgba(220, 38, 38, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+    0 10px 18px color-mix(in oklch, var(--destructive) 20%, transparent),
+    inset 0 1px 0 color-mix(in oklch, var(--background) 70%, transparent);
 }
 
 .highlight-positive {
-  background-color: rgba(16, 185, 129, 0.2);
-  border-bottom: 2px solid #10b981;
+  background-color: color-mix(in oklch, var(--success) 20%, transparent);
+  border-bottom: 2px solid var(--success);
   padding: 2px 0;
   cursor: pointer;
   transition: background-color 0.2s;
 }
 
 .highlight-negative {
-  background-color: rgba(239, 68, 68, 0.2);
-  border-bottom: 2px solid #ef4444;
+  background-color: color-mix(in oklch, var(--destructive) 20%, transparent);
+  border-bottom: 2px solid var(--destructive);
   padding: 2px 0;
   cursor: pointer;
   transition: background-color 0.2s;
 }
 
 .highlight-positive:hover {
-  background-color: rgba(16, 185, 129, 0.3);
+  background-color: color-mix(in oklch, var(--success) 30%, transparent);
 }
 
 .highlight-negative:hover {
-  background-color: rgba(239, 68, 68, 0.3);
+  background-color: color-mix(in oklch, var(--destructive) 30%, transparent);
 }
 
 .highlight-overlay {
@@ -198,9 +198,9 @@
   font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
   font-size: 14px;
   padding: 16px;
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--border);
   border-radius: 6px;
-  background-color: hsl(var(--muted) / 0.5);
+  background-color: color-mix(in oklch, var(--muted) 50%, transparent);
   white-space: pre-wrap;
   line-height: 1.5;
   overflow-y: auto;
@@ -209,25 +209,25 @@
     border-color 0.2s,
     box-shadow 0.2s;
   cursor: text;
-  border-left: 3px solid hsl(var(--primary));
+  border-left: 3px solid var(--primary);
 }
 
 .unified-editor:focus {
   outline: none;
-  border-color: hsl(var(--ring));
-  box-shadow: 0 0 0 2px hsl(var(--ring) / 0.25);
+  border-color: var(--ring);
+  box-shadow: 0 0 0 2px color-mix(in oklch, var(--ring) 25%, transparent);
 }
 
 .unified-editor::selection,
 .unified-editor *::selection {
-  background-color: rgba(59, 130, 246, 0.3);
+  background-color: color-mix(in oklch, var(--info) 30%, transparent);
 }
 
 .highlight-popup {
   position: fixed;
-  background-color: hsl(var(--card));
+  background-color: var(--card);
   backdrop-filter: blur(12px);
-  border: 1px solid hsl(var(--border));
+  border: 1px solid var(--border);
   border-radius: 8px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
   padding: 8px;
@@ -258,7 +258,7 @@
   transform: translateX(-50%);
   border-left: 8px solid transparent;
   border-right: 8px solid transparent;
-  border-top: 8px solid hsl(var(--card));
+  border-top: 8px solid var(--card);
 }
 
 .highlight-popup-btn {
@@ -276,40 +276,40 @@
 }
 
 .highlight-popup-btn:hover {
-  background-color: hsl(var(--muted));
+  background-color: var(--muted);
   transform: scale(1.1);
 }
 
 .positive-btn {
-  color: #10b981;
+  color: var(--success);
 }
 
 .positive-btn:hover {
-  background-color: rgba(16, 185, 129, 0.1);
+  background-color: color-mix(in oklch, var(--success) 10%, transparent);
 }
 
 .negative-btn {
-  color: #ef4444;
+  color: var(--destructive);
 }
 
 .negative-btn:hover {
-  background-color: rgba(239, 68, 68, 0.1);
+  background-color: color-mix(in oklch, var(--destructive) 10%, transparent);
 }
 
 .neutral-btn {
-  color: #6b7280;
-  background-color: rgba(148, 163, 184, 0.1);
+  color: var(--muted-foreground);
+  background-color: color-mix(in oklch, var(--muted-foreground) 10%, transparent);
 }
 
 .neutral-btn:hover {
-  background-color: rgba(148, 163, 184, 0.2);
+  background-color: color-mix(in oklch, var(--muted-foreground) 20%, transparent);
 }
 
 /* Input exclusion range styling */
 .input-exclusion {
-  background-color: rgba(239, 68, 68, 0.15);
+  background-color: color-mix(in oklch, var(--destructive) 15%, transparent);
   text-decoration: line-through;
-  text-decoration-color: rgba(239, 68, 68, 0.6);
+  text-decoration-color: color-mix(in oklch, var(--destructive) 60%, transparent);
   padding: 1px 0;
   cursor: pointer;
   transition: background-color 0.2s;
@@ -317,7 +317,7 @@
 }
 
 .input-exclusion:hover {
-  background-color: rgba(239, 68, 68, 0.25);
+  background-color: color-mix(in oklch, var(--destructive) 25%, transparent);
 }
 
 /* Whole-message exclusion visual */
@@ -327,11 +327,11 @@
 
 /* Exclusion popup button */
 .exclusion-btn {
-  color: #ef4444;
+  color: var(--destructive);
 }
 
 .exclusion-btn:hover {
-  background-color: rgba(239, 68, 68, 0.1);
+  background-color: color-mix(in oklch, var(--destructive) 10%, transparent);
 }
 
 /* Make input message text selectable for exclusion marking */
