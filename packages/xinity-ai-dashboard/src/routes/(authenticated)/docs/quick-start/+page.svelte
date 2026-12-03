@@ -258,7 +258,7 @@ const completion = await openai.chat.completions.create({
         <div class="mb-4">
           <h3 class="font-semibold mb-2">Python</h3>
           <pre
-            class="bg-gray-900 text-gray-100 p-4 rounded-lg overflow-x-auto"><code
+            class="bg-muted text-foreground p-4 rounded-lg overflow-x-auto"><code
               >pip install openai</code
             ></pre>
         </div>
@@ -266,7 +266,7 @@ const completion = await openai.chat.completions.create({
         <div class="mb-4">
           <h3 class="font-semibold mb-2">JavaScript/Node.js</h3>
           <pre
-            class="bg-gray-900 text-gray-100 p-4 rounded-lg overflow-x-auto"><code
+            class="bg-muted text-foreground p-4 rounded-lg overflow-x-auto"><code
               >npm install openai</code
             ></pre>
         </div>

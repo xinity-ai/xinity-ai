@@ -87,7 +87,7 @@
     <img
       src={gettingStarted}
       alt="Screenshot of the data page showing the call list on the left and the detail panel on the right, with an API call selected"
-      class="rounded-lg border mb-4 w-full"
+      class="rounded-lg border mb-4 w-full dark:brightness-90"
     />
     <p class="text-foreground mb-2">
       Click any call to expand it. The detail panel shows:
@@ -113,7 +113,7 @@
     <img
       src={generalRating}
       alt="Screenshot of the rating controls below the output, showing the thumbs-up and thumbs-down buttons with the thumbs-up in its active green state"
-      class="rounded-lg border mb-4 w-full"
+      class="rounded-lg border mb-4 w-full dark:brightness-90"
     />
     <p class="text-foreground">
       The overall rating sets the tone for the entire example. A liked response tells the training
@@ -138,7 +138,7 @@
     <img
       src={rateSections}
       alt="Screenshot of the output text with a green positive highlight on one sentence and a red negative highlight on another, with the highlight popup visible"
-      class="rounded-lg border mb-4 w-full"
+      class="rounded-lg border mb-4 w-full dark:brightness-90"
     />
     <p class="text-foreground mb-2">
       To modify or remove a highlight, hover over it. A popup appears letting you change the
@@ -168,7 +168,7 @@
     <img
       src={editResponses}
       alt="Screenshot of the edit tab open with modified text, showing the amber 'Edited from original' indicator and the Original and Edit tab buttons"
-      class="rounded-lg border mb-4 w-full"
+      class="rounded-lg border mb-4 w-full dark:brightness-90"
     />
     <p class="text-sm text-warning bg-warning/10 rounded px-3 py-2 mb-4">
       <strong>Important:</strong> Editing resets the like/dislike rating for this call. Re-rate
@@ -201,7 +201,7 @@
     <img
       src={disableInputMessages}
       alt="Screenshot of the input messages panel showing two normal messages and one grayed-out excluded message with a red eye-off icon in its corner"
-      class="rounded-lg border mb-4 w-full"
+      class="rounded-lg border mb-4 w-full dark:brightness-90"
     />
 
     <h3 class="text-lg font-semibold mt-4 mb-2">Exclude a text range</h3>
@@ -216,7 +216,7 @@
     <img
       src={disableSelections}
       alt="Screenshot of an input message with a passage struck through in red, and the exclude popup visible above a text selection"
-      class="rounded-lg border mb-4 w-full"
+      class="rounded-lg border mb-4 w-full dark:brightness-90"
     />
     <p class="text-foreground mb-2">
       To undo, hover over the excluded passage and click the X button that appears.
@@ -331,7 +331,7 @@
     <img
       src={filterCalls}
       alt="Screenshot of the data page filtered by 'no-reactions', showing a list of unrated calls ready for a quick labeling pass"
-      class="rounded-lg border mb-4 w-full"
+      class="rounded-lg border mb-4 w-full dark:brightness-90"
     />
   </section>
 

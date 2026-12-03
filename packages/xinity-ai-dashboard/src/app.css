@@ -60,8 +60,8 @@
     --card-foreground: oklch(0.98 0.01 350);
     --popover: oklch(0.20 0.02 350);
     --popover-foreground: oklch(0.98 0.01 350);
-    --primary: oklch(0.60 0.28 305);
-    --primary-foreground: oklch(0.15 0.02 305);
+    --primary: oklch(0.57 0.28 305);
+    --primary-foreground: oklch(0.98 0.01 305);
     --secondary: oklch(0.25 0.03 350);
     --secondary-foreground: oklch(0.98 0.01 350);
     --muted: oklch(0.25 0.03 350);
@@ -82,7 +82,7 @@
     --chart-5: oklch(0.63 0.19 30);
     --sidebar: oklch(0.18 0.02 350);
     --sidebar-foreground: oklch(0.98 0.01 350);
-    --sidebar-primary: oklch(0.60 0.28 305);
+    --sidebar-primary: oklch(0.57 0.28 305);
     --sidebar-primary-foreground: oklch(0.98 0.01 305);
     --sidebar-accent: oklch(0.25 0.03 350);
     --sidebar-accent-foreground: oklch(0.98 0.01 350);

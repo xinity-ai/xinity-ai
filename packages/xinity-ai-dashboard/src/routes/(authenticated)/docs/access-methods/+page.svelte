@@ -68,7 +68,7 @@
       <li><code class="bg-muted px-1 rounded">GET /v1/models</code> list available deployments</li>
     </ul>
 
-    <pre class="bg-gray-900 text-gray-100 rounded-lg p-4 text-sm overflow-x-auto"><code>curl https://your-gateway/v1/chat/completions \
+    <pre class="bg-muted text-foreground rounded-lg p-4 text-sm overflow-x-auto"><code>curl https://your-gateway/v1/chat/completions \
   -H "Authorization: Bearer sk_..." \
   -H "Content-Type: application/json" \
   -d '&#123;"model": "my-model", "messages": [&#123;"role": "user", "content": "Hello"&#125;]&#125;'</code></pre>
@@ -111,7 +111,7 @@
       </p>
     </div>
 
-    <pre class="bg-gray-900 text-gray-100 rounded-lg p-4 text-sm overflow-x-auto"><code>curl -H "x-api-key: sk_..." https://your-dashboard/api/deployment</code></pre>
+    <pre class="bg-muted text-foreground rounded-lg p-4 text-sm overflow-x-auto"><code>curl -H "x-api-key: sk_..." https://your-dashboard/api/deployment</code></pre>
 
     <p class="mt-3 text-sm text-muted-foreground">Best for: scripting, CI/CD pipelines, custom integrations, generated SDK clients.</p>
   </div>
@@ -135,7 +135,7 @@
     </div>
 
     <p class="mb-2 text-sm font-medium text-foreground">Claude Code (CLI):</p>
-    <pre class="bg-gray-900 text-gray-100 rounded-lg p-4 text-sm overflow-x-auto mb-4"><code>claude mcp add --transport http xinity https://your-dashboard/mcp \
+    <pre class="bg-muted text-foreground rounded-lg p-4 text-sm overflow-x-auto mb-4"><code>claude mcp add --transport http xinity https://your-dashboard/mcp \
   --header "Authorization: Bearer sk_..."</code></pre>
 
     <p class="mb-2 text-sm font-medium text-foreground">Claude Desktop / Windsurf:</p>
@@ -144,7 +144,7 @@
       (<code class="px-1 py-0.5 bg-muted rounded text-sm">claude_desktop_config.json</code> for Claude Desktop,
       <code class="px-1 py-0.5 bg-muted rounded text-sm">~/.codeium/windsurf/mcp_config.json</code> for Windsurf):
     </p>
-    <pre class="bg-gray-900 text-gray-100 rounded-lg p-4 text-sm overflow-x-auto mb-4"><code>&#123;
+    <pre class="bg-muted text-foreground rounded-lg p-4 text-sm overflow-x-auto mb-4"><code>&#123;
   "mcpServers": &#123;
     "xinity-ai": &#123;
       "url": "https://your-dashboard/mcp",
@@ -158,7 +158,7 @@
       Add to <code class="px-1 py-0.5 bg-muted rounded text-sm">.cursor/mcp.json</code> in your project or
       <code class="px-1 py-0.5 bg-muted rounded text-sm">~/.cursor/mcp.json</code> globally:
     </p>
-    <pre class="bg-gray-900 text-gray-100 rounded-lg p-4 text-sm overflow-x-auto mb-4"><code>&#123;
+    <pre class="bg-muted text-foreground rounded-lg p-4 text-sm overflow-x-auto mb-4"><code>&#123;
   "mcpServers": &#123;
     "xinity-ai": &#123;
       "url": "https://your-dashboard/mcp",
@@ -170,7 +170,7 @@
     <p class="mb-2 text-sm text-muted-foreground">
       All clients also accept the <code class="px-1 py-0.5 bg-muted rounded text-sm">x-api-key</code> header as an alternative:
     </p>
-    <pre class="bg-gray-900 text-gray-100 rounded-lg p-4 text-sm overflow-x-auto mb-4"><code>&#123; "headers": &#123; "x-api-key": "sk_..." &#125; &#125;</code></pre>
+    <pre class="bg-muted text-foreground rounded-lg p-4 text-sm overflow-x-auto mb-4"><code>&#123; "headers": &#123; "x-api-key": "sk_..." &#125; &#125;</code></pre>
 
     <div class="mb-4 bg-xinity-purple/10 border-l-4 border-xinity-purple p-4 rounded-r-lg">
       <p class="text-sm font-medium text-xinity-pink">Restricted operations</p>
@@ -194,7 +194,7 @@
     </p>
 
     <p class="mb-2 text-sm font-medium text-foreground">Install:</p>
-    <pre class="bg-gray-900 text-gray-100 rounded-lg p-4 text-sm overflow-x-auto mb-4"><code>curl -fsSL https://github.com/xinity-ai/xinity-ai/releases/latest/download/install.sh | bash</code></pre>
+    <pre class="bg-muted text-foreground rounded-lg p-4 text-sm overflow-x-auto mb-4"><code>curl -fsSL https://github.com/xinity-ai/xinity-ai/releases/latest/download/install.sh | bash</code></pre>
 
     <p class="mb-1 text-sm text-muted-foreground">
       The installer downloads the latest release binary for your platform, verifies its checksum, and places it
@@ -204,7 +204,7 @@
     </p>
 
     <p class="mt-4 mb-2 text-sm font-medium text-foreground">Key commands:</p>
-    <pre class="bg-gray-900 text-gray-100 rounded-lg p-4 text-sm overflow-x-auto mb-4"><code>xinity up all            # install and configure services
+    <pre class="bg-muted text-foreground rounded-lg p-4 text-sm overflow-x-auto mb-4"><code>xinity up all            # install and configure services
 xinity doctor            # check system health
 xinity act --help        # call dashboard API routes from the terminal
 xinity update            # update the CLI itself</code></pre>
