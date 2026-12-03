@@ -94,12 +94,12 @@
                   <Badge variant="outline">New</Badge>
                 {/if}
                 {#if provider.domainVerified}
-                  <Badge variant="outline" class="gap-1 text-emerald-600 border-emerald-600/30">
+                  <Badge variant="outline" class="gap-1 text-success border-success/30">
                     <ShieldCheck class="w-3 h-3" />
                     Verified
                   </Badge>
                 {:else}
-                  <Badge variant="outline" class="gap-1 text-amber-600 border-amber-600/30">
+                  <Badge variant="outline" class="gap-1 text-warning border-warning/30">
                     <ShieldAlert class="w-3 h-3" />
                     Unverified
                   </Badge>

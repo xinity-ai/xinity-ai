@@ -270,7 +270,7 @@
     </header>
 
     {#if licenseRoomGb === 0}
-      <p class="px-5 py-2 border-b text-sm text-amber-700 dark:text-amber-400">The license leaves no VRAM for new replicas, so {fixedType ? "the new model cannot start" : "a new deployment can only be saved disabled"} for now.</p>
+      <p class="px-5 py-2 border-b text-sm text-warning">The license leaves no VRAM for new replicas, so {fixedType ? "the new model cannot start" : "a new deployment can only be saved disabled"} for now.</p>
     {/if}
 
     <div class="px-5 py-3 border-b bg-card space-y-2">

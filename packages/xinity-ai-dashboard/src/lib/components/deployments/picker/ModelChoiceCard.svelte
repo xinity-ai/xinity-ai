@@ -128,7 +128,7 @@
   </div>
 
   {#if blockedReason}
-    <div class="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-700 dark:text-amber-400 mb-1">
+    <div class="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-xs text-warning mb-1">
       <Info class="w-3.5 h-3.5 shrink-0 mt-0.5" />
       <span>
         {undeployableMessage(blockedReason)}
@@ -148,7 +148,7 @@
   {/if}
 
   {#if model.tags.includes("custom_code")}
-    <div class="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-700 dark:text-amber-400 mb-1">
+    <div class="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-xs text-warning mb-1">
       <ShieldAlert class="w-3.5 h-3.5 shrink-0 mt-0.5" />
       <span>Requires custom code execution. Trust must be granted before deploy.</span>
     </div>

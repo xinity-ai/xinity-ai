@@ -32,9 +32,9 @@
   --accent: oklch(0.97 0.02 350);
   --accent-foreground: oklch(0.30 0.05 350);
   --destructive: oklch(0.577 0.245 27.325);
-  --success: oklch(0.627 0.194 149.214);
-  --warning: oklch(0.666 0.179 58.318);
-  --info: oklch(0.623 0.214 259.815);
+  --success: oklch(0.527 0.154 150.069);
+  --warning: oklch(0.555 0.163 48.998);
+  --info: oklch(0.546 0.245 262.881);
   --border: oklch(0.92 0.01 350);
   --input: oklch(0.92 0.01 350);
   --ring: oklch(0.45 0.30 305);
@@ -135,6 +135,11 @@
   --color-xinity-pink: #E0507A;
   --color-xinity-coral: #E8604A;
   --color-xinity-orange: #F07050;
+}
+
+/* An opaque tint for surfaces that float over other content, where `bg-warning/10` would let it show through. */
+@utility bg-tinted-* {
+  background-color: color-mix(in oklch, --value(--color-*) 10%, var(--card));
 }
 
 @layer base {

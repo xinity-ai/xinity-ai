@@ -18,32 +18,20 @@
     licenses.some(license => license.use === "non-commercial" || license.use === "unknown"),
   );
 
-  const palette = $derived(
-    forbidsCommercialUse
-      ? {
-          container: "border-red-500/30 bg-red-500/10",
-          icon: "text-red-600 dark:text-red-400",
-          heading: "text-red-700 dark:text-red-300",
-          body: "text-red-600 dark:text-red-400",
-        }
-      : {
-          container: "border-amber-500/30 bg-amber-500/10",
-          icon: "text-amber-600 dark:text-amber-400",
-          heading: "text-amber-700 dark:text-amber-300",
-          body: "text-amber-600 dark:text-amber-400",
-        },
+  const tone = $derived(
+    forbidsCommercialUse ? "border-destructive/30 bg-destructive/10 text-destructive" : "border-warning/30 bg-warning/10 text-warning",
   );
 </script>
 
-<div class="flex items-start gap-3 rounded-lg border p-4 {palette.container}">
-  <ScrollText class="w-5 h-5 shrink-0 mt-0.5 {palette.icon}" />
+<div class="flex items-start gap-3 rounded-lg border p-4 {tone}">
+  <ScrollText class="w-5 h-5 shrink-0 mt-0.5" />
   <div class="space-y-3 min-w-0">
-    <p class="font-medium {palette.heading}">
+    <p class="font-medium">
       {forbidsCommercialUse ? "Restricted license" : "License conditions apply"}
     </p>
 
     {#each licenses as license (license.name)}
-      <div class="text-sm {palette.body}">
+      <div class="text-sm">
         <p class="font-medium">
           {license.use === "unknown" ? "License terms unknown" : license.name}
         </p>
@@ -64,7 +52,7 @@
 
     <div class="flex items-center gap-2">
       <Checkbox id="license-consent{idSuffix}" bind:checked={consented} />
-      <Label for="license-consent{idSuffix}" class="text-sm cursor-pointer {palette.heading}">
+      <Label for="license-consent{idSuffix}" class="text-sm cursor-pointer">
         I have read the license and accept responsibility for using this model within its terms
       </Label>
     </div>
