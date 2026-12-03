@@ -13,7 +13,7 @@
 <PanelCard title={deployment.legacy.earlySpecifier ? "Models" : "Model"}>
   <div class="space-y-5">
     {#if deployment.legacy.deprecatedModel}
-      <p class="flex items-start gap-1.5 text-sm text-amber-700 dark:text-amber-400">
+      <p class="flex items-start gap-1.5 text-sm text-warning">
         <Info class="w-4 h-4 shrink-0 mt-0.5" />
         <span>Uses a model entry in a format that is being retired. It keeps running for now.</span>
       </p>

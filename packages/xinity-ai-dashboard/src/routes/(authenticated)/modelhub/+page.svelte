@@ -106,7 +106,7 @@
             Loading deployments…
           {:else}
             {#each summary as part, index (part.text)}
-              {#if index > 0}<span aria-hidden="true" class="mx-1.5">·</span><span class="sr-only">, </span>{/if}<span class={part.warn ? "text-amber-700 dark:text-amber-500" : ""}>{part.text}</span>
+              {#if index > 0}<span aria-hidden="true" class="mx-1.5">·</span><span class="sr-only">, </span>{/if}<span class={part.warn ? "text-warning" : ""}>{part.text}</span>
             {/each}
           {/if}
         </p>

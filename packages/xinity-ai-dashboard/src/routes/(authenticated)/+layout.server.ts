@@ -10,7 +10,7 @@ import {version} from "../../../../../package.json";
 import { semver } from "bun";
 import { timeCache } from "$lib/util";
 import type { RoleName } from "$lib/roles";
-import { sql, userT, aiNodeT, nodeIsLive, defaultDisplaySettings, type DisplaySettings } from "common-db";
+import { sql, userT, aiNodeT, nodeIsLive, defaultDisplaySettings, resolveDisplaySettings, type DisplaySettings } from "common-db";
 import { getLicenseSummary, hasFeature } from "$lib/server/license";
 
 const log = rootLogger.child({name: "+layout.root"})
@@ -149,7 +149,7 @@ async function fetchUserSettings(userId: string): Promise<{ displaySettings: Dis
       .where(sql`${userT.id} = ${userId}`)
       .limit(1);
     return {
-      displaySettings: { ...defaultDisplaySettings, ...row?.displaySettings },
+      displaySettings: resolveDisplaySettings(row?.displaySettings),
       temporaryPassword: row?.temporaryPassword ?? false,
     };
   } catch (err) {

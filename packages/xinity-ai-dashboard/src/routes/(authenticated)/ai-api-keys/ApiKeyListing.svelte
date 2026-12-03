@@ -181,11 +181,11 @@ import { humanDateShort } from "$lib/util";
           <td class="px-6 py-4 compact:px-3 compact:py-2 whitespace-nowrap">
             <div class="flex gap-1.5 flex-wrap">
               {#if key.enabled}
-                <Badge variant="default" class="bg-green-100 text-green-800 hover:bg-green-100">
+                <Badge variant="default" class="bg-success/15 text-success hover:bg-success/15">
                   Active
                 </Badge>
               {:else}
-                <Badge variant="destructive" class="bg-red-100 text-red-800 hover:bg-red-100">
+                <Badge variant="destructive" class="bg-destructive/15 text-destructive hover:bg-destructive/15">
                   Inactive
                 </Badge>
               {/if}

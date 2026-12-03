@@ -152,7 +152,7 @@
               {#if checkingSlug}
                 <LoaderCircle class="w-4 h-4 text-muted-foreground animate-spin" />
               {:else if slugAvailable === true}
-                <CircleCheck class="w-4 h-4 text-green-500" />
+                <CircleCheck class="w-4 h-4 text-success" />
               {:else if slugAvailable === false}
                 <CircleX class="w-4 h-4 text-destructive" />
               {/if}

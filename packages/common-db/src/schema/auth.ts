@@ -28,6 +28,10 @@ export const defaultDisplaySettings: DisplaySettings = {
   showDetailedMetrics: true,
   gettingStartedDismissed: false,
 };
+export const resolveDisplaySettings = (stored: Partial<DisplaySettings> | null | undefined): DisplaySettings => ({
+  ...defaultDisplaySettings,
+  ...stored,
+});
 export const userT = pgTable("user", {
   id: text().primaryKey(),
   name: text().notNull(),

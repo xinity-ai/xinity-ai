@@ -69,10 +69,10 @@
     <TwoFactorSetup onComplete={reset} onCancel={reset} />
 
   {:else if twoFactorEnabled && view === "idle"}
-    <div class="flex items-start gap-3 rounded-md border border-green-500/30 bg-green-500/10 p-4">
-      <ShieldCheck class="w-5 h-5 text-green-500 shrink-0 mt-0.5" />
+    <div class="flex items-start gap-3 rounded-md border border-success/30 bg-success/10 p-4">
+      <ShieldCheck class="w-5 h-5 text-success shrink-0 mt-0.5" />
       <div class="text-sm">
-        <p class="font-medium text-green-600 dark:text-green-400">Two-factor authentication is enabled</p>
+        <p class="font-medium text-success">Two-factor authentication is enabled</p>
         <p class="text-muted-foreground">Your account is protected with an authenticator app.</p>
       </div>
     </div>

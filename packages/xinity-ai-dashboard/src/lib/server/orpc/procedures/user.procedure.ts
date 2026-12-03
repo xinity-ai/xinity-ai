@@ -1,11 +1,13 @@
 import { rootOs, withAuth, auditMiddleware } from "../root";
-import { UserDto } from "$lib/orpc/dtos/user.dto";
+import { DisplaySettingsDto, UserDto } from "$lib/orpc/dtos/user.dto";
 import { commonInputFilter } from "$lib/orpc/dtos/common.dto";
-import { sql, userT } from "common-db";
+import { resolveDisplaySettings, sql, userT, type User } from "common-db";
 import type z from "zod";
 import { getDB } from "$lib/server/db";
 
 const tags = ["User"];
+
+const withDisplayDefaults = (user: User) => ({ ...user, displaySettings: resolveDisplaySettings(user.displaySettings) });
 
 /**
  * Return the authenticated user's full record.
@@ -20,7 +22,7 @@ const getSelf = rootOs.use(withAuth)
     const userId = context.session.user.id;
     const [user] = await getDB().select().from(userT).where(sql`${userT.id} = ${userId}`).limit(1);
     if (!user) throw errors.NOT_FOUND({ message: "User not found" });
-    return user;
+    return withDisplayDefaults(user);
   });
 
 /**
@@ -33,17 +35,20 @@ const updateSettings = rootOs
   .route({
     summary: "Update User Settings",
     path: "/self", method: "PATCH", tags, description: `Endpoint to update your own user
-This focuses on settings and the name of the user` })
-  .input(UserDto.omit(commonInputFilter).partial().omit({ id: true }))
+This focuses on settings and the name of the user. Display settings are merged, so only the given ones change` })
+  .input(UserDto.omit(commonInputFilter).omit({ id: true }).extend({ displaySettings: DisplaySettingsDto.partial() }).partial())
   .output(UserDto)
-  .handler(async ({ context, input, errors }) => {
+  .handler(async ({ context, input: { displaySettings, ...rest }, errors }) => {
     const userId = context.session.user.id;
     const [user] = await getDB()
       .update(userT)
-      .set(input)
+      .set({
+        ...rest,
+        ...(displaySettings && { displaySettings: sql`${userT.displaySettings} || ${JSON.stringify(displaySettings)}::jsonb` }),
+      })
       .where(sql`${userT.id} = ${userId}`).returning();
     if (!user) throw errors.INTERNAL_SERVER_ERROR({ message: "Failed to update user" });
-    return user;
+    return withDisplayDefaults(user);
   });
 
 export const userRouter = rootOs.prefix("/user").router({

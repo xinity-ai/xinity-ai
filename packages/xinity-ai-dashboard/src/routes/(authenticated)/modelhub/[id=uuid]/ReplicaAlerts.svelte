@@ -85,11 +85,11 @@
     {/if}
   </div>
 {:else if waitsForMachine && (waiting.result?.reason || down)}
-  <div class="mb-3 flex flex-wrap items-start gap-x-3 gap-y-2 rounded-md px-3 py-2 text-sm {down ? 'bg-destructive/5' : 'bg-amber-50 dark:bg-amber-500/10'}">
+  <div class="mb-3 flex flex-wrap items-start gap-x-3 gap-y-2 rounded-md px-3 py-2 text-sm {down ? 'bg-destructive/5' : 'bg-warning/10'}">
     {#if down}
       <CircleAlert class="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
     {:else}
-      <TriangleAlert class="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+      <TriangleAlert class="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
     {/if}
     <div class="min-w-0 flex-1 basis-64 space-y-1">
       <p>

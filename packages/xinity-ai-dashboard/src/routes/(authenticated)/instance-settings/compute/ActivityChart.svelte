@@ -112,7 +112,6 @@
             stacked: true,
             beginAtZero: true,
             ticks: { callback: (value) => formatTokens(Number(value)) },
-            grid: { color: "rgba(0, 0, 0, 0.04)" },
           },
         },
       },

@@ -101,7 +101,7 @@
           {@const enabled = data.license.features[feature.key]}
           <li class="flex items-start gap-3 px-3 py-2.5">
             {#if enabled}
-              <CircleCheck class="w-4 h-4 text-green-600 shrink-0 mt-0.5" />
+              <CircleCheck class="w-4 h-4 text-success shrink-0 mt-0.5" />
             {:else}
               <Lock class="w-4 h-4 text-muted-foreground shrink-0 mt-0.5" />
             {/if}

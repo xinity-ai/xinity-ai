@@ -87,14 +87,14 @@
 
 <div class="flex items-center justify-center min-h-[80vh] px-4">
   {#if failure}
-    <div class="w-full max-w-2xl p-8 bg-white rounded-lg shadow">
+    <div class="w-full max-w-2xl p-8 bg-card rounded-lg shadow">
       <!-- Error Icon -->
       <div class="flex justify-center mb-6">
         <div
-          class="flex items-center justify-center w-16 h-16 bg-red-100 rounded-full"
+          class="flex items-center justify-center w-16 h-16 bg-destructive/15 rounded-full"
         >
           <svg
-            class="w-8 h-8 text-red-600"
+            class="w-8 h-8 text-destructive"
             fill="none"
             stroke="currentColor"
             viewBox="0 0 24 24"
@@ -110,12 +110,12 @@
       </div>
 
       <!-- Error Title -->
-      <h1 class="mb-4 text-2xl font-bold text-center text-gray-900">
+      <h1 class="mb-4 text-2xl font-bold text-center text-foreground">
         {errorInfo.title}
       </h1>
 
       <!-- Error Description -->
-      <p class="mb-6 text-center text-gray-600">
+      <p class="mb-6 text-center text-muted-foreground">
         {errorInfo.description}
       </p>
 
@@ -123,7 +123,7 @@
       {#if failure.code}
         <div class="flex justify-center mb-6">
           <span
-            class="px-3 py-1 text-xs font-mono text-red-800 bg-red-100 rounded-full"
+            class="px-3 py-1 text-xs font-mono text-destructive bg-destructive/15 rounded-full"
           >
             Error Code: {failure.code}
           </span>
@@ -159,12 +159,12 @@
       <!-- Technical Details (collapsible) -->
       <details class="mt-6">
         <summary
-          class="text-sm font-medium text-gray-700 cursor-pointer hover:text-gray-900"
+          class="text-sm font-medium text-foreground cursor-pointer hover:text-foreground"
         >
           Technical Details
         </summary>
         <div
-          class="p-3 mt-2 text-xs font-mono text-gray-600 bg-gray-50 rounded border border-gray-200"
+          class="p-3 mt-2 text-xs font-mono text-muted-foreground bg-muted/50 rounded border border-border"
         >
           <div><strong>Status Code:</strong> {failure.status ?? "N/A"}</div>
           <div><strong>Error Code:</strong> {failure.code || "N/A"}</div>

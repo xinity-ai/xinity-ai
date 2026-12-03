@@ -93,8 +93,8 @@
       <!-- Success -->
       <Card.Root>
         <Card.Header class="text-center">
-          <div class="mx-auto mb-3 flex items-center justify-center w-14 h-14 rounded-full bg-green-100">
-            <CircleCheck class="w-7 h-7 text-green-600" />
+          <div class="mx-auto mb-3 flex items-center justify-center w-14 h-14 rounded-full bg-success/15">
+            <CircleCheck class="w-7 h-7 text-success" />
           </div>
           <Card.Title class="text-2xl">You're all set!</Card.Title>
           <Card.Description>
@@ -107,7 +107,7 @@
         </Card.Header>
         <Card.Content class="space-y-4">
           {#if result.deploymentWarning}
-            <div class="p-3 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg">
+            <div class="p-3 text-sm text-warning bg-warning/10 border border-warning/30 rounded-lg">
               <p class="font-medium">The model was not deployed</p>
               <p class="mt-1">{result.deploymentWarning}</p>
               <p class="mt-1">Your organization and API key are ready. You can deploy the model from the Model Hub once the cluster has room for it.</p>
@@ -146,7 +146,7 @@
             class="space-y-6"
           >
             {#if error}
-              <div class="p-3 text-sm text-red-800 bg-red-50 border border-red-200 rounded-lg">
+              <div class="p-3 text-sm text-destructive bg-destructive/10 border border-destructive/30 rounded-lg">
                 {error}
               </div>
             {/if}
@@ -165,7 +165,7 @@
                   {#if checkingSlug}
                     <LoaderCircle class="w-3 h-3 animate-spin" />
                   {:else if slugAvailable === true}
-                    <CircleCheck class="w-3 h-3 text-green-500" />
+                    <CircleCheck class="w-3 h-3 text-success" />
                   {:else if slugAvailable === false}
                     <CircleX class="w-3 h-3 text-destructive" />
                     <span class="text-destructive">This name is already taken</span>

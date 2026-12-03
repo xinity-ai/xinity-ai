@@ -139,17 +139,17 @@
   <div class="flex flex-wrap items-center justify-between gap-3 mb-6 compact:mb-3">
     <div>
       <h1 class="text-3xl font-bold">Compute</h1>
-      <p class="text-sm text-gray-500 mt-1">
+      <p class="text-sm text-muted-foreground mt-1">
         Your machines, live. Statistics are approximate over the selected range.
       </p>
     </div>
-    <div class="flex rounded-lg border border-gray-200 bg-white p-0.5 text-sm" role="group" aria-label="Time range">
+    <div class="flex rounded-lg border border-border bg-card p-0.5 text-sm" role="group" aria-label="Time range">
       {#each RANGES as range}
         <button
           onclick={() => setRange(range.hours)}
           class="px-3 py-1 rounded-md transition-colors cursor-pointer {rangeHours === range.hours
             ? 'bg-xinity-purple/10 text-xinity-purple font-medium'
-            : 'text-gray-500 hover:text-gray-800'}"
+            : 'text-muted-foreground hover:text-foreground'}"
         >
           {range.label}
         </button>
@@ -160,80 +160,80 @@
   {#if loading}
     <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-4 compact:gap-2 mb-6 compact:mb-3">
       {#each { length: 4 } as _}
-        <div class="bg-white rounded-lg shadow p-4 compact:p-3 animate-pulse">
-          <div class="h-3 bg-gray-100 rounded w-2/3 mb-3"></div>
-          <div class="h-7 bg-gray-100 rounded w-1/2"></div>
+        <div class="bg-card rounded-lg shadow p-4 compact:p-3 animate-pulse">
+          <div class="h-3 bg-muted rounded w-2/3 mb-3"></div>
+          <div class="h-7 bg-muted rounded w-1/2"></div>
         </div>
       {/each}
     </div>
   {:else if !overview || overview.nodes.length === 0}
-    <div class="bg-white rounded-lg shadow p-10 text-center">
-      <Server class="w-10 h-10 text-gray-300 mx-auto mb-3" />
-      <h2 class="text-lg font-medium text-gray-700">No compute connected yet</h2>
-      <p class="text-sm text-gray-500 mt-1 max-w-md mx-auto">
+    <div class="bg-card rounded-lg shadow p-10 text-center">
+      <Server class="w-10 h-10 text-muted-foreground/50 mx-auto mb-3" />
+      <h2 class="text-lg font-medium text-foreground">No compute connected yet</h2>
+      <p class="text-sm text-muted-foreground mt-1 max-w-md mx-auto">
         Machines appear here automatically once the Xinity daemon is running on them.
       </p>
     </div>
   {:else}
     <!-- Compute totals -->
     <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-4 compact:gap-2 mb-6 compact:mb-3">
-      <div class="bg-white rounded-lg shadow p-4 compact:p-3">
-        <p class="text-xs text-gray-500 mb-1 flex items-center gap-1"><Server class="w-3.5 h-3.5" /> Machines</p>
+      <div class="bg-card rounded-lg shadow p-4 compact:p-3">
+        <p class="text-xs text-muted-foreground mb-1 flex items-center gap-1"><Server class="w-3.5 h-3.5" /> Machines</p>
         <p class="text-2xl font-bold">
-          {overview.totals.machinesOnline}<span class="text-base font-medium text-gray-400">/{overview.totals.machinesTotal}</span>
+          {overview.totals.machinesOnline}<span class="text-base font-medium text-muted-foreground">/{overview.totals.machinesTotal}</span>
         </p>
-        <p class="text-xs {overview.totals.machinesOnline === overview.totals.machinesTotal ? 'text-emerald-600' : 'text-amber-600'} mt-1">
+        <p class="text-xs {overview.totals.machinesOnline === overview.totals.machinesTotal ? 'text-success' : 'text-warning'} mt-1">
           {overview.totals.machinesOnline === overview.totals.machinesTotal ? "all online" : "online"}
         </p>
       </div>
-      <div class="bg-white rounded-lg shadow p-4 compact:p-3">
-        <p class="text-xs text-gray-500 mb-1 flex items-center gap-1"><Cpu class="w-3.5 h-3.5" /> GPUs</p>
+      <div class="bg-card rounded-lg shadow p-4 compact:p-3">
+        <p class="text-xs text-muted-foreground mb-1 flex items-center gap-1"><Cpu class="w-3.5 h-3.5" /> GPUs</p>
         <p class="text-2xl font-bold">{overview.totals.gpuCount}</p>
-        <p class="text-xs text-gray-400 mt-1">across all nodes</p>
+        <p class="text-xs text-muted-foreground mt-1">across all nodes</p>
       </div>
       {#if avgUtilization !== null}
-        <div class="bg-white rounded-lg shadow p-4 compact:p-3">
-          <p class="text-xs text-gray-500 mb-1 flex items-center gap-1"><Gauge class="w-3.5 h-3.5" /> Compute load</p>
+        <div class="bg-card rounded-lg shadow p-4 compact:p-3">
+          <p class="text-xs text-muted-foreground mb-1 flex items-center gap-1"><Gauge class="w-3.5 h-3.5" /> Compute load</p>
           <p class="text-2xl font-bold">
             <AnimatedNumber value={avgUtilization} format={(v) => `${Math.round(v)}%`} />
           </p>
-          <p class="text-xs text-gray-400 mt-1">right now</p>
+          <p class="text-xs text-muted-foreground mt-1">right now</p>
         </div>
       {/if}
-      <div class="bg-white rounded-lg shadow p-4 compact:p-3">
-        <p class="text-xs text-gray-500 mb-1 flex items-center gap-1"><ArrowRightLeft class="w-3.5 h-3.5" /> Tokens</p>
+      <div class="bg-card rounded-lg shadow p-4 compact:p-3">
+        <p class="text-xs text-muted-foreground mb-1 flex items-center gap-1"><ArrowRightLeft class="w-3.5 h-3.5" /> Tokens</p>
         <p class="text-2xl font-bold">
           <AnimatedNumber value={overview.totals.inputTokens + overview.totals.outputTokens} format={formatTokens} />
         </p>
-        <p class="text-xs text-gray-400 mt-1">
+        <p class="text-xs text-muted-foreground mt-1">
           {formatTokens(overview.totals.inputTokens)} in · {formatTokens(overview.totals.outputTokens)} out
         </p>
       </div>
       {#if totalEnergyWh !== null}
-        <div class="bg-white rounded-lg shadow p-4 compact:p-3">
-          <p class="text-xs text-gray-500 mb-1 flex items-center gap-1"><Zap class="w-3.5 h-3.5" /> Energy</p>
+        <div class="bg-card rounded-lg shadow p-4 compact:p-3">
+          <p class="text-xs text-muted-foreground mb-1 flex items-center gap-1"><Zap class="w-3.5 h-3.5" /> Energy</p>
           <p class="text-2xl font-bold">~ <AnimatedNumber value={totalEnergyWh} format={formatEnergy} /></p>
-          <p class="text-xs text-gray-400 mt-1">since daemon start</p>
+          <p class="text-xs text-muted-foreground mt-1">since daemon start</p>
         </div>
       {/if}
-      <div class="bg-white rounded-lg shadow p-4 compact:p-3">
-        <p class="text-xs text-gray-500 mb-1 flex items-center gap-1"><CircleCheck class="w-3.5 h-3.5" /> Success</p>
+      <div class="bg-card rounded-lg shadow p-4 compact:p-3">
+        <p class="text-xs text-muted-foreground mb-1 flex items-center gap-1"><CircleCheck class="w-3.5 h-3.5" /> Success</p>
         <p class="text-2xl font-bold">
           {#if successRate === null}
-            <span class="text-gray-300">--</span>
+            <span class="text-muted-foreground/50">--</span>
           {:else}
             <AnimatedNumber value={successRate} format={formatPercent} />
           {/if}
         </p>
-        <p class="text-xs text-gray-400 mt-1">
+        <p class="text-xs text-muted-foreground mt-1">
           {formatTokens(overview.totals.requests)} requests
         </p>
       </div>
     </div>
 
     <!-- Activity -->
-    <div class="bg-white rounded-lg shadow p-5 compact:p-3 mb-6 compact:mb-3">
-      <h2 class="text-lg font-medium mb-4 compact:mb-2">Activity <span class="text-sm font-normal text-gray-400">tokens per {history?.bucketUnit ?? "hour"}, by machine · last {rangeLabel}</span></h2>
+    <div class="bg-card rounded-lg shadow p-5 compact:p-3 mb-6 compact:mb-3">
+      <h2 class="text-lg font-medium mb-4 compact:mb-2">Activity <span class="text-sm font-normal text-muted-foreground">tokens per {history?.bucketUnit ?? "hour"}, by machine · last {rangeLabel}</span></h2>
       <ActivityChart history={history ?? { rangeHours: 24, bucketUnit: "hour", bucketSeconds: 3600, buckets: [], series: [] }} {nodeNames} />
     </div>
 

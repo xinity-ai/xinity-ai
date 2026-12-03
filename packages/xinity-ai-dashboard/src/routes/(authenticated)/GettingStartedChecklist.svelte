@@ -2,7 +2,6 @@
   import { orpc } from "$lib/orpc/orpc-client";
   import { refreshAll } from "$app/navigation";
   import { toastState } from "$lib/state/toast.svelte";
-  import type { DisplaySettings } from "common-db";
   import type { ChecklistData } from "./dashboard.types";
 
   import * as Card from "$lib/components/ui/card";
@@ -22,13 +21,7 @@
     LoaderCircle,
   } from "@lucide/svelte";
 
-  let {
-    checklist,
-    displaySettings,
-  }: {
-    checklist: Promise<ChecklistData>;
-    displaySettings: DisplaySettings;
-  } = $props();
+  let { checklist }: { checklist: Promise<ChecklistData> } = $props();
 
   let isDismissing = $state(false);
   let resolved = $state<ChecklistData | null>(null);
@@ -93,10 +86,7 @@
   async function dismiss() {
     isDismissing = true;
     const [error] = await orpc.user.updateSettings({
-      displaySettings: {
-        ...displaySettings,
-        gettingStartedDismissed: true,
-      },
+      displaySettings: { gettingStartedDismissed: true },
     });
     if (error) {
       toastState.add(error.message, "error");
@@ -114,17 +104,17 @@
         {#if steps == null}
           <Rocket class="w-5 h-5 text-xinity-magenta shrink-0" />
           <h3 class="text-base font-semibold">Getting Started</h3>
-          <div class="w-10 h-4 bg-gray-200 rounded animate-pulse"></div>
+          <div class="w-10 h-4 bg-muted rounded animate-pulse"></div>
           <div class="w-20 bg-secondary rounded-full h-1.5">
-            <div class="bg-gray-300 h-1.5 rounded-full w-0"></div>
+            <div class="bg-muted-foreground/40 h-1.5 rounded-full w-0"></div>
           </div>
         {:else if allComplete}
-          <PartyPopper class="w-5 h-5 text-green-600 shrink-0" />
+          <PartyPopper class="w-5 h-5 text-success shrink-0" />
           <h3 class="text-base font-semibold">All done!</h3>
           <span class="text-xs text-muted-foreground">{completedCount}/{totalSteps}</span>
           <div class="w-20 bg-secondary rounded-full h-1.5">
             <div
-              class="bg-green-500 h-1.5 rounded-full transition-all duration-500 ease-out"
+              class="bg-success h-1.5 rounded-full transition-all duration-500 ease-out"
               style="width: {progressPercent}%"
             ></div>
           </div>
@@ -134,7 +124,7 @@
           <span class="text-xs text-muted-foreground">{completedCount}/{totalSteps}</span>
           <div class="w-20 bg-secondary rounded-full h-1.5">
             <div
-              class="bg-green-500 h-1.5 rounded-full transition-all duration-500 ease-out"
+              class="bg-success h-1.5 rounded-full transition-all duration-500 ease-out"
               style="width: {progressPercent}%"
             ></div>
           </div>
@@ -160,17 +150,17 @@
       {#if steps == null}
         {#each Array(STEP_COUNT) as _}
           <div class="flex items-center gap-2 px-2.5 py-1.5 rounded-md border border-dashed animate-pulse">
-            <div class="w-4 h-4 bg-gray-200 rounded-full shrink-0"></div>
-            <div class="h-3 bg-gray-200 rounded w-28"></div>
-            <div class="w-3.5 h-3.5 bg-gray-100 rounded shrink-0 ml-auto"></div>
+            <div class="w-4 h-4 bg-muted rounded-full shrink-0"></div>
+            <div class="h-3 bg-muted rounded w-28"></div>
+            <div class="w-3.5 h-3.5 bg-muted rounded shrink-0 ml-auto"></div>
           </div>
         {/each}
       {:else}
         {#each steps as step}
           {#if step.complete}
-            <div class="flex items-center gap-2 px-2.5 py-1.5 rounded-md bg-green-50 border border-green-200">
-              <CircleCheck class="w-4 h-4 text-green-600 shrink-0" />
-              <span class="text-xs font-medium text-green-800 line-through truncate">{step.label}</span>
+            <div class="flex items-center gap-2 px-2.5 py-1.5 rounded-md bg-success/10 border border-success/30">
+              <CircleCheck class="w-4 h-4 text-success shrink-0" />
+              <span class="text-xs font-medium text-success line-through truncate">{step.label}</span>
             </div>
           {:else if step.disabled}
             <div class="flex items-center gap-2 px-2.5 py-1.5 rounded-md border border-dashed opacity-40 cursor-default">
