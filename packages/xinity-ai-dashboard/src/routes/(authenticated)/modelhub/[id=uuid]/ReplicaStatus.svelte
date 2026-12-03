@@ -60,9 +60,9 @@
       <p class="pl-5 text-xs text-destructive">{replica.error}</p>
     {/if}
     {#each replica.couplingIssues ?? [] as issue}
-      <p class="flex items-start gap-1 pl-5 text-xs text-amber-700 dark:text-amber-500">
+      <p class="flex items-start gap-1 pl-5 text-xs text-warning">
         <TriangleAlert class="w-3 h-3 mt-px shrink-0" aria-hidden="true" />Coupling: {issue.text}
-        <a href={issue.docsUrl} target="_blank" rel="noopener noreferrer" title="How to fix this" aria-label="How to fix this" class="text-muted-foreground hover:text-amber-700">
+        <a href={issue.docsUrl} target="_blank" rel="noopener noreferrer" title="How to fix this" aria-label="How to fix this" class="text-muted-foreground hover:text-warning">
           <Info class="w-3 h-3 mt-px shrink-0" />
         </a>
       </p>

@@ -158,12 +158,12 @@ const completion = await openai.chat.completions.create({
   </nav>
 
   <h1 class="mb-4 text-4xl font-bold">Quick Start Guide</h1>
-  <p class="mb-8 text-lg text-gray-600">
+  <p class="mb-8 text-lg text-muted-foreground">
     Get started with the Xinity AI API in minutes
   </p>
 
   <!-- Step 1: Deploy a Model -->
-  <section class="mb-8 p-6 bg-white rounded-lg shadow-md">
+  <section class="mb-8 p-6 bg-card rounded-lg shadow-md">
     <div class="flex items-start gap-3 mb-4">
       <div
         class="shrink-0 w-8 h-8 bg-xinity-purple text-white rounded-full flex items-center justify-center font-bold"
@@ -172,11 +172,11 @@ const completion = await openai.chat.completions.create({
       </div>
       <div class="flex-1">
         <h2 class="text-2xl font-semibold mb-2">Deploy a Model</h2>
-        <p class="text-gray-600 mb-4">
+        <p class="text-muted-foreground mb-4">
           Before you can use the API, you need to have a model deployed and
           running.
         </p>
-        <ol class="list-decimal list-inside space-y-2 text-gray-700 ml-4">
+        <ol class="list-decimal list-inside space-y-2 text-foreground ml-4">
           <li>
             Navigate to the <a
               href="/modelhub/"
@@ -204,7 +204,7 @@ const completion = await openai.chat.completions.create({
   </section>
 
   <!-- Step 2: Create API Key -->
-  <section class="mb-8 p-6 bg-white rounded-lg shadow-md">
+  <section class="mb-8 p-6 bg-card rounded-lg shadow-md">
     <div class="flex items-start gap-3 mb-4">
       <div
         class="shrink-0 w-8 h-8 bg-xinity-purple text-white rounded-full flex items-center justify-center font-bold"
@@ -213,10 +213,10 @@ const completion = await openai.chat.completions.create({
       </div>
       <div class="flex-1">
         <h2 class="text-2xl font-semibold mb-2">Create an API Key</h2>
-        <p class="text-gray-600 mb-4">
+        <p class="text-muted-foreground mb-4">
           First, you'll need to create an API key to authenticate your requests.
         </p>
-        <ol class="list-decimal list-inside space-y-2 text-gray-700 ml-4">
+        <ol class="list-decimal list-inside space-y-2 text-foreground ml-4">
           <li>
             Navigate to the <a
               href="/ai-api-keys/"
@@ -230,8 +230,8 @@ const completion = await openai.chat.completions.create({
           </li>
           <li>Copy the generated API key and store it securely</li>
         </ol>
-        <div class="mt-4 p-4 bg-yellow-50 border-l-4 border-yellow-400 rounded">
-          <p class="text-sm text-yellow-800">
+        <div class="mt-4 p-4 bg-warning/10 border-l-4 border-warning rounded">
+          <p class="text-sm text-warning">
             <strong>Important:</strong> Your API key will only be shown once. Make
             sure to copy and store it securely.
           </p>
@@ -241,7 +241,7 @@ const completion = await openai.chat.completions.create({
   </section>
 
   <!-- Step 3: Install SDK -->
-  <section class="mb-8 p-6 bg-white rounded-lg shadow-md">
+  <section class="mb-8 p-6 bg-card rounded-lg shadow-md">
     <div class="flex items-start gap-3 mb-4">
       <div
         class="shrink-0 w-8 h-8 bg-xinity-purple text-white rounded-full flex items-center justify-center font-bold"
@@ -250,7 +250,7 @@ const completion = await openai.chat.completions.create({
       </div>
       <div class="flex-1">
         <h2 class="text-2xl font-semibold mb-2">Install the OpenAI SDK</h2>
-        <p class="text-gray-600 mb-4">
+        <p class="text-muted-foreground mb-4">
           Our API is compatible with the OpenAI SDK. Install it using your
           preferred package manager:
         </p>
@@ -258,7 +258,7 @@ const completion = await openai.chat.completions.create({
         <div class="mb-4">
           <h3 class="font-semibold mb-2">Python</h3>
           <pre
-            class="bg-gray-900 text-gray-100 p-4 rounded-lg overflow-x-auto"><code
+            class="bg-muted text-foreground p-4 rounded-lg overflow-x-auto"><code
               >pip install openai</code
             ></pre>
         </div>
@@ -266,7 +266,7 @@ const completion = await openai.chat.completions.create({
         <div class="mb-4">
           <h3 class="font-semibold mb-2">JavaScript/Node.js</h3>
           <pre
-            class="bg-gray-900 text-gray-100 p-4 rounded-lg overflow-x-auto"><code
+            class="bg-muted text-foreground p-4 rounded-lg overflow-x-auto"><code
               >npm install openai</code
             ></pre>
         </div>
@@ -275,7 +275,7 @@ const completion = await openai.chat.completions.create({
   </section>
 
   <!-- Step 4: Make Your First Request -->
-  <section class="mb-8 p-6 bg-white rounded-lg shadow-md">
+  <section class="mb-8 p-6 bg-card rounded-lg shadow-md">
     <div class="flex items-start gap-3 mb-4">
       <div
         class="shrink-0 w-8 h-8 bg-xinity-purple text-white rounded-full flex items-center justify-center font-bold"
@@ -284,7 +284,7 @@ const completion = await openai.chat.completions.create({
       </div>
       <div class="flex-1">
         <h2 class="text-2xl font-semibold mb-2">Make Your First Request</h2>
-        <p class="text-gray-600 mb-4">
+        <p class="text-muted-foreground mb-4">
           Here's a simple example to get you started:
         </p>
 
@@ -306,7 +306,7 @@ const completion = await openai.chat.completions.create({
   </section>
 
   <!-- Step 5: Organize with Applications -->
-  <section class="mb-8 p-6 bg-white rounded-lg shadow-md">
+  <section class="mb-8 p-6 bg-card rounded-lg shadow-md">
     <div class="flex items-start gap-3 mb-4">
       <div
         class="shrink-0 w-8 h-8 bg-xinity-purple text-white rounded-full flex items-center justify-center font-bold"
@@ -315,8 +315,8 @@ const completion = await openai.chat.completions.create({
       </div>
       <div class="flex-1">
         <h2 class="text-2xl font-semibold mb-2">Organize Calls with Applications</h2>
-        <p class="text-gray-600 mb-4">
-          Use the <code class="bg-gray-100 px-1.5 py-0.5 rounded text-sm font-mono">X-Application</code> header to route API calls to different applications using a single API key. This is optional; if you skip it, calls are logged without an application.
+        <p class="text-muted-foreground mb-4">
+          Use the <code class="bg-muted px-1.5 py-0.5 rounded text-sm font-mono">X-Application</code> header to route API calls to different applications using a single API key. This is optional; if you skip it, calls are logged without an application.
         </p>
 
         <div class="mb-6">
@@ -344,7 +344,7 @@ const completion = await openai.chat.completions.create({
   </section>
 
   <!-- Step 6: Attach Metadata -->
-  <section class="mb-8 p-6 bg-white rounded-lg shadow-md">
+  <section class="mb-8 p-6 bg-card rounded-lg shadow-md">
     <div class="flex items-start gap-3 mb-4">
       <div
         class="shrink-0 w-8 h-8 bg-xinity-purple text-white rounded-full flex items-center justify-center font-bold"
@@ -353,7 +353,7 @@ const completion = await openai.chat.completions.create({
       </div>
       <div class="flex-1">
         <h2 class="text-2xl font-semibold mb-2">Attach Metadata to Requests</h2>
-        <p class="text-gray-600 mb-4">
+        <p class="text-muted-foreground mb-4">
           Add custom key-value metadata to any request for fine-grained filtering and analysis in the dashboard. Metadata is stored as JSON and can be searched later.
         </p>
 
@@ -377,7 +377,7 @@ const completion = await openai.chat.completions.create({
   </section>
 
   <!-- Step 7: Common Use Cases -->
-  <section class="mb-8 p-6 bg-white rounded-lg shadow-md">
+  <section class="mb-8 p-6 bg-card rounded-lg shadow-md">
     <div class="flex items-start gap-3 mb-4">
       <div
         class="shrink-0 w-8 h-8 bg-xinity-purple text-white rounded-full flex items-center justify-center font-bold"
@@ -386,34 +386,34 @@ const completion = await openai.chat.completions.create({
       </div>
       <div class="flex-1">
         <h2 class="text-2xl font-semibold mb-2">Common Use Cases</h2>
-        <p class="text-gray-600 mb-4">
+        <p class="text-muted-foreground mb-4">
           Here are some popular ways to use the Xinity AI API:
         </p>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div class="p-4 border rounded-lg">
             <h3 class="font-semibold mb-2">Chatbots</h3>
-            <p class="text-sm text-gray-600">
+            <p class="text-sm text-muted-foreground">
               Build intelligent conversational agents for customer support or
               engagement.
             </p>
           </div>
           <div class="p-4 border rounded-lg">
             <h3 class="font-semibold mb-2">Content Generation</h3>
-            <p class="text-sm text-gray-600">
+            <p class="text-sm text-muted-foreground">
               Generate articles, product descriptions, or marketing copy
               automatically.
             </p>
           </div>
           <div class="p-4 border rounded-lg">
             <h3 class="font-semibold mb-2">Text Analysis</h3>
-            <p class="text-sm text-gray-600">
+            <p class="text-sm text-muted-foreground">
               Analyze sentiment, extract entities, or summarize documents.
             </p>
           </div>
           <div class="p-4 border rounded-lg">
             <h3 class="font-semibold mb-2">Translation</h3>
-            <p class="text-sm text-gray-600">
+            <p class="text-sm text-muted-foreground">
               Translate text between languages with high accuracy.
             </p>
           </div>
@@ -428,41 +428,41 @@ const completion = await openai.chat.completions.create({
     <div class="space-y-3">
       <a
         href="/docs/applications/"
-        class="block p-4 bg-white rounded-lg shadow hover:shadow-md transition"
+        class="block p-4 bg-card rounded-lg shadow hover:shadow-md transition"
       >
         <h3 class="font-semibold text-xinity-purple">
           Learn About Applications
         </h3>
-        <p class="text-sm text-gray-600">
+        <p class="text-sm text-muted-foreground">
           Organize calls for labeling, distillation, and fine-tuning
         </p>
       </a>
       <a
         href="/docs/api-reference/"
-        class="block p-4 bg-white rounded-lg shadow hover:shadow-md transition"
+        class="block p-4 bg-card rounded-lg shadow hover:shadow-md transition"
       >
         <h3 class="font-semibold text-xinity-purple">
           Explore the API Reference
         </h3>
-        <p class="text-sm text-gray-600">
+        <p class="text-sm text-muted-foreground">
           Learn about all available endpoints and parameters
         </p>
       </a>
       <a
         href="/docs/code-examples/"
-        class="block p-4 bg-white rounded-lg shadow hover:shadow-md transition"
+        class="block p-4 bg-card rounded-lg shadow hover:shadow-md transition"
       >
         <h3 class="font-semibold text-xinity-purple">View More Code Examples</h3>
-        <p class="text-sm text-gray-600">
+        <p class="text-sm text-muted-foreground">
           See advanced examples and integration patterns
         </p>
       </a>
       <a
         href="/training/"
-        class="block p-4 bg-white rounded-lg shadow hover:shadow-md transition"
+        class="block p-4 bg-card rounded-lg shadow hover:shadow-md transition"
       >
         <h3 class="font-semibold text-xinity-purple">Fine-tune Your Model</h3>
-        <p class="text-sm text-gray-600">
+        <p class="text-sm text-muted-foreground">
           Customize the AI for your specific use case
         </p>
       </a>

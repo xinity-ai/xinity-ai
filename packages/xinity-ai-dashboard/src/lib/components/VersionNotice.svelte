@@ -34,18 +34,18 @@
       >
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
-          class="relative w-full max-w-2xl rounded-xl border border-red-200 bg-card p-8 shadow-2xl"
+          class="relative w-full max-w-2xl rounded-xl border border-destructive/30 bg-card p-8 shadow-2xl"
           onclick={stopClickPropagation}
         >
           <button
-            class="absolute right-4 top-4 cursor-pointer rounded-full border border-slate-200 px-3 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+            class="absolute right-4 top-4 cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold text-muted-foreground hover:bg-muted"
             onclick={dismiss}
             type="button"
           >
             Dismiss
           </button>
           <div class="flex items-center gap-3">
-            <div class="rounded-full bg-red-100 p-3 text-red-700">
+            <div class="rounded-full bg-destructive/15 p-3 text-destructive">
               <svg
                 viewBox="0 0 24 24"
                 class="h-6 w-6"
@@ -62,27 +62,27 @@
               </svg>
             </div>
             <div>
-              <p class="text-sm font-semibold uppercase tracking-wide text-red-700">
+              <p class="text-sm font-semibold uppercase tracking-wide text-destructive">
                 Major update available
               </p>
-              <h2 class="mt-1 text-2xl font-semibold text-slate-900">
+              <h2 class="mt-1 text-2xl font-semibold text-foreground">
                 Please update to continue smoothly
               </h2>
             </div>
           </div>
-          <p class="mt-4 text-slate-600">
+          <p class="mt-4 text-muted-foreground">
             You are running v{v.currentVersion}. The latest version is v{v.newestVersion}.
           </p>
           <div class="mt-6 flex flex-wrap items-center gap-3">
             <button
-              class="cursor-pointer rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700"
+              class="cursor-pointer rounded-lg bg-destructive px-4 py-2 text-sm font-semibold text-white hover:bg-destructive/90 dark:bg-destructive/60"
               type="button"
               onclick={dismiss}
             >
               Update later
             </button>
             <button
-              class="cursor-pointer rounded-lg border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              class="cursor-pointer rounded-lg border px-4 py-2 text-sm font-semibold text-foreground hover:bg-muted"
               type="button"
               onclick={dismiss}
             >
@@ -94,15 +94,15 @@
     {:else}
       <div class="fixed right-4 top-4 z-40">
         <div
-          class="flex items-center gap-2 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800 shadow-sm"
+          class="flex items-center gap-2 rounded-full border border-warning/40 bg-tinted-warning px-3 py-1 text-xs font-semibold text-warning shadow-sm"
           aria-live="polite"
           title={`Current v${v.currentVersion} • Latest v${v.newestVersion}`}
         >
-          <span class="h-2 w-2 rounded-full bg-amber-500"></span>
+          <span class="h-2 w-2 rounded-full bg-warning"></span>
           <span>Update available</span>
           <span class="opacity-70">v{v.currentVersion}</span>
           <button
-            class="ml-1 cursor-pointer rounded-full border border-amber-300 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
+            class="ml-1 cursor-pointer rounded-full border border-warning/40 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
             type="button"
             onclick={dismiss}
           >

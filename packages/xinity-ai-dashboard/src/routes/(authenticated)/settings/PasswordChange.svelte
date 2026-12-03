@@ -44,10 +44,10 @@
 </script>
 
 {#if temporaryPassword}
-  <div class="flex items-start gap-3 rounded-md border border-amber-500/30 bg-amber-500/10 p-4 mb-4 max-w-md">
-    <TriangleAlert class="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+  <div class="flex items-start gap-3 rounded-md border border-warning/30 bg-warning/10 p-4 mb-4 max-w-md">
+    <TriangleAlert class="w-5 h-5 text-warning shrink-0 mt-0.5" />
     <div class="text-sm">
-      <p class="font-medium text-amber-500">Temporary password</p>
+      <p class="font-medium text-warning">Temporary password</p>
       <p class="text-muted-foreground">You are using a temporary password. Please set a new password to continue.</p>
     </div>
   </div>

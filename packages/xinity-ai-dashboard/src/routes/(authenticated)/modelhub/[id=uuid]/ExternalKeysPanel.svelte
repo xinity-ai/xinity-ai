@@ -146,7 +146,7 @@
       <p class="text-sm text-muted-foreground">No keys, so requests go to the endpoint without authentication.</p>
     {:else}
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <p class="text-sm {restingCount > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground'}">{summary}</p>
+        <p class="text-sm {restingCount > 0 ? 'text-warning' : 'text-muted-foreground'}">{summary}</p>
         {#if ordered.length >= FILTER_FROM}
           <Input bind:value={filter} placeholder="Filter by label" aria-label="Filter keys by label" class="h-8 max-w-56" />
         {/if}
@@ -169,7 +169,7 @@
               {:else}
                 <span class="font-medium">{credential.label}</span>
                 <span class="font-mono text-xs text-muted-foreground">{credential.keyHint ? `…${credential.keyHint}` : "short key"}</span>
-                <span class="text-xs {failure ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground'}">{failure ? restingText(failure) : "In use"}</span>
+                <span class="text-xs {failure ? 'text-warning' : 'text-muted-foreground'}">{failure ? restingText(failure) : "In use"}</span>
                 <span class="text-xs text-muted-foreground" title={credential.lastUsedAt ? humanDateTime(credential.lastUsedAt) : undefined}>{credential.lastUsedAt ? `last used ${formatRelativeTime(credential.lastUsedAt.valueOf(), Date.now())}` : "never used"}</span>
                 {#if context.canEdit}
                   <span class="ml-auto flex items-center">

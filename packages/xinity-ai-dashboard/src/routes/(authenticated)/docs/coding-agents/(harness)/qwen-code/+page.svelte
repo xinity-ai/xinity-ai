@@ -50,19 +50,19 @@
   </nav>
 
   <h1 class="mb-4 text-4xl font-bold">Qwen Code</h1>
-  <p class="mb-2 text-lg text-gray-600">
+  <p class="mb-2 text-lg text-muted-foreground">
     Point <a href="https://github.com/QwenLM/qwen-code" target="_blank" rel="noopener" class="text-xinity-magenta hover:text-xinity-pink">Qwen Code</a>
     at your own deployments. The gateway speaks the OpenAI chat completions API, so Qwen Code
     treats it as an OpenAI compatible provider.
   </p>
-  <p class="mb-8 text-sm text-gray-500">Last tested with Qwen Code 0.26.5.</p>
+  <p class="mb-8 text-sm text-muted-foreground">Last tested with Qwen Code 0.26.5.</p>
 
   <ModelPicker {selection} />
 
-  <section class="mb-6 bg-white rounded-lg shadow-md p-6">
+  <section class="mb-6 bg-card rounded-lg shadow-md p-6">
     <h2 class="text-2xl font-bold mb-2">2. Write the config</h2>
-    <p class="text-gray-600 mb-4">
-      Save this as <code class="bg-gray-100 px-1 rounded">~/.qwen/settings.json</code>. Merge it into the
+    <p class="text-muted-foreground mb-4">
+      Save this as <code class="bg-muted px-1 rounded">~/.qwen/settings.json</code>. Merge it into the
       file if it already exists, since it holds your other Qwen Code settings too. It lists your
       models together with their context windows, so Qwen Code compresses a session before it
       outgrows the deployment, and makes your default model the one Qwen Code starts with.
@@ -70,29 +70,29 @@
     <CodeExample code={settingsJson} language="json" withCopy />
   </section>
 
-  <section class="mb-6 bg-white rounded-lg shadow-md p-6">
+  <section class="mb-6 bg-card rounded-lg shadow-md p-6">
     <h2 class="text-2xl font-bold mb-2">3. Authenticate</h2>
-    <p class="text-gray-600 mb-4">
-      Qwen Code reads the key from the <code class="bg-gray-100 px-1 rounded">XINITY_API_KEY</code> environment
+    <p class="text-muted-foreground mb-4">
+      Qwen Code reads the key from the <code class="bg-muted px-1 rounded">XINITY_API_KEY</code> environment
       variable, so nothing secret goes into the config you just wrote. Add this line to your shell
-      profile, such as <code class="bg-gray-100 px-1 rounded">~/.bashrc</code> or
-      <code class="bg-gray-100 px-1 rounded">~/.zshrc</code>, and open a new terminal.
+      profile, such as <code class="bg-muted px-1 rounded">~/.bashrc</code> or
+      <code class="bg-muted px-1 rounded">~/.zshrc</code>, and open a new terminal.
     </p>
     <ApiKeyGenerator harness="Qwen Code" command={key => `export XINITY_API_KEY=${key}`} />
-    <p class="text-gray-600 mt-4">
-      Start <code class="bg-gray-100 px-1 rounded">qwen</code> and run
-      <code class="bg-gray-100 px-1 rounded">/model</code> to confirm your models are listed.
+    <p class="text-muted-foreground mt-4">
+      Start <code class="bg-muted px-1 rounded">qwen</code> and run
+      <code class="bg-muted px-1 rounded">/model</code> to confirm your models are listed.
     </p>
   </section>
 
   <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-    <a href="/docs/api-reference/" class="block p-4 bg-white rounded-lg shadow hover:shadow-md transition">
+    <a href="/docs/api-reference/" class="block p-4 bg-card rounded-lg shadow hover:shadow-md transition">
       <h3 class="font-semibold text-xinity-purple mb-1">API Reference</h3>
-      <p class="text-sm text-gray-600">Everything the gateway exposes</p>
+      <p class="text-sm text-muted-foreground">Everything the gateway exposes</p>
     </a>
-    <a href="/docs/code-examples/" class="block p-4 bg-white rounded-lg shadow hover:shadow-md transition">
+    <a href="/docs/code-examples/" class="block p-4 bg-card rounded-lg shadow hover:shadow-md transition">
       <h3 class="font-semibold text-xinity-purple mb-1">Code Examples</h3>
-      <p class="text-sm text-gray-600">Call the same endpoints from your own code</p>
+      <p class="text-sm text-muted-foreground">Call the same endpoints from your own code</p>
     </a>
   </div>
 </div>

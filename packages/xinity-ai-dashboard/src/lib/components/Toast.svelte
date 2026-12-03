@@ -5,15 +5,15 @@
   let { toast }: { toast: ToastType } = $props();
 
   const typeStyles = {
-    success: "bg-green-50 border-green-500 text-green-800",
-    error: "bg-red-50 border-red-500 text-red-800",
-    info: "bg-xinity-magenta/10 border-xinity-purple text-xinity-pink",
-    warning: "bg-yellow-50 border-yellow-500 text-yellow-800",
+    success: "bg-tinted-success border-success text-success",
+    error: "bg-tinted-destructive border-destructive text-destructive",
+    info: "bg-tinted-xinity-magenta border-xinity-purple text-xinity-pink",
+    warning: "bg-tinted-warning border-warning text-warning",
   };
 </script>
 
 <div
-  class="flex items-start w-full max-w-sm p-4 mb-2 bg-white border-l-4 rounded shadow-lg {typeStyles[
+  class="flex items-start w-full max-w-sm p-4 mb-2 border-l-4 rounded shadow-lg {typeStyles[
     toast.type
   ]}"
   role="alert"
@@ -25,7 +25,7 @@
   </div>
   <button
     type="button"
-    class="ml-4 -mx-1.5 -my-1.5 rounded-lg focus:ring-2 focus:ring-gray-300 p-1.5 inline-flex items-center justify-center h-8 w-8 opacity-50 hover:opacity-100 transition-opacity"
+    class="ml-4 -mx-1.5 -my-1.5 rounded-lg focus:ring-2 focus:ring-ring p-1.5 inline-flex items-center justify-center h-8 w-8 opacity-50 hover:opacity-100 transition-opacity"
     aria-label="Close"
     onclick={() => toastState.remove(toast.id)}
   >

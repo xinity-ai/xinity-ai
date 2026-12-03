@@ -24,7 +24,7 @@
     </defs>
     <circle
       cx={size / 2} cy={size / 2} r={radius}
-      fill="none" class="stroke-gray-100" stroke-width={strokeWidth}
+      fill="none" class="stroke-muted" stroke-width={strokeWidth}
     />
     <circle
       cx={size / 2} cy={size / 2} r={radius}
@@ -36,10 +36,10 @@
   </svg>
   <div class="absolute inset-0 flex flex-col items-center justify-center">
     {#if value === null}
-      <span class="text-lg font-semibold text-gray-300">n/a</span>
+      <span class="text-lg font-semibold text-muted-foreground/50">n/a</span>
     {:else}
-      <span class="text-lg font-bold text-gray-800"><AnimatedNumber {value} format={(v) => `${Math.round(v)}%`} /></span>
-      <span class="text-[10px] uppercase tracking-wide text-gray-400">load</span>
+      <span class="text-lg font-bold text-foreground"><AnimatedNumber {value} format={(v) => `${Math.round(v)}%`} /></span>
+      <span class="text-[10px] uppercase tracking-wide text-muted-foreground">load</span>
     {/if}
   </div>
 </div>

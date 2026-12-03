@@ -32,9 +32,9 @@
   }
 </script>
 
-<div class="flex flex-wrap items-start gap-x-4 gap-y-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 dark:border-amber-500/40 dark:bg-amber-500/10">
+<div class="flex flex-wrap items-start gap-x-4 gap-y-3 rounded-lg border border-warning/40 bg-warning/10 px-4 py-3">
   <div class="flex min-w-0 flex-1 basis-80 items-start gap-3">
-    <TriangleAlert class="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+    <TriangleAlert class="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
     <div class="min-w-0 space-y-1 text-sm">
       <p class="font-semibold">This deployment uses the legacy format</p>
       <p class="text-foreground/80">
@@ -45,7 +45,7 @@
   </div>
   {#if context.canEdit}
     <div class="flex shrink-0 flex-wrap items-center gap-2">
-      <Button variant="outline" class="border-amber-400 bg-transparent hover:bg-amber-100 dark:hover:bg-amber-500/20" onclick={() => (confirming = true)} disabled={migrating}>
+      <Button variant="outline" class="border-warning/50 bg-transparent hover:bg-warning/15" onclick={() => (confirming = true)} disabled={migrating}>
         <ArrowRight class="w-4 h-4" />
         Migrate
       </Button>

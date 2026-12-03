@@ -6,15 +6,15 @@
   const { selection, children }: { selection: ModelSelection; children?: Snippet } = $props();
 </script>
 
-<section class="mb-6 bg-white rounded-lg shadow-md p-6">
+<section class="mb-6 bg-card rounded-lg shadow-md p-6">
   <h2 class="text-2xl font-bold mb-2">1. Choose your models</h2>
-  <p class="text-gray-600 mb-4">
+  <p class="text-muted-foreground mb-4">
     Your organization's chat deployments that support tool calling. Deployments without it
     are left out, because an agent cannot read or edit a file without it.
   </p>
 
   {#if selection.models.length === 0}
-    <p class="mb-4 p-4 rounded bg-xinity-coral/10 text-gray-700">
+    <p class="mb-4 p-4 rounded bg-xinity-coral/10 text-foreground">
       No chat deployment in your organization supports tool calling yet, so the config below
       uses a placeholder name. Deploy a tool-capable model in the
       <a href="/modelhub/" class="text-xinity-magenta hover:text-xinity-pink">Model Hub</a> first.
@@ -23,7 +23,7 @@
     <ul class="space-y-2 mb-6">
       {#each selection.models as model (model.publicSpecifier)}
         <li>
-          <label class="flex items-center gap-3 p-3 rounded border cursor-pointer hover:bg-gray-50">
+          <label class="flex items-center gap-3 p-3 rounded border cursor-pointer hover:bg-muted">
             <input
               type="checkbox"
               checked={selection.selected.includes(model.publicSpecifier)}
@@ -32,7 +32,7 @@
             />
             <span class="flex-1">
               <span class="font-medium">{model.name}</span>
-              <code class="ml-2 text-sm text-gray-500">{model.publicSpecifier}</code>
+              <code class="ml-2 text-sm text-muted-foreground">{model.publicSpecifier}</code>
             </span>
             {#if model.vision}
               <span class="inline-flex items-center gap-1 text-xs text-xinity-purple" title="Accepts images, declared as an input in the config">
@@ -40,7 +40,7 @@
               </span>
             {/if}
             {#if model.ready}
-              <span class="inline-flex items-center gap-1 text-xs text-green-600" title="Serving now">
+              <span class="inline-flex items-center gap-1 text-xs text-success" title="Serving now">
                 <CircleCheck class="w-3 h-3" /> ready
               </span>
             {/if}

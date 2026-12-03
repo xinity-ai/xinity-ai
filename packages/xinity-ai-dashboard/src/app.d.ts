@@ -8,6 +8,7 @@ declare global {
 			traceId: string;
 			clientAddress: string;
 			auditChannel: import("$lib/server/orpc/audit").AuditChannel;
+			theme?: import("common-db").Theme;
 		}
 		// interface PageData {}
 		// interface PageState {}

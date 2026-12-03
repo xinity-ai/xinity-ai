@@ -6,7 +6,7 @@
 
 <Badge
   variant="outline"
-  class="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 {className}"
+  class="border-success/40 bg-success/10 text-success {className}"
 >
   New
 </Badge>

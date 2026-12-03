@@ -42,15 +42,15 @@
 <CodeExample code={command(created?.fullKey ?? "sk_...")} language="bash" withCopy />
 
 {#if created}
-  <p class="text-sm text-gray-600 mt-2">
+  <p class="text-sm text-muted-foreground mt-2">
     This is the only time the key is shown. It is listed as
-    <code class="bg-gray-100 px-1 rounded">{created.name}</code> on the
+    <code class="bg-muted px-1 rounded">{created.name}</code> on the
     <a href="/ai-api-keys/" class="text-xinity-magenta hover:text-xinity-pink">API keys</a> page,
     where you can revoke it.
   </p>
 {:else if !canCreateKey}
-  <p class="text-sm text-gray-600 mt-2">
-    Replace <code class="bg-gray-100 px-1 rounded">sk_...</code> with a key from the
+  <p class="text-sm text-muted-foreground mt-2">
+    Replace <code class="bg-muted px-1 rounded">sk_...</code> with a key from the
     <a href="/ai-api-keys/" class="text-xinity-magenta hover:text-xinity-pink">API keys</a> page.
   </p>
 {/if}

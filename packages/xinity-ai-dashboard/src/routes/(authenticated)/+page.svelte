@@ -21,10 +21,7 @@
 {/if}
 
 {#if !data.displaySettings?.gettingStartedDismissed}
-  <GettingStartedChecklist
-    checklist={data.checklist}
-    displaySettings={data.displaySettings}
-  />
+  <GettingStartedChecklist checklist={data.checklist} />
 {/if}
 
 {#if !data.noOrg && !onboarded}

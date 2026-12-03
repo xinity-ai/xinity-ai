@@ -69,16 +69,16 @@
   ]);
 
   const linkClasses =
-    "relative flex flex-row items-center pr-6 text-gray-600 border-l-4 border-transparent h-11 compact:h-9 focus:outline-none hover:bg-xinity-purple/5 hover:text-gray-800 hover:border-xinity-purple";
-  const activeLinkClasses = "!bg-xinity-purple/5 !text-gray-800 !border-xinity-purple";
+    "relative flex flex-row items-center pr-6 text-muted-foreground border-l-4 border-transparent h-11 compact:h-9 focus:outline-none hover:bg-xinity-purple/5 hover:text-sidebar-foreground hover:border-xinity-purple";
+  const activeLinkClasses = "!bg-xinity-purple/5 !text-sidebar-foreground !border-xinity-purple";
 
   const pathname = $derived(page.url.pathname);
 </script>
 
 <nav
-  class="fixed top-0 left-0 z-40 flex flex-col h-full bg-white border-r sm:w-64 w-14"
+  class="fixed top-0 left-0 z-40 flex flex-col h-full bg-sidebar border-r sm:w-64 w-14"
 >
-  <div class="flex items-center justify-center px-3 py-4 compact:py-2 border-b border-gray-200">
+  <div class="flex items-center justify-center px-3 py-4 compact:py-2 border-b">
     <a href="/" class="flex items-center">
       <img src="/xinity-logo.png" alt="Xinity" class="h-9 w-auto hidden sm:block" />
       <img src="/xinity-icon.png" alt="Xinity" class="h-6 w-auto sm:hidden" />
@@ -90,13 +90,13 @@
       {#each sections as section}
         {#if section.divider}
           <li class="hidden px-5! sm:block">
-            <div class="my-1 border-t border-gray-200"></div>
+            <div class="my-1 border-t"></div>
           </li>
         {/if}
         {#if section.heading && section.items.some((item) => item.show !== false)}
           <li class="hidden px-5! sm:block">
             <div class="flex items-center h-8 compact:h-6">
-              <div class="text-sm font-light tracking-wide text-gray-500">{section.heading}</div>
+              <div class="text-sm font-light tracking-wide text-muted-foreground">{section.heading}</div>
             </div>
           </li>
         {/if}
@@ -136,16 +136,16 @@
       </li>
     </ul>
   </div>
-  <div class="border-t border-gray-200 px-4 py-2 text-center">
+  <div class="border-t px-4 py-2 text-center">
     {#if license?.licensee}
-      <span class="text-xs text-gray-400">{license.licensee}</span>
+      <span class="text-xs text-muted-foreground">{license.licensee}</span>
     {:else}
       <div class="flex flex-col items-center gap-1">
         <a
           href="https://xinity.ai/xinity-pricing"
           target="_blank"
           rel="noopener noreferrer"
-          class="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800 hover:bg-amber-100 transition-colors"
+          class="inline-flex items-center gap-1 rounded-full border border-warning/40 bg-warning/10 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-warning hover:bg-warning/20 transition-colors"
         >
           <span class="hidden sm:inline">Free Tier</span>
         </a>
@@ -153,14 +153,14 @@
           href="https://xinity.ai"
           target="_blank"
           rel="noopener noreferrer"
-          class="text-xs text-gray-400 hover:text-xinity-magenta hidden sm:inline"
+          class="text-xs text-muted-foreground hover:text-xinity-magenta hidden sm:inline"
         >
           Powered by Xinity AI
         </a>
       </div>
     {/if}
     {#if version}
-      <p class="text-[10px] text-gray-400 mt-1 hidden sm:block">v{version}</p>
+      <p class="text-[10px] text-muted-foreground mt-1 hidden sm:block">v{version}</p>
     {/if}
   </div>
 </nav>

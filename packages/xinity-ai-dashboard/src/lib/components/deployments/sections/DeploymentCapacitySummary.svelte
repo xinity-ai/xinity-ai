@@ -101,7 +101,7 @@
         {/each}
       {/each}
       {#if capacity && capacity.waiting > 0}
-        <div class="flex justify-between gap-4 pl-4 text-amber-700 dark:text-amber-400">
+        <div class="flex justify-between gap-4 pl-4 text-warning">
           <span>{capacity.waiting} more {capacity.waiting === 1 ? "replica" : "replicas"}, no machine</span>
           <span class="text-right">{capacity.waiting === 1 ? "waits" : "wait"} {fix?.waitsUntil ?? "for room"}</span>
         </div>
@@ -173,7 +173,7 @@
       </span>
     </div>
   {:else if capacity?.reason}
-    <div class="flex items-start gap-2 text-sm text-amber-700 dark:text-amber-400">
+    <div class="flex items-start gap-2 text-sm text-warning">
       <TriangleAlert class="w-4 h-4 shrink-0 mt-0.5" />
       <span>
         {#if !asChange && !capacity.deployable}
@@ -186,7 +186,7 @@
       </span>
     </div>
   {:else if capacity}
-    <div class="flex items-start gap-2 text-sm text-emerald-600 dark:text-emerald-400">
+    <div class="flex items-start gap-2 text-sm text-success">
       <CircleCheck class="w-4 h-4 shrink-0 mt-0.5" />
       <span>{allRunning ? "Every replica runs where it is." : "Fits in the current cluster."}</span>
     </div>

@@ -13,9 +13,29 @@
   let canvas: HTMLCanvasElement;
   let chart: Chart | undefined = $state();
 
+  function applyThemeColors() {
+    const style = getComputedStyle(document.documentElement);
+    Chart.defaults.color = style.getPropertyValue("--muted-foreground").trim();
+    Chart.defaults.borderColor = style.getPropertyValue("--border").trim();
+  }
+
   onMount(() => {
+    applyThemeColors();
     chart = new Chart(canvas, config);
     chart.render();
+
+    const recolor = () => {
+      applyThemeColors();
+      chart?.update();
+    };
+    const themeObserver = new MutationObserver(recolor);
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    const systemScheme = matchMedia("(prefers-color-scheme: dark)");
+    systemScheme.addEventListener("change", recolor);
+    return () => {
+      themeObserver.disconnect();
+      systemScheme.removeEventListener("change", recolor);
+    };
   });
 
   $effect(() => {

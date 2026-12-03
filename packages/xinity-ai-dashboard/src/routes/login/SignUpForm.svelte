@@ -59,7 +59,7 @@
   class="space-y-4"
 >
   {#if !signupEnabled}
-    <div class="p-3 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg dark:text-amber-200 dark:bg-amber-900/20 dark:border-amber-800">
+    <div class="p-3 text-sm text-warning bg-warning/10 border border-warning/30 rounded-lg">
       Registration is invite-only. If you have received an invitation, sign up exactly with the invited email address.
     </div>
   {/if}

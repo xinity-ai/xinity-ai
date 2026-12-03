@@ -248,7 +248,7 @@
       <span>Paste metadata first, then auto-fill issuer, entry point, and certificate.</span>
     </div>
     {#if metadataError}
-      <p class="text-xs text-amber-600 dark:text-amber-400">{metadataError}</p>
+      <p class="text-xs text-warning">{metadataError}</p>
     {/if}
   </div>
 

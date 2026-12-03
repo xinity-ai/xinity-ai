@@ -11,7 +11,7 @@ import { startDeploymentSyncService } from "$lib/server/lib/deployments/orchestr
 import { startNotificationScheduler } from "$lib/server/notifications/scheduler";
 import { config, configStore } from "$lib/server/config";
 import { checkMigrationState, exitWhenMigrationsSettle, isMigrationOk } from "$lib/server/lib/instance/migration-check";
-import { DYNAMIC_CONFIG_CHANNEL, logMigrationFailureFatal, readDynamicConfig } from "common-db";
+import { DYNAMIC_CONFIG_CHANNEL, defaultDisplaySettings, logMigrationFailureFatal, readDynamicConfig } from "common-db";
 import { createDbConfigFeed, createSecretUnsealer } from "common-env";
 import { getDB, subscribe } from "$lib/server/db";
 import { loadDeploymentId } from "$lib/server/lib/instance/deployment-id";
@@ -113,10 +113,16 @@ const recordRequestMetric: Handle = ({ event, resolve }) => {
   return httpMetrics.track(labels, () => resolve(event), (res) => res.status);
 };
 
+const applyTheme: Handle = ({ event, resolve }) => {
+  return resolve(event, {
+    transformPageChunk: ({ html }) => html.replace("%xinity.theme%", event.locals.theme ?? defaultDisplaySettings.theme),
+  });
+};
+
 /**
  * Combined handler chain.
  */
-export const handle: Handle = sequence(migrationGuard, fillLocals, handleAuth, recordRequestMetric);
+export const handle: Handle = sequence(migrationGuard, fillLocals, handleAuth, recordRequestMetric, applyTheme);
 
 /**
  * Catch unexpected errors so they don't crash the process.

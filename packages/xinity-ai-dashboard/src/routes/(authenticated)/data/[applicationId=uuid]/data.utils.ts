@@ -69,7 +69,7 @@ const roleStyles: Record<string, RoleStyle> = {
 const defaultRoleStyle: RoleStyle = {
   borderColor: "border-l-gray-400",
   bgColor: "bg-muted/30",
-  badgeColor: "bg-gray-100 text-gray-600",
+  badgeColor: "bg-muted text-muted-foreground",
   label: "Unknown",
 };
 

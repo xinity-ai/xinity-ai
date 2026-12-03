@@ -116,7 +116,7 @@
 
   <div class="min-w-0 space-y-3">
     {#if model === null}
-      <p class="flex items-start gap-1.5 text-sm text-amber-700 dark:text-amber-400">
+      <p class="flex items-start gap-1.5 text-sm text-warning">
         <Info class="w-4 h-4 shrink-0 mt-0.5" />
         <span>The current catalog does not describe this model. It keeps running as it is.</span>
       </p>

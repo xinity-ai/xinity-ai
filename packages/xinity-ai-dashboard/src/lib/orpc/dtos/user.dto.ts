@@ -2,7 +2,15 @@
  * DTO schema for user profiles and settings.
  */
 import { z } from "zod";
+import { themes } from "common-db";
 import { CommonDto } from "./common.dto";
+
+export const DisplaySettingsDto = z.object({
+  theme: z.enum(themes).describe("Color theme of the dashboard. `system` follows the operating system preference"),
+  compactView: z.boolean().describe("Enables compact view, leaving less empty space on the page"),
+  showDetailedMetrics: z.boolean(),
+  gettingStartedDismissed: z.boolean(),
+});
 
 export const UserDto = CommonDto.extend({
   id: z.string(),
@@ -14,10 +22,5 @@ export const UserDto = CommonDto.extend({
     weeklyReports: z.boolean().default(false).describe("If set you will receive weekly reports about model usage and data changes"),
     apiUsageAlerts: z.boolean().default(false),
   }),
-  displaySettings: z.object({
-    darkMode: z.boolean().default(false),
-    compactView: z.boolean().default(false).describe("Enables compact view, leaving less empty space on the page"),
-    showDetailedMetrics: z.boolean().default(false),
-    gettingStartedDismissed: z.boolean().default(false),
-  }),
+  displaySettings: DisplaySettingsDto,
 });

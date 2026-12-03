@@ -29,19 +29,19 @@
   </nav>
 
   <h1 class="mb-4 text-4xl font-bold">Roles & Permissions</h1>
-  <p class="mb-8 text-lg text-gray-600">
+  <p class="mb-8 text-lg text-muted-foreground">
     Understand what each role can do and how to manage team access within your organization.
   </p>
 
   <!-- Overview -->
-  <section class="mb-8 p-6 bg-white rounded-lg shadow-md">
+  <section class="mb-8 p-6 bg-card rounded-lg shadow-md">
     <h2 class="text-2xl font-semibold mb-4">Overview</h2>
-    <p class="text-gray-600 mb-4">
+    <p class="text-muted-foreground mb-4">
       Every member of an organization is assigned one of six roles. Roles control which resources a
       member can view and modify. They are set when inviting someone and can be changed afterwards by
       owners and admins.
     </p>
-    <ul class="list-disc pl-6 space-y-2 text-gray-600">
+    <ul class="list-disc pl-6 space-y-2 text-muted-foreground">
       <li>Roles are scoped to an organization; the same user can have different roles in different organizations.</li>
       <li>Only <strong>owners</strong> and <strong>admins</strong> can invite members and change roles.</li>
       <li>Owners can assign any role. Admins can assign member, labeler, and viewer.</li>
@@ -49,18 +49,18 @@
   </section>
 
   <!-- Permission Matrix -->
-  <section class="mb-8 p-6 bg-white rounded-lg shadow-md">
+  <section class="mb-8 p-6 bg-card rounded-lg shadow-md">
     <h2 class="text-2xl font-semibold mb-6">Roles & Permission Matrix</h2>
     <RolesPermissionMatrix />
   </section>
 
   <!-- Managing members -->
-  <section class="mb-8 p-6 bg-white rounded-lg shadow-md">
+  <section class="mb-8 p-6 bg-card rounded-lg shadow-md">
     <h2 class="text-2xl font-semibold mb-4">Managing Members</h2>
-    <p class="text-gray-600 mb-4">
+    <p class="text-muted-foreground mb-4">
       To invite members or change roles, navigate to your organization's settings page.
     </p>
-    <ol class="list-decimal pl-6 space-y-2 text-gray-600">
+    <ol class="list-decimal pl-6 space-y-2 text-muted-foreground">
       <li>Go to <a href="/organizations/" class="text-xinity-magenta hover:text-xinity-pink underline">Organizations</a> and select your organization.</li>
       <li>In the <strong>Members</strong> section, click <strong>Invite member</strong> to add someone new.</li>
       <li>To change an existing member's role, click the role badge next to their name and select a new role.</li>

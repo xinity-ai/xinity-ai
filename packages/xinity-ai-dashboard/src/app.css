@@ -2,11 +2,21 @@
 
 @import "tw-animate-css";
 
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark {
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where([data-theme="system"], [data-theme="system"] *) {
+      @slot;
+    }
+  }
+}
 @custom-variant compact (&:is(.compact *));
 
 :root {
   --radius: 0.625rem;
+  color-scheme: light;
   --background: oklch(1 0 0);
   --foreground: oklch(0.20 0.02 350);
   --card: oklch(1 0 0);
@@ -22,6 +32,9 @@
   --accent: oklch(0.97 0.02 350);
   --accent-foreground: oklch(0.30 0.05 350);
   --destructive: oklch(0.577 0.245 27.325);
+  --success: oklch(0.527 0.154 150.069);
+  --warning: oklch(0.555 0.163 48.998);
+  --info: oklch(0.546 0.245 262.881);
   --border: oklch(0.92 0.01 350);
   --input: oklch(0.92 0.01 350);
   --ring: oklch(0.45 0.30 305);
@@ -38,40 +51,44 @@
   --sidebar-accent-foreground: oklch(0.30 0.05 350);
   --sidebar-border: oklch(0.92 0.01 350);
   --sidebar-ring: oklch(0.45 0.30 305);
-}
 
-.dark {
-  --background: oklch(0.15 0.02 350);
-  --foreground: oklch(0.98 0.01 350);
-  --card: oklch(0.20 0.02 350);
-  --card-foreground: oklch(0.98 0.01 350);
-  --popover: oklch(0.20 0.02 350);
-  --popover-foreground: oklch(0.98 0.01 350);
-  --primary: oklch(0.60 0.28 305);
-  --primary-foreground: oklch(0.15 0.02 305);
-  --secondary: oklch(0.25 0.03 350);
-  --secondary-foreground: oklch(0.98 0.01 350);
-  --muted: oklch(0.25 0.03 350);
-  --muted-foreground: oklch(0.65 0.04 350);
-  --accent: oklch(0.25 0.03 350);
-  --accent-foreground: oklch(0.98 0.01 350);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.50 0.25 305);
-  --chart-1: oklch(0.50 0.25 305);
-  --chart-2: oklch(0.58 0.19 5);
-  --chart-3: oklch(0.60 0.18 30);
-  --chart-4: oklch(0.65 0.17 35);
-  --chart-5: oklch(0.63 0.19 30);
-  --sidebar: oklch(0.18 0.02 350);
-  --sidebar-foreground: oklch(0.98 0.01 350);
-  --sidebar-primary: oklch(0.60 0.28 305);
-  --sidebar-primary-foreground: oklch(0.98 0.01 305);
-  --sidebar-accent: oklch(0.25 0.03 350);
-  --sidebar-accent-foreground: oklch(0.98 0.01 350);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.50 0.25 305);
+  @variant dark {
+    color-scheme: dark;
+    --background: oklch(0.15 0.02 350);
+    --foreground: oklch(0.98 0.01 350);
+    --card: oklch(0.20 0.02 350);
+    --card-foreground: oklch(0.98 0.01 350);
+    --popover: oklch(0.20 0.02 350);
+    --popover-foreground: oklch(0.98 0.01 350);
+    --primary: oklch(0.57 0.28 305);
+    --primary-foreground: oklch(0.98 0.01 305);
+    --secondary: oklch(0.25 0.03 350);
+    --secondary-foreground: oklch(0.98 0.01 350);
+    --muted: oklch(0.25 0.03 350);
+    --muted-foreground: oklch(0.65 0.04 350);
+    --accent: oklch(0.25 0.03 350);
+    --accent-foreground: oklch(0.98 0.01 350);
+    --destructive: oklch(0.704 0.191 22.216);
+    --success: oklch(0.792 0.209 151.711);
+    --warning: oklch(0.828 0.189 84.429);
+    --info: oklch(0.707 0.165 254.624);
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: oklch(0.50 0.25 305);
+    --chart-1: oklch(0.50 0.25 305);
+    --chart-2: oklch(0.58 0.19 5);
+    --chart-3: oklch(0.60 0.18 30);
+    --chart-4: oklch(0.65 0.17 35);
+    --chart-5: oklch(0.63 0.19 30);
+    --sidebar: oklch(0.18 0.02 350);
+    --sidebar-foreground: oklch(0.98 0.01 350);
+    --sidebar-primary: oklch(0.57 0.28 305);
+    --sidebar-primary-foreground: oklch(0.98 0.01 305);
+    --sidebar-accent: oklch(0.25 0.03 350);
+    --sidebar-accent-foreground: oklch(0.98 0.01 350);
+    --sidebar-border: oklch(1 0 0 / 10%);
+    --sidebar-ring: oklch(0.50 0.25 305);
+  }
 }
 
 @theme inline {
@@ -94,6 +111,9 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -115,6 +135,11 @@
   --color-xinity-pink: #E0507A;
   --color-xinity-coral: #E8604A;
   --color-xinity-orange: #F07050;
+}
+
+/* An opaque tint for surfaces that float over other content, where `bg-warning/10` would let it show through. */
+@utility bg-tinted-* {
+  background-color: color-mix(in oklch, --value(--color-*) 10%, var(--card));
 }
 
 @layer base {

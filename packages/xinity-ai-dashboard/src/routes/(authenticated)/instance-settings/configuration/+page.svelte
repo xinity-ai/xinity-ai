@@ -230,7 +230,7 @@
               </div>
               <p class="text-sm text-muted-foreground">{setting.description}</p>
               {#if notDelegatedHere.has(setting.key)}
-                <p class="text-xs text-amber-600 dark:text-amber-400">
+                <p class="text-xs text-warning">
                   This dashboard was not started with <code class="font-mono">@dynamic</code> for this setting, so a
                   value set here is stored but ignored until it is.
                 </p>
@@ -338,7 +338,7 @@
           These are saved together, because neither is valid without the other.
         </Card.Description>
         {#if group.warning}
-          <p class="flex items-start gap-2 text-xs text-amber-600 dark:text-amber-400">
+          <p class="flex items-start gap-2 text-xs text-warning">
             <TriangleAlert class="mt-0.5 size-3.5 shrink-0" />
             <span>{group.warning}</span>
           </p>

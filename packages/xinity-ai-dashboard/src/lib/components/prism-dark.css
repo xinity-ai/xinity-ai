@@ -1,0 +1,58 @@
+@reference "../../app.css";
+
+/* Prism ships its themes as global stylesheets with light colors only. */
+pre[class*="language-"],
+code[class*="language-"] {
+  @variant dark {
+    color: #c9d1d9;
+    background: var(--muted);
+    text-shadow: none;
+
+    & .token.comment,
+    & .token.prolog,
+    & .token.doctype,
+    & .token.cdata {
+      color: #8b949e;
+    }
+    & .token.punctuation {
+      color: #c9d1d9;
+    }
+    & .token.property,
+    & .token.tag,
+    & .token.boolean,
+    & .token.number,
+    & .token.constant,
+    & .token.symbol,
+    & .token.deleted {
+      color: #79c0ff;
+    }
+    & .token.selector,
+    & .token.attr-name,
+    & .token.string,
+    & .token.char,
+    & .token.builtin,
+    & .token.inserted {
+      color: #a5d6ff;
+    }
+    & .token.operator,
+    & .token.entity,
+    & .token.url {
+      color: #ff7b72;
+      background: none;
+    }
+    & .token.atrule,
+    & .token.attr-value,
+    & .token.keyword {
+      color: #ff7b72;
+    }
+    & .token.function,
+    & .token.class-name {
+      color: #d2a8ff;
+    }
+    & .token.regex,
+    & .token.important,
+    & .token.variable {
+      color: #ffa657;
+    }
+  }
+}

@@ -8,8 +8,8 @@
     license.use === "open"
       ? "border-border text-muted-foreground"
       : license.use === "conditional"
-        ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-        : "border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300",
+        ? "border-warning/40 bg-warning/10 text-warning"
+        : "border-destructive/40 bg-destructive/10 text-destructive",
   );
 
   const label = $derived(license.use === "unknown" ? "License unknown" : license.name);

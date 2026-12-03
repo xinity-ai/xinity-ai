@@ -79,14 +79,14 @@
   </nav>
 
   <h1 class="mb-4 text-4xl font-bold">Code Examples</h1>
-  <p class="mb-8 text-lg text-gray-600">
+  <p class="mb-8 text-lg text-muted-foreground">
     Practical examples for common use cases
   </p>
 
   <div class="grid grid-cols-1 lg:grid-cols-4 gap-6">
     <!-- Sidebar with example selection -->
     <div class="lg:col-span-1">
-      <div class="bg-white rounded-lg shadow-md p-4 sticky top-4">
+      <div class="bg-card rounded-lg shadow-md p-4 sticky top-4">
         <h2 class="font-semibold mb-4 text-lg">Examples</h2>
         <nav class="space-y-2">
           {#each exampleOrder as slug}
@@ -94,7 +94,7 @@
               class="w-full text-left px-3 py-2 rounded transition {selectedExample ===
               slug
                 ? 'bg-xinity-purple/15 text-xinity-pink font-semibold'
-                : 'hover:bg-gray-100'}"
+                : 'hover:bg-muted'}"
               onclick={() => (selectedExample = slug)}
             >
               {exampleMeta[slug].title}
@@ -106,23 +106,23 @@
 
     <!-- Main content area -->
     <div class="lg:col-span-3">
-      <div class="bg-white rounded-lg shadow-md p-6">
+      <div class="bg-card rounded-lg shadow-md p-6">
         <h2 class="text-2xl font-bold mb-2">
           {exampleMeta[selectedExample].title}
         </h2>
-        <p class="text-gray-600 mb-6">
+        <p class="text-muted-foreground mb-6">
           {exampleMeta[selectedExample].description}
         </p>
 
         <!-- Language tabs -->
-        <div class="mb-4 border-b border-gray-200">
+        <div class="mb-4 border-b border-border">
           <ul class="flex flex-wrap -mb-px text-sm font-medium">
             <li class="mr-2">
               <button
                 class="inline-block p-4 border-b-2 rounded-t-lg {selectedLanguage ===
                 'python'
                   ? 'text-xinity-magenta border-xinity-magenta'
-                  : 'border-transparent hover:text-gray-600 hover:border-gray-300'}"
+                  : 'border-transparent hover:text-foreground hover:border-border'}"
                 onclick={() => (selectedLanguage = "python")}
               >
                 Python
@@ -133,7 +133,7 @@
                 class="inline-block p-4 border-b-2 rounded-t-lg {selectedLanguage ===
                 'javascript'
                   ? 'text-xinity-magenta border-xinity-magenta'
-                  : 'border-transparent hover:text-gray-600 hover:border-gray-300'}"
+                  : 'border-transparent hover:text-foreground hover:border-border'}"
                 onclick={() => (selectedLanguage = "javascript")}
               >
                 JavaScript
@@ -144,7 +144,7 @@
                 class="inline-block p-4 border-b-2 rounded-t-lg {selectedLanguage ===
                 'bash'
                   ? 'text-xinity-magenta border-xinity-magenta'
-                  : 'border-transparent hover:text-gray-600 hover:border-gray-300'}"
+                  : 'border-transparent hover:text-foreground hover:border-border'}"
                 onclick={() => (selectedLanguage = "bash")}
               >
                 cURL
@@ -168,7 +168,7 @@
         class="mt-6 p-6 bg-linear-to-r from-xinity-purple/10 to-xinity-coral/10 rounded-lg"
       >
         <h3 class="text-xl font-semibold mb-4">Tips & Best Practices</h3>
-        <ul class="space-y-2 text-gray-700">
+        <ul class="space-y-2 text-foreground">
           <li class="flex items-start gap-2">
             <span class="text-xinity-magenta font-bold">&#8226;</span>
             <span
@@ -196,7 +196,7 @@
           <li class="flex items-start gap-2">
             <span class="text-xinity-magenta font-bold">&#8226;</span>
             <span
-              >Set appropriate <code class="bg-white px-1 rounded"
+              >Set appropriate <code class="bg-card px-1 rounded"
                 >max_tokens</code
               > limits to control response length</span
             >
@@ -208,17 +208,17 @@
       <div class="mt-6 grid grid-cols-1 md:grid-cols-2 gap-4">
         <a
           href="/docs/quick-start/"
-          class="block p-4 bg-white rounded-lg shadow hover:shadow-md transition"
+          class="block p-4 bg-card rounded-lg shadow hover:shadow-md transition"
         >
           <h3 class="font-semibold text-xinity-purple mb-1">Quick Start Guide</h3>
-          <p class="text-sm text-gray-600">Get started in minutes</p>
+          <p class="text-sm text-muted-foreground">Get started in minutes</p>
         </a>
         <a
           href="/docs/api-reference/"
-          class="block p-4 bg-white rounded-lg shadow hover:shadow-md transition"
+          class="block p-4 bg-card rounded-lg shadow hover:shadow-md transition"
         >
           <h3 class="font-semibold text-xinity-purple mb-1">API Reference</h3>
-          <p class="text-sm text-gray-600">Complete endpoint documentation</p>
+          <p class="text-sm text-muted-foreground">Complete endpoint documentation</p>
         </a>
       </div>
     </div>

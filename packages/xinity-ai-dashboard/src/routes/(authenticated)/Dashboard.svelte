@@ -32,10 +32,10 @@
   {#await keyMetrics}
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 compact:gap-2 mb-6 compact:mb-3">
       {#each Array(4) as _}
-        <div class="bg-white rounded-lg shadow p-5 compact:p-3 animate-pulse">
-          <div class="h-4 bg-gray-200 rounded w-24 mb-2"></div>
-          <div class="h-8 bg-gray-200 rounded w-16 mb-2"></div>
-          <div class="h-3 bg-gray-100 rounded w-32 mt-2"></div>
+        <div class="bg-card rounded-lg shadow p-5 compact:p-3 animate-pulse">
+          <div class="h-4 bg-muted rounded w-24 mb-2"></div>
+          <div class="h-8 bg-muted rounded w-16 mb-2"></div>
+          <div class="h-3 bg-muted rounded w-32 mt-2"></div>
         </div>
       {/each}
     </div>
@@ -44,64 +44,64 @@
       ? Math.round((apiCallStats.loggedCalls / apiCallStats.totalCalls) * 100)
       : 0}
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 compact:gap-2 mb-6 compact:mb-3">
-      <div class="bg-white rounded-lg shadow p-5 compact:p-3">
-        <p class="text-sm text-gray-500 mb-1">Total API Calls</p>
+      <div class="bg-card rounded-lg shadow p-5 compact:p-3">
+        <p class="text-sm text-muted-foreground mb-1">Total API Calls</p>
         <p class="text-2xl font-bold">{apiCallStats.totalCalls}</p>
-        <p class="text-xs text-green-600 mt-2">
+        <p class="text-xs text-success mt-2">
           +{apiCallStats.todayCalls} today &middot; {loggedPercent}% logged
         </p>
       </div>
 
-      <div class="bg-white rounded-lg shadow p-5 compact:p-3">
-        <p class="text-sm text-gray-500 mb-1">Avg Tokens / Call</p>
+      <div class="bg-card rounded-lg shadow p-5 compact:p-3">
+        <p class="text-sm text-muted-foreground mb-1">Avg Tokens / Call</p>
         <div class="mt-1 space-y-1">
           <div>
-            <p class="text-xs text-gray-400 mb-0.5">Input</p>
+            <p class="text-xs text-muted-foreground mb-0.5">Input</p>
             <div class="flex items-baseline gap-3">
               <div>
                 <span class="text-xl font-bold">{formatTokenAvg(tokenStats.avgInput1h)}</span>
-                <span class="text-xs text-gray-400 ml-0.5">1h</span>
+                <span class="text-xs text-muted-foreground ml-0.5">1h</span>
               </div>
               <div>
-                <span class="text-base font-semibold text-gray-600">{formatTokenAvg(tokenStats.avgInput10m)}</span>
-                <span class="text-xs text-gray-400 ml-0.5">10m</span>
+                <span class="text-base font-semibold text-muted-foreground">{formatTokenAvg(tokenStats.avgInput10m)}</span>
+                <span class="text-xs text-muted-foreground ml-0.5">10m</span>
               </div>
               <div>
-                <span class="text-base font-semibold text-gray-600">{formatTokenAvg(tokenStats.avgInput1m)}</span>
-                <span class="text-xs text-gray-400 ml-0.5">1m</span>
+                <span class="text-base font-semibold text-muted-foreground">{formatTokenAvg(tokenStats.avgInput1m)}</span>
+                <span class="text-xs text-muted-foreground ml-0.5">1m</span>
               </div>
             </div>
           </div>
           <div>
-            <p class="text-xs text-gray-400 mb-0.5">Output</p>
+            <p class="text-xs text-muted-foreground mb-0.5">Output</p>
             <div class="flex items-baseline gap-3">
               <div>
                 <span class="text-xl font-bold">{formatTokenAvg(tokenStats.avgOutput1h)}</span>
-                <span class="text-xs text-gray-400 ml-0.5">1h</span>
+                <span class="text-xs text-muted-foreground ml-0.5">1h</span>
               </div>
               <div>
-                <span class="text-base font-semibold text-gray-600">{formatTokenAvg(tokenStats.avgOutput10m)}</span>
-                <span class="text-xs text-gray-400 ml-0.5">10m</span>
+                <span class="text-base font-semibold text-muted-foreground">{formatTokenAvg(tokenStats.avgOutput10m)}</span>
+                <span class="text-xs text-muted-foreground ml-0.5">10m</span>
               </div>
               <div>
-                <span class="text-base font-semibold text-gray-600">{formatTokenAvg(tokenStats.avgOutput1m)}</span>
-                <span class="text-xs text-gray-400 ml-0.5">1m</span>
+                <span class="text-base font-semibold text-muted-foreground">{formatTokenAvg(tokenStats.avgOutput1m)}</span>
+                <span class="text-xs text-muted-foreground ml-0.5">1m</span>
               </div>
             </div>
           </div>
         </div>
       </div>
 
-      <div class="bg-white rounded-lg shadow p-5 compact:p-3">
-        <p class="text-sm text-gray-500 mb-1">Approval Rate</p>
+      <div class="bg-card rounded-lg shadow p-5 compact:p-3">
+        <p class="text-sm text-muted-foreground mb-1">Approval Rate</p>
         <p class="text-2xl font-bold">{apiCallStats.approvalRate}%</p>
-        <p class="text-xs text-gray-400 mt-2">
+        <p class="text-xs text-muted-foreground mt-2">
           Avg response: {apiCallStats.avgResponseTime}s
         </p>
       </div>
 
-      <div class="bg-white rounded-lg shadow p-5 compact:p-3">
-        <p class="text-sm text-gray-500 mb-1">Training Datapoints</p>
+      <div class="bg-card rounded-lg shadow p-5 compact:p-3">
+        <p class="text-sm text-muted-foreground mb-1">Training Datapoints</p>
         <p class="text-2xl font-bold">{trainingData.datapoints}</p>
         <p class="text-xs text-xinity-magenta mt-2">
           {trainingData.edited}% edited, {trainingData.rated}% rated
@@ -114,12 +114,12 @@
   <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 compact:gap-3">
     <!-- Usage Trend Chart (col-span-2) -->
     {#await charts}
-      <div class="bg-white rounded-lg shadow p-5 compact:p-3 lg:col-span-2 animate-pulse">
-        <div class="h-5 bg-gray-200 rounded w-48 mb-4"></div>
-        <div class="h-80 bg-gray-100 rounded"></div>
+      <div class="bg-card rounded-lg shadow p-5 compact:p-3 lg:col-span-2 animate-pulse">
+        <div class="h-5 bg-muted rounded w-48 mb-4"></div>
+        <div class="h-80 bg-muted rounded"></div>
       </div>
     {:then { usageTrend }}
-      <div class="bg-white rounded-lg shadow p-5 compact:p-3 lg:col-span-2">
+      <div class="bg-card rounded-lg shadow p-5 compact:p-3 lg:col-span-2">
         <h2 class="text-lg font-medium mb-4 compact:mb-2">Usage Trend (30 days)</h2>
         <div class="h-80">
           <Chart
@@ -229,12 +229,12 @@
 
     <!-- Response Rating Chart -->
     {#await keyMetrics}
-      <div class="bg-white rounded-lg shadow p-5 compact:p-3 animate-pulse">
-        <div class="h-5 bg-gray-200 rounded w-36 mb-4"></div>
-        <div class="h-80 bg-gray-100 rounded"></div>
+      <div class="bg-card rounded-lg shadow p-5 compact:p-3 animate-pulse">
+        <div class="h-5 bg-muted rounded w-36 mb-4"></div>
+        <div class="h-80 bg-muted rounded"></div>
       </div>
     {:then { responseRatings }}
-      <div class="bg-white rounded-lg shadow p-5 compact:p-3">
+      <div class="bg-card rounded-lg shadow p-5 compact:p-3">
         <h2 class="text-lg font-medium mb-4 compact:mb-2">Response Ratings</h2>
         <div class="h-80">
           <Chart
@@ -282,12 +282,12 @@
 
     <!-- Application Usage Chart -->
     {#await charts}
-      <div class="bg-white rounded-lg shadow p-5 compact:p-3 animate-pulse">
-        <div class="h-5 bg-gray-200 rounded w-36 mb-4"></div>
-        <div class="h-80 bg-gray-100 rounded"></div>
+      <div class="bg-card rounded-lg shadow p-5 compact:p-3 animate-pulse">
+        <div class="h-5 bg-muted rounded w-36 mb-4"></div>
+        <div class="h-80 bg-muted rounded"></div>
       </div>
     {:then { topApplications }}
-      <div class="bg-white rounded-lg shadow p-5 compact:p-3">
+      <div class="bg-card rounded-lg shadow p-5 compact:p-3">
         <h2 class="text-lg font-medium mb-4 compact:mb-2">Application Usage</h2>
         <div class="h-80">
           <Chart
@@ -332,63 +332,63 @@
 
     <!-- Recent Activities -->
     {#await tables}
-      <div class="bg-white rounded-lg shadow p-5 compact:p-3 lg:col-span-2 animate-pulse">
-        <div class="h-5 bg-gray-200 rounded w-36 mb-4"></div>
+      <div class="bg-card rounded-lg shadow p-5 compact:p-3 lg:col-span-2 animate-pulse">
+        <div class="h-5 bg-muted rounded w-36 mb-4"></div>
         <div class="space-y-3">
           {#each Array(5) as _}
-            <div class="h-10 bg-gray-100 rounded"></div>
+            <div class="h-10 bg-muted rounded"></div>
           {/each}
         </div>
       </div>
-      <div class="bg-white rounded-lg shadow p-5 compact:p-3 animate-pulse">
-        <div class="h-5 bg-gray-200 rounded w-36 mb-4"></div>
+      <div class="bg-card rounded-lg shadow p-5 compact:p-3 animate-pulse">
+        <div class="h-5 bg-muted rounded w-36 mb-4"></div>
         <div class="space-y-3">
           {#each Array(3) as _}
-            <div class="h-14 bg-gray-100 rounded"></div>
+            <div class="h-14 bg-muted rounded"></div>
           {/each}
         </div>
       </div>
     {:then { recentActivities, recentModels }}
-      <div class="bg-white rounded-lg shadow p-5 compact:p-3 lg:col-span-2">
+      <div class="bg-card rounded-lg shadow p-5 compact:p-3 lg:col-span-2">
         <div class="flex justify-between items-center mb-4">
           <h2 class="text-lg font-medium">Recent Activities</h2>
           <a href="/data/" class="text-sm text-xinity-magenta hover:text-xinity-pink">View All</a>
         </div>
         <div class="overflow-x-auto">
-          <table class="min-w-full divide-y divide-gray-200">
-            <thead class="bg-gray-50">
+          <table class="min-w-full divide-y divide-border">
+            <thead class="bg-muted/50">
               <tr>
-                <th scope="col" class="px-6 py-3 compact:py-1.5 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Model</th>
-                <th scope="col" class="px-6 py-3 compact:py-1.5 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Input</th>
-                <th scope="col" class="px-6 py-3 compact:py-1.5 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Output</th>
-                <th scope="col" class="px-6 py-3 compact:py-1.5 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Duration</th>
-                <th scope="col" class="px-6 py-3 compact:py-1.5 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Time</th>
-                <th scope="col" class="px-6 py-3 compact:py-1.5 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">Logged</th>
+                <th scope="col" class="px-6 py-3 compact:py-1.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Model</th>
+                <th scope="col" class="px-6 py-3 compact:py-1.5 text-right text-xs font-medium text-muted-foreground uppercase tracking-wider">Input</th>
+                <th scope="col" class="px-6 py-3 compact:py-1.5 text-right text-xs font-medium text-muted-foreground uppercase tracking-wider">Output</th>
+                <th scope="col" class="px-6 py-3 compact:py-1.5 text-right text-xs font-medium text-muted-foreground uppercase tracking-wider">Duration</th>
+                <th scope="col" class="px-6 py-3 compact:py-1.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Time</th>
+                <th scope="col" class="px-6 py-3 compact:py-1.5 text-center text-xs font-medium text-muted-foreground uppercase tracking-wider">Logged</th>
               </tr>
             </thead>
-            <tbody class="bg-white divide-y divide-gray-200">
+            <tbody class="bg-card divide-y divide-border">
               {#each recentActivities as activity}
                 <tr>
                   <td class="px-6 py-4 compact:py-2 whitespace-nowrap">
-                    <div class="text-sm font-medium text-gray-900">{activity.model}</div>
+                    <div class="text-sm font-medium text-foreground">{activity.model}</div>
                   </td>
                   <td class="px-6 py-4 compact:py-2 whitespace-nowrap text-right">
-                    <div class="text-sm text-gray-500">{formatTokens(activity.inputTokens)} {usageUnit(activity)}</div>
+                    <div class="text-sm text-muted-foreground">{formatTokens(activity.inputTokens)} {usageUnit(activity)}</div>
                   </td>
                   <td class="px-6 py-4 compact:py-2 whitespace-nowrap text-right">
-                    <div class="text-sm text-gray-500">{formatTokens(activity.outputTokens)} {usageUnit(activity)}</div>
+                    <div class="text-sm text-muted-foreground">{formatTokens(activity.outputTokens)} {usageUnit(activity)}</div>
                   </td>
                   <td class="px-6 py-4 compact:py-2 whitespace-nowrap text-right">
-                    <div class="text-sm text-gray-500">{formatDurationMs(activity.duration)}</div>
+                    <div class="text-sm text-muted-foreground">{formatDurationMs(activity.duration)}</div>
                   </td>
                   <td class="px-6 py-4 compact:py-2 whitespace-nowrap">
-                    <div class="text-sm text-gray-500">{humanDate(activity.timestamp)}</div>
+                    <div class="text-sm text-muted-foreground">{humanDate(activity.timestamp)}</div>
                   </td>
                   <td class="px-6 py-4 compact:py-2 whitespace-nowrap text-center">
                     {#if activity.logged}
-                      <span class="inline-block h-2 w-2 rounded-full bg-green-500" title="Logged"></span>
+                      <span class="inline-block h-2 w-2 rounded-full bg-success" title="Logged"></span>
                     {:else}
-                      <span class="inline-block h-2 w-2 rounded-full bg-gray-300" title="Not logged"></span>
+                      <span class="inline-block h-2 w-2 rounded-full bg-muted-foreground/40" title="Not logged"></span>
                     {/if}
                   </td>
                 </tr>
@@ -398,20 +398,20 @@
         </div>
       </div>
 
-      <div class="bg-white rounded-lg shadow p-5 compact:p-3">
+      <div class="bg-card rounded-lg shadow p-5 compact:p-3">
         <div class="flex justify-between items-center mb-4">
           <h2 class="text-lg font-medium">Deployed Models</h2>
           <a href="/modelhub/" class="text-sm text-xinity-magenta hover:text-xinity-pink">View All</a>
         </div>
         <div class="space-y-3 compact:space-y-1">
           {#each recentModels as model}
-            <div class="flex items-center justify-between p-3 compact:p-2 border rounded-lg hover:bg-gray-50">
+            <div class="flex items-center justify-between p-3 compact:p-2 border rounded-lg hover:bg-muted/50">
               <div class="flex items-center">
                 <div class="ml-3">
-                  <p class="text-sm font-medium text-gray-900">{model.name}</p>
+                  <p class="text-sm font-medium text-foreground">{model.name}</p>
                   <div class="flex items-center mt-1">
-                    <span class="h-2 w-2 rounded-full mr-1.5 {model.status === "enabled" ? "bg-green-500" : "bg-gray-400"}"></span>
-                    <p class="text-xs text-gray-500 capitalize">{model.status}</p>
+                    <span class="h-2 w-2 rounded-full mr-1.5 {model.status === "enabled" ? "bg-success" : "bg-muted-foreground/60"}"></span>
+                    <p class="text-xs text-muted-foreground capitalize">{model.status}</p>
                   </div>
                 </div>
               </div>
@@ -422,7 +422,7 @@
         <div class="mt-4 text-center">
           <a
             href="/training/"
-            class="inline-flex items-center px-4 py-2 border border-xinity-purple text-sm font-medium rounded-md text-xinity-magenta bg-white hover:bg-xinity-magenta/10"
+            class="inline-flex items-center px-4 py-2 border border-xinity-purple text-sm font-medium rounded-md text-xinity-magenta bg-card hover:bg-xinity-magenta/10"
           >
             Train New Model
           </a>

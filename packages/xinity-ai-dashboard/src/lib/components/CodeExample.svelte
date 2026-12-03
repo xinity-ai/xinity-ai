@@ -6,6 +6,7 @@
   import "prismjs/components/prism-bash.min.js";
   import "prismjs/components/prism-json.min.js";
   import "prismjs/themes/prism.min.css";
+  import "./prism-dark.css";
   import CopyIcon from "$lib/components/icons/CopyIcon.svelte";
 
   const {
@@ -41,7 +42,7 @@
     </button>
   {/if}
   <pre
-    class="bg-[#f5f2f0] text-gray-100 p-4 rounded-lg overflow-x-auto text-sm"
+    class="p-4 rounded-lg overflow-x-auto text-sm"
     class:pr-14={withCopy}><code
       bind:this={codeEl}
       class="language-{language}">{code}</code
@@ -62,12 +63,12 @@
   }
 
   .copy-btn:hover {
-    background-color: rgba(0, 0, 0, 0.05);
+    background-color: color-mix(in oklch, var(--foreground) 5%, transparent);
   }
 
   .copy-btn :global(svg) {
     width: 16px;
     height: 16px;
-    fill: #6b7280;
+    fill: var(--muted-foreground);
   }
 </style>

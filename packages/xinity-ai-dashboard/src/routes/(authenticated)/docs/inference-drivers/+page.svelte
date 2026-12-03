@@ -25,20 +25,20 @@
   </nav>
 
   <h1 class="mb-4 text-4xl font-bold">Inference Drivers</h1>
-  <p class="mb-8 text-lg text-gray-600">
+  <p class="mb-8 text-lg text-muted-foreground">
     Choose the right backend driver for your model deployments
   </p>
 
   <!-- What Are Inference Drivers -->
-  <section class="mb-8 p-6 bg-white rounded-lg shadow-md">
+  <section class="mb-8 p-6 bg-card rounded-lg shadow-md">
     <h2 class="text-2xl font-semibold mb-4">What Are Inference Drivers?</h2>
-    <p class="text-gray-600 mb-4">
+    <p class="text-muted-foreground mb-4">
       When you deploy a model through Xinity, the system needs a backend engine to load
       the model into memory and serve inference requests. This engine is called the
       <strong>inference driver</strong>. As a user, you interact exclusively with the
       Xinity API gateway, the driver runs behind the scenes on your inference nodes.
     </p>
-    <p class="text-gray-600">
+    <p class="text-muted-foreground">
       Xinity supports two inference drivers: <strong>vLLM</strong> and <strong>Ollama</strong>.
       Both are deployed and managed automatically by the system. The deployment experience is the
       same regardless of which driver you choose, the difference lies in how the model
@@ -47,15 +47,15 @@
   </section>
 
   <!-- vLLM -->
-  <section class="mb-8 p-6 bg-white rounded-lg shadow-md">
+  <section class="mb-8 p-6 bg-card rounded-lg shadow-md">
     <h2 class="text-2xl font-semibold mb-4">vLLM</h2>
-    <p class="text-gray-600 mb-4">
+    <p class="text-muted-foreground mb-4">
       vLLM is a high-performance inference engine optimized for throughput and efficient GPU
       memory management. It is the recommended driver for production workloads.
     </p>
 
-    <h3 class="text-lg font-semibold mb-3 text-green-700">Advantages</h3>
-    <ul class="list-disc pl-6 space-y-2 text-gray-600 mb-6">
+    <h3 class="text-lg font-semibold mb-3 text-success">Advantages</h3>
+    <ul class="list-disc pl-6 space-y-2 text-muted-foreground mb-6">
       <li>
         <strong>Significantly faster inference</strong>, Optimized request processing
         delivers noticeably lower latency per request.
@@ -77,8 +77,8 @@
       </li>
     </ul>
 
-    <h3 class="text-lg font-semibold mb-3 text-red-700">Trade-offs</h3>
-    <ul class="list-disc pl-6 space-y-2 text-gray-600">
+    <h3 class="text-lg font-semibold mb-3 text-destructive">Trade-offs</h3>
+    <ul class="list-disc pl-6 space-y-2 text-muted-foreground">
       <li>
         <strong>Longer startup time</strong>, Model loading takes longer due to
         the more complex initialization process. Expect minutes rather than seconds
@@ -96,15 +96,15 @@
   </section>
 
   <!-- Ollama -->
-  <section class="mb-8 p-6 bg-white rounded-lg shadow-md">
+  <section class="mb-8 p-6 bg-card rounded-lg shadow-md">
     <h2 class="text-2xl font-semibold mb-4">Ollama</h2>
-    <p class="text-gray-600 mb-4">
+    <p class="text-muted-foreground mb-4">
       Ollama is a lightweight model runner that trades raw performance for flexibility
       and lower resource consumption during idle periods.
     </p>
 
-    <h3 class="text-lg font-semibold mb-3 text-green-700">Advantages</h3>
-    <ul class="list-disc pl-6 space-y-2 text-gray-600 mb-6">
+    <h3 class="text-lg font-semibold mb-3 text-success">Advantages</h3>
+    <ul class="list-disc pl-6 space-y-2 text-muted-foreground mb-6">
       <li>
         <strong>Frees memory when idle</strong>, Does not permanently occupy machine memory.
         Resources are released when the model is not actively processing requests.
@@ -119,8 +119,8 @@
       </li>
     </ul>
 
-    <h3 class="text-lg font-semibold mb-3 text-red-700">Trade-offs</h3>
-    <ul class="list-disc pl-6 space-y-2 text-gray-600">
+    <h3 class="text-lg font-semibold mb-3 text-destructive">Trade-offs</h3>
+    <ul class="list-disc pl-6 space-y-2 text-muted-foreground">
       <li>
         <strong>Slower inference</strong>, Request processing is noticeably slower
         compared to vLLM, especially under load.
@@ -140,49 +140,49 @@
   </section>
 
   <!-- Comparison Table -->
-  <section class="mb-8 p-6 bg-white rounded-lg shadow-md">
+  <section class="mb-8 p-6 bg-card rounded-lg shadow-md">
     <h2 class="text-2xl font-semibold mb-4">Comparison</h2>
     <div class="overflow-x-auto">
       <table class="w-full text-left">
         <thead>
-          <tr class="border-b-2 border-gray-200">
-            <th class="py-3 pr-4 font-semibold text-gray-700"></th>
-            <th class="py-3 pr-4 font-semibold text-gray-700">vLLM</th>
-            <th class="py-3 font-semibold text-gray-700">Ollama</th>
+          <tr class="border-b-2 border-border">
+            <th class="py-3 pr-4 font-semibold text-foreground"></th>
+            <th class="py-3 pr-4 font-semibold text-foreground">vLLM</th>
+            <th class="py-3 font-semibold text-foreground">Ollama</th>
           </tr>
         </thead>
-        <tbody class="text-gray-600">
-          <tr class="border-b border-gray-100">
+        <tbody class="text-muted-foreground">
+          <tr class="border-b border-border">
             <td class="py-3 pr-4 font-medium">Inference speed</td>
             <td class="py-3 pr-4">Fast</td>
             <td class="py-3">Slower</td>
           </tr>
-          <tr class="border-b border-gray-100">
+          <tr class="border-b border-border">
             <td class="py-3 pr-4 font-medium">Concurrency</td>
             <td class="py-3 pr-4">Excellent</td>
             <td class="py-3">Limited</td>
           </tr>
-          <tr class="border-b border-gray-100">
+          <tr class="border-b border-border">
             <td class="py-3 pr-4 font-medium">Stability under load</td>
             <td class="py-3 pr-4">High</td>
             <td class="py-3">Moderate</td>
           </tr>
-          <tr class="border-b border-gray-100">
+          <tr class="border-b border-border">
             <td class="py-3 pr-4 font-medium">Startup time</td>
             <td class="py-3 pr-4">Minutes</td>
             <td class="py-3">Seconds</td>
           </tr>
-          <tr class="border-b border-gray-100">
+          <tr class="border-b border-border">
             <td class="py-3 pr-4 font-medium">Memory when idle</td>
             <td class="py-3 pr-4">Occupied permanently</td>
             <td class="py-3">Released</td>
           </tr>
-          <tr class="border-b border-gray-100">
+          <tr class="border-b border-border">
             <td class="py-3 pr-4 font-medium">Energy usage</td>
             <td class="py-3 pr-4">Slightly higher</td>
             <td class="py-3">Lower</td>
           </tr>
-          <tr class="border-b border-gray-100">
+          <tr class="border-b border-border">
             <td class="py-3 pr-4 font-medium">Multi-GPU</td>
             <td class="py-3 pr-4">Yes (tensor parallelism)</td>
             <td class="py-3">No</td>
@@ -198,13 +198,13 @@
   </section>
 
   <!-- How the Driver Is Chosen -->
-  <section class="mb-8 p-6 bg-white rounded-lg shadow-md">
+  <section class="mb-8 p-6 bg-card rounded-lg shadow-md">
     <h2 class="text-2xl font-semibold mb-4">How the Driver Is Chosen</h2>
-    <p class="text-gray-600 mb-4">
+    <p class="text-muted-foreground mb-4">
       The driver is part of the catalog entry, not a deployment setting. A model offered on
       both drivers appears as two entries, and picking one picks the driver with it:
     </p>
-    <ol class="list-decimal pl-6 space-y-2 text-gray-600 mb-4">
+    <ol class="list-decimal pl-6 space-y-2 text-muted-foreground mb-4">
       <li>
         Entry names carry the driver, for example <code>gemma-4-27b-vllm</code> and
         <code>gemma-4-27b-ollama</code>.
@@ -218,7 +218,7 @@
         matching GPU platform, with enough free capacity.
       </li>
     </ol>
-    <div class="p-4 bg-xinity-purple/10 border-l-4 border-xinity-purple text-gray-700">
+    <div class="p-4 bg-xinity-purple/10 border-l-4 border-xinity-purple text-foreground">
       <strong>Tip:</strong> To move a deployment from one driver to the other, edit it and select
       the entry for the driver you want. The public model name your applications call stays the
       same, so no client change is needed.
@@ -231,17 +231,17 @@
     <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
       <a
         href="/docs/quick-start/"
-        class="group block p-4 bg-white border rounded-lg shadow-sm hover:shadow-md transition"
+        class="group block p-4 bg-card border rounded-lg shadow-sm hover:shadow-md transition"
       >
         <h3 class="font-semibold group-hover:text-xinity-purple transition-colors">Quick Start Guide</h3>
-        <p class="text-sm text-gray-600">Deploy a model and make your first request.</p>
+        <p class="text-sm text-muted-foreground">Deploy a model and make your first request.</p>
       </a>
       <a
         href="/docs/api-reference/"
-        class="group block p-4 bg-white border rounded-lg shadow-sm hover:shadow-md transition"
+        class="group block p-4 bg-card border rounded-lg shadow-sm hover:shadow-md transition"
       >
         <h3 class="font-semibold group-hover:text-xinity-purple transition-colors">API Reference</h3>
-        <p class="text-sm text-gray-600">Complete reference for all endpoints and parameters.</p>
+        <p class="text-sm text-muted-foreground">Complete reference for all endpoints and parameters.</p>
       </a>
     </div>
   </section>

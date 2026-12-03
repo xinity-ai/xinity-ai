@@ -11,56 +11,56 @@
   <title>Database Migration Required</title>
 </svelte:head>
 
-<div class="flex items-center justify-center min-h-screen px-4 bg-gray-100">
-  <div class="w-full max-w-lg p-8 space-y-6 bg-white shadow-lg rounded-2xl">
+<div class="flex items-center justify-center min-h-screen px-4 bg-muted">
+  <div class="w-full max-w-lg p-8 space-y-6 bg-card shadow-lg rounded-2xl">
     <div class="flex flex-col items-center gap-3 text-center">
-      <div class="flex items-center justify-center w-14 h-14 rounded-full bg-amber-100">
-        <TriangleAlert class="w-7 h-7 text-amber-600" />
+      <div class="flex items-center justify-center w-14 h-14 rounded-full bg-warning/15">
+        <TriangleAlert class="w-7 h-7 text-warning" />
       </div>
-      <h1 class="text-xl font-bold text-gray-800">Database Migration Required</h1>
-      <p class="text-gray-600">
+      <h1 class="text-xl font-bold text-foreground">Database Migration Required</h1>
+      <p class="text-muted-foreground">
         The dashboard detected that the database schema is not up to date.
         This usually indicates a misconfiguration or that migrations were not applied after an update.
       </p>
     </div>
 
-    <div class="p-4 rounded-lg bg-gray-50 border border-gray-200 space-y-2">
-      <div class="flex items-center gap-2 text-sm font-medium text-gray-700">
+    <div class="p-4 rounded-lg bg-muted/50 border border-border space-y-2">
+      <div class="flex items-center gap-2 text-sm font-medium text-foreground">
         <Database class="w-4 h-4" />
         <span>Migration Status</span>
       </div>
       {#if state.status === "pending"}
-        <p class="text-sm text-gray-600">
-          <span class="font-semibold text-amber-700">{state.applied}</span> of
+        <p class="text-sm text-muted-foreground">
+          <span class="font-semibold text-warning">{state.applied}</span> of
           <span class="font-semibold">{state.expected}</span> migrations applied,
-          <span class="font-semibold text-red-600">{state.expected - state.applied}</span> pending.
+          <span class="font-semibold text-destructive">{state.expected - state.applied}</span> pending.
         </p>
       {:else if state.status === "no_table"}
-        <p class="text-sm text-gray-600">
+        <p class="text-sm text-muted-foreground">
           The migrations table was not found. The database has not been initialized.
         </p>
       {:else if state.status === "error"}
-        <p class="text-sm text-gray-600">
+        <p class="text-sm text-muted-foreground">
           Could not verify migration state:
         </p>
-        <pre class="text-xs text-red-700 bg-red-50 p-2 rounded overflow-x-auto">{state.message}</pre>
+        <pre class="text-xs text-destructive bg-destructive/10 p-2 rounded overflow-x-auto">{state.message}</pre>
       {/if}
     </div>
 
     <div class="space-y-3">
-      <h2 class="text-sm font-semibold text-gray-700">How to fix this</h2>
-      <ol class="text-sm text-gray-600 list-decimal list-inside space-y-1.5">
+      <h2 class="text-sm font-semibold text-foreground">How to fix this</h2>
+      <ol class="text-sm text-muted-foreground list-decimal list-inside space-y-1.5">
         <li>
           Apply pending migrations:
-          <code class="px-1.5 py-0.5 rounded bg-gray-100 text-gray-800 text-xs">xinity up db</code>
+          <code class="px-1.5 py-0.5 rounded bg-muted text-foreground text-xs">xinity up db</code>
           or manually with
-          <code class="px-1.5 py-0.5 rounded bg-gray-100 text-gray-800 text-xs">cd packages/common-db && bun run migrate</code>
+          <code class="px-1.5 py-0.5 rounded bg-muted text-foreground text-xs">cd packages/common-db && bun run migrate</code>
         </li>
         <li>Wait a moment. The dashboard checks again every few seconds and restarts on its own once the migrations are applied.</li>
       </ol>
     </div>
 
-    <p class="text-xs text-gray-400 text-center">
+    <p class="text-xs text-muted-foreground text-center">
       If this page stays, reload it in a minute. The dashboard restarts periodically to check again.
     </p>
   </div>

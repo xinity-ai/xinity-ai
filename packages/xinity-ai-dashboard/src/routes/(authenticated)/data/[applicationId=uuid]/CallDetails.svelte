@@ -928,7 +928,7 @@
                   </div>
                   <button
                     type="button"
-                    class="msg-exclude-btn absolute top-2 right-2 p-1 rounded cursor-pointer hover:bg-muted/50 transition-colors disabled:pointer-events-none {isExcluded ? 'text-red-500' : 'text-muted-foreground hover:text-foreground'}"
+                    class="msg-exclude-btn absolute top-2 right-2 p-1 rounded cursor-pointer hover:bg-muted/50 transition-colors disabled:pointer-events-none {isExcluded ? 'text-destructive' : 'text-muted-foreground hover:text-foreground'}"
                     title={isExcluded ? "Include in training" : "Exclude from training"}
                     disabled={!canLabel}
                     onclick={() => toggleMessageExclusion(idx)}
@@ -1026,7 +1026,7 @@
                   <Pencil class="w-3.5 h-3.5" />
                   Edit
                   {#if isModifiedFromOriginal}
-                    <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                    <span class="w-1.5 h-1.5 rounded-full bg-warning"></span>
                   {/if}
                 </button>
               {/if}
@@ -1042,7 +1042,7 @@
                 Edit Response
               </Button>
             {:else if responseTab === "edit"}
-              <span class="text-xs {isModifiedFromOriginal ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'}">
+              <span class="text-xs {isModifiedFromOriginal ? 'text-warning' : 'text-muted-foreground'}">
                 {isModifiedFromOriginal ? "Edited from original" : "Original text"}
               </span>
             {/if}

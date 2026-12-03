@@ -240,7 +240,7 @@
                       <Badge variant="outline">Active</Badge>
                     {/if}
                     {#if user.emailVerified}
-                      <Badge variant="outline" class="text-green-600 border-green-600/30">Verified</Badge>
+                      <Badge variant="outline" class="text-success border-success/30">Verified</Badge>
                     {:else}
                       <Badge variant="secondary">Unverified</Badge>
                     {/if}

@@ -10,12 +10,12 @@ import {version} from "../../../../../package.json";
 import { semver } from "bun";
 import { timeCache } from "$lib/util";
 import type { RoleName } from "$lib/roles";
-import { sql, userT, aiNodeT, nodeIsLive, defaultDisplaySettings, type DisplaySettings } from "common-db";
+import { sql, userT, aiNodeT, nodeIsLive, defaultDisplaySettings, resolveDisplaySettings, type DisplaySettings } from "common-db";
 import { getLicenseSummary, hasFeature } from "$lib/server/license";
 
 const log = rootLogger.child({name: "+layout.root"})
 
-export const load: LayoutServerLoad = async ({ request, url, cookies }) => {
+export const load: LayoutServerLoad = async ({ request, url, cookies, locals }) => {
   const session = await auth.api.getSession({ headers: request.headers });
   if (!session) redirectToLogin(url);
 
@@ -35,6 +35,7 @@ export const load: LayoutServerLoad = async ({ request, url, cookies }) => {
     fetchTotalAvailableVramGb(),
   ]);
   const { displaySettings } = userSettings;
+  locals.theme = displaySettings.theme;
   const mustChangePassword = userSettings.temporaryPassword && config.auth.internalSigninEnabled();
 
   if (mustChangePassword && !url.pathname.startsWith("/settings/auth")) {
@@ -148,7 +149,7 @@ async function fetchUserSettings(userId: string): Promise<{ displaySettings: Dis
       .where(sql`${userT.id} = ${userId}`)
       .limit(1);
     return {
-      displaySettings: row?.displaySettings ?? defaultDisplaySettings,
+      displaySettings: resolveDisplaySettings(row?.displaySettings),
       temporaryPassword: row?.temporaryPassword ?? false,
     };
   } catch (err) {
