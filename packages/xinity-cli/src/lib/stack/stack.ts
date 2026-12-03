@@ -245,7 +245,7 @@ export function loadStack(name: string): StackDefinition | null {
       log.message(`  ${dim("•")} ${field}: ${issue.message}`);
     }
     log.message("");
-    log.message(`  Fix the file manually, or remove and re-create it:`)
+    log.message(`  Fix the file manually, or remove and re-create it:`);
     log.message(`  ${dim("xinity stack rm <name> && xinity stack init <name>")}`);
     return null;
   }

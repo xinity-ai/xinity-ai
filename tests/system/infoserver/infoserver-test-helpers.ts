@@ -65,7 +65,7 @@ export async function stopInfoServer(): Promise<void> {
   }
   const exited = infoProcess.exited;
   infoProcess.kill();
-  const timeout = Bun.sleep(2000) 
+  const timeout = Bun.sleep(2000);
   await Promise.race([exited.then(() => undefined), timeout]);
   const didExit = await Promise.race([exited.then(() => true), Promise.resolve(false)]);
   if (!didExit) {

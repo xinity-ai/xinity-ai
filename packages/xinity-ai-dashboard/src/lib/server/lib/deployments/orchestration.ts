@@ -17,7 +17,7 @@ import type { ModelRequirementTable } from "./requirements";
 import type { ShortfallReason } from "./shortfall-reasons";
 import type { Capacity, DeploymentStrategy } from "./strategy";
 
-const log = rootLogger.child({ name: "orchestration.mod" })
+const log = rootLogger.child({ name: "orchestration.mod" });
 
 export async function assembleModelRequirementTable(): Promise<ModelRequirementTable> {
   const tables = await byType(await enabledDeployments(), (type, entries) => type.requirements(entries));
