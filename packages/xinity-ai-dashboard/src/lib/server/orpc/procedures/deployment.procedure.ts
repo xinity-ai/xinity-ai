@@ -556,7 +556,7 @@ export const createDeployment = rootOs
       return deployment;
     } catch (err) {
       rlog.error(err);
-      throw errors.CONFLICT({ message: "Another deployment in this organization already uses this public name" })
+      throw errors.CONFLICT({ message: "Another deployment in this organization already uses this public name" });
     }
   });
 

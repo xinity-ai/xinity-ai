@@ -36,7 +36,7 @@ const getModelInfo = jest.fn<typeof getModelInfoT>(async () => modelFound({
   requestParams: {},
   maxContextLength: 131072,
   release: () => {},
-}))
+}));
 mock.module("../model-data", () => ({
   getModelInfo,
 }));
@@ -131,7 +131,7 @@ afterEach(() => {
   lastUpstreamBody = null;
   nextUpstreamResponse = null;
   nextUpstreamHandler = null;
-})
+});
 
 afterAll(() => {
   server.stop();

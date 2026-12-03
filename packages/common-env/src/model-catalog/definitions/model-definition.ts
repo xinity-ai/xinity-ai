@@ -402,7 +402,7 @@ export const LegacyModelFileSchema = z.object({
     z.string().describe("Public model specifier. The unique public identity of this model"),
     LegacyModelSchema,
   ),
-})
+});
 
 export function createLegacyModelJsonSchema(){
   return LegacyModelFileSchema.toJSONSchema({

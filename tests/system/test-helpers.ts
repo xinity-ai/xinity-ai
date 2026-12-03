@@ -70,7 +70,7 @@ export async function waitForHttp(url: string, options?: { timeoutMs?: number; i
     } catch (error) {
       lastError = error;
     }
-    await Bun.sleep(intervalMs)
+    await Bun.sleep(intervalMs);
   }
 
   throw new Error(`Timed out waiting for ${url}. Last error: ${String(lastError)}`);
