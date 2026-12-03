@@ -5,6 +5,7 @@ pre[class*="language-"],
 code[class*="language-"] {
   @variant dark {
     color: #c9d1d9;
+    background: var(--muted);
     text-shadow: none;
 
     & .token.comment,

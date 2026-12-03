@@ -42,7 +42,7 @@
     </button>
   {/if}
   <pre
-    class="bg-[#f5f2f0] dark:bg-muted p-4 rounded-lg overflow-x-auto text-sm"
+    class="p-4 rounded-lg overflow-x-auto text-sm"
     class:pr-14={withCopy}><code
       bind:this={codeEl}
       class="language-{language}">{code}</code

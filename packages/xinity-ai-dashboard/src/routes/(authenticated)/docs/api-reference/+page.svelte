@@ -89,20 +89,20 @@
   </nav>
 
   <h1 class="mb-4 text-4xl font-bold">API Reference</h1>
-  <p class="mb-8 text-lg text-gray-600">
+  <p class="mb-8 text-lg text-muted-foreground">
     Complete reference for all available API endpoints
   </p>
 
   <!-- Base URL -->
-  <section class="mb-8 p-6 bg-white rounded-lg shadow-md">
+  <section class="mb-8 p-6 bg-card rounded-lg shadow-md">
     <h2 class="text-2xl font-semibold mb-4">Base URL</h2>
     <CodeExample code={apiBase} language="bash" withCopy />
   </section>
 
   <!-- Authentication -->
-  <section class="mb-8 p-6 bg-white rounded-lg shadow-md">
+  <section class="mb-8 p-6 bg-card rounded-lg shadow-md">
     <h2 class="text-2xl font-semibold mb-4">Authentication</h2>
-    <p class="text-gray-600 mb-4">
+    <p class="text-muted-foreground mb-4">
       All API requests require authentication using an API key. Include your API
       key in the request headers:
     </p>
@@ -116,23 +116,23 @@
   </section>
 
   <!-- Custom Headers -->
-  <section class="mb-8 p-6 bg-white rounded-lg shadow-md">
+  <section class="mb-8 p-6 bg-card rounded-lg shadow-md">
     <h2 class="text-2xl font-semibold mb-4">Custom Headers</h2>
 
     <div class="overflow-x-auto">
-      <table class="w-full border-collapse border border-gray-300 mb-4">
-        <thead class="bg-gray-50">
+      <table class="w-full border-collapse border border-border mb-4">
+        <thead class="bg-muted/50">
           <tr>
-            <th class="border border-gray-300 px-4 py-2 text-left">Header</th>
-            <th class="border border-gray-300 px-4 py-2 text-left">Required</th>
-            <th class="border border-gray-300 px-4 py-2 text-left">Description</th>
+            <th class="border border-border px-4 py-2 text-left">Header</th>
+            <th class="border border-border px-4 py-2 text-left">Required</th>
+            <th class="border border-border px-4 py-2 text-left">Description</th>
           </tr>
         </thead>
         <tbody>
           <tr>
-            <td class="border border-gray-300 px-4 py-2 font-mono text-sm">X-Application</td>
-            <td class="border border-gray-300 px-4 py-2">No</td>
-            <td class="border border-gray-300 px-4 py-2">
+            <td class="border border-border px-4 py-2 font-mono text-sm">X-Application</td>
+            <td class="border border-border px-4 py-2">No</td>
+            <td class="border border-border px-4 py-2">
               Routes the request to a named application for data organization. The value must match the name of an existing application in your organization.
             </td>
           </tr>
@@ -142,100 +142,100 @@
   </section>
 
   <!-- Chat Completions Endpoint -->
-  <section class="mb-8 p-6 bg-white rounded-lg shadow-md">
+  <section class="mb-8 p-6 bg-card rounded-lg shadow-md">
     <div class="flex items-center gap-2 mb-4">
       <span
-        class="px-3 py-1 bg-green-100 text-green-800 rounded font-mono text-sm font-semibold"
+        class="px-3 py-1 bg-success/15 text-success rounded font-mono text-sm font-semibold"
         >POST</span
       >
       <h2 class="text-2xl font-semibold">/v1/chat/completions</h2>
     </div>
-    <p class="text-gray-600 mb-4">
+    <p class="text-muted-foreground mb-4">
       Create a chat completion using your fine-tuned model. This endpoint is compatible with the OpenAI Chat Completions API. See the <a href="https://platform.openai.com/docs/api-reference/chat/create" class="text-xinity-magenta hover:underline" target="_blank" rel="noopener">OpenAI API reference</a> for the full list of supported parameters.
     </p>
 
     <h3 class="text-lg font-semibold mb-3">Request Body</h3>
     <div class="overflow-x-auto">
-      <table class="w-full border-collapse border border-gray-300 mb-4">
-        <thead class="bg-gray-50">
+      <table class="w-full border-collapse border border-border mb-4">
+        <thead class="bg-muted/50">
           <tr>
-            <th class="border border-gray-300 px-4 py-2 text-left">Parameter</th
+            <th class="border border-border px-4 py-2 text-left">Parameter</th
             >
-            <th class="border border-gray-300 px-4 py-2 text-left">Type</th>
-            <th class="border border-gray-300 px-4 py-2 text-left">Required</th>
-            <th class="border border-gray-300 px-4 py-2 text-left"
+            <th class="border border-border px-4 py-2 text-left">Type</th>
+            <th class="border border-border px-4 py-2 text-left">Required</th>
+            <th class="border border-border px-4 py-2 text-left"
               >Description</th
             >
           </tr>
         </thead>
         <tbody>
           <tr>
-            <td class="border border-gray-300 px-4 py-2 font-mono text-sm"
+            <td class="border border-border px-4 py-2 font-mono text-sm"
               >model</td
             >
-            <td class="border border-gray-300 px-4 py-2">string</td>
-            <td class="border border-gray-300 px-4 py-2">Yes</td>
-            <td class="border border-gray-300 px-4 py-2"
+            <td class="border border-border px-4 py-2">string</td>
+            <td class="border border-border px-4 py-2">Yes</td>
+            <td class="border border-border px-4 py-2"
               >Model identifier (e.g., "{"<"}your-model{">"}")</td
             >
           </tr>
-          <tr class="bg-gray-50">
-            <td class="border border-gray-300 px-4 py-2 font-mono text-sm"
+          <tr class="bg-muted/50">
+            <td class="border border-border px-4 py-2 font-mono text-sm"
               >messages</td
             >
-            <td class="border border-gray-300 px-4 py-2">array</td>
-            <td class="border border-gray-300 px-4 py-2">Yes</td>
-            <td class="border border-gray-300 px-4 py-2"
+            <td class="border border-border px-4 py-2">array</td>
+            <td class="border border-border px-4 py-2">Yes</td>
+            <td class="border border-border px-4 py-2"
               >Array of message objects with role and content</td
             >
           </tr>
           <tr>
-            <td class="border border-gray-300 px-4 py-2 font-mono text-sm"
+            <td class="border border-border px-4 py-2 font-mono text-sm"
               >temperature</td
             >
-            <td class="border border-gray-300 px-4 py-2">number</td>
-            <td class="border border-gray-300 px-4 py-2">No</td>
-            <td class="border border-gray-300 px-4 py-2"
+            <td class="border border-border px-4 py-2">number</td>
+            <td class="border border-border px-4 py-2">No</td>
+            <td class="border border-border px-4 py-2"
               >Sampling temperature (0.0 - 2.0), forwarded to the backend as-is</td
             >
           </tr>
-          <tr class="bg-gray-50">
-            <td class="border border-gray-300 px-4 py-2 font-mono text-sm"
+          <tr class="bg-muted/50">
+            <td class="border border-border px-4 py-2 font-mono text-sm"
               >max_tokens</td
             >
-            <td class="border border-gray-300 px-4 py-2">integer</td>
-            <td class="border border-gray-300 px-4 py-2">No</td>
-            <td class="border border-gray-300 px-4 py-2"
+            <td class="border border-border px-4 py-2">integer</td>
+            <td class="border border-border px-4 py-2">No</td>
+            <td class="border border-border px-4 py-2"
               >Maximum tokens to generate, useful for keeping responses bounded</td
             >
           </tr>
           <tr>
-            <td class="border border-gray-300 px-4 py-2 font-mono text-sm"
+            <td class="border border-border px-4 py-2 font-mono text-sm"
               >top_p</td
             >
-            <td class="border border-gray-300 px-4 py-2">number</td>
-            <td class="border border-gray-300 px-4 py-2">No</td>
-            <td class="border border-gray-300 px-4 py-2"
+            <td class="border border-border px-4 py-2">number</td>
+            <td class="border border-border px-4 py-2">No</td>
+            <td class="border border-border px-4 py-2"
               >Nucleus sampling parameter (0.0 - 1.0), forwarded to the backend as-is</td
             >
           </tr>
-          <tr class="bg-gray-50">
-            <td class="border border-gray-300 px-4 py-2 font-mono text-sm"
+          <tr class="bg-muted/50">
+            <td class="border border-border px-4 py-2 font-mono text-sm"
               >stream</td
             >
-            <td class="border border-gray-300 px-4 py-2">boolean</td>
-            <td class="border border-gray-300 px-4 py-2">No</td>
-            <td class="border border-gray-300 px-4 py-2"
+            <td class="border border-border px-4 py-2">boolean</td>
+            <td class="border border-border px-4 py-2">No</td>
+            <td class="border border-border px-4 py-2"
               >Enable streaming responses</td
             >
           </tr>
           <tr>
-            <td class="border border-gray-300 px-4 py-2 font-mono text-sm"
+            <td class="border border-border px-4 py-2 font-mono text-sm"
               >metadata</td
             >
-            <td class="border border-gray-300 px-4 py-2">object</td>
-            <td class="border border-gray-300 px-4 py-2">No</td>
-            <td class="border border-gray-300 px-4 py-2"
+            <td class="border border-border px-4 py-2">object</td>
+            <td class="border border-border px-4 py-2">No</td>
+            <td class="border border-border px-4 py-2"
               >Arbitrary key-value pairs for tagging and filtering calls in the dashboard</td
             >
           </tr>
@@ -244,7 +244,7 @@
     </div>
 
     <h3 class="text-lg font-semibold mb-3">Example Request</h3>
-    <p class="text-gray-600 mb-3">
+    <p class="text-muted-foreground mb-3">
       <code class="text-sm">temperature</code> is included to show that standard OpenAI sampling
       parameters are passed straight through to your model, and <code class="text-sm"
         >max_tokens</code
@@ -257,7 +257,7 @@
   </section>
 
   <!-- Models Endpoint -->
-  <section class="mb-8 p-6 bg-white rounded-lg shadow-md">
+  <section class="mb-8 p-6 bg-card rounded-lg shadow-md">
     <div class="flex items-center gap-2 mb-4">
       <span
         class="px-3 py-1 bg-xinity-purple/15 text-xinity-pink rounded font-mono text-sm font-semibold"
@@ -265,7 +265,7 @@
       >
       <h2 class="text-2xl font-semibold">/v1/models</h2>
     </div>
-    <p class="text-gray-600 mb-4">
+    <p class="text-muted-foreground mb-4">
       List all available models for your account.
     </p>
 
@@ -274,59 +274,59 @@
   </section>
 
   <!-- Rerank Endpoint -->
-  <section class="mb-8 p-6 bg-white rounded-lg shadow-md">
+  <section class="mb-8 p-6 bg-card rounded-lg shadow-md">
     <div class="flex items-center gap-2 mb-4">
       <span
-        class="px-3 py-1 bg-green-100 text-green-800 rounded font-mono text-sm font-semibold"
+        class="px-3 py-1 bg-success/15 text-success rounded font-mono text-sm font-semibold"
         >POST</span
       >
       <h2 class="text-2xl font-semibold">/v1/rerank</h2>
     </div>
-    <p class="text-gray-600 mb-4">
+    <p class="text-muted-foreground mb-4">
       Rerank a list of documents by relevance to a query. This endpoint follows the Cohere v1 rerank API, which has become the community standard for reranking. See the <a href="https://docs.cohere.com/v1/reference/rerank" class="text-xinity-magenta hover:underline" target="_blank" rel="noopener">Cohere v1 rerank reference</a> for full details.
     </p>
 
     <h3 class="text-lg font-semibold mb-3">Request Body</h3>
     <div class="overflow-x-auto">
-      <table class="w-full border-collapse border border-gray-300 mb-4">
-        <thead class="bg-gray-50">
+      <table class="w-full border-collapse border border-border mb-4">
+        <thead class="bg-muted/50">
           <tr>
-            <th class="border border-gray-300 px-4 py-2 text-left">Parameter</th>
-            <th class="border border-gray-300 px-4 py-2 text-left">Type</th>
-            <th class="border border-gray-300 px-4 py-2 text-left">Required</th>
-            <th class="border border-gray-300 px-4 py-2 text-left">Description</th>
+            <th class="border border-border px-4 py-2 text-left">Parameter</th>
+            <th class="border border-border px-4 py-2 text-left">Type</th>
+            <th class="border border-border px-4 py-2 text-left">Required</th>
+            <th class="border border-border px-4 py-2 text-left">Description</th>
           </tr>
         </thead>
         <tbody>
           <tr>
-            <td class="border border-gray-300 px-4 py-2 font-mono text-sm">model</td>
-            <td class="border border-gray-300 px-4 py-2">string</td>
-            <td class="border border-gray-300 px-4 py-2">Yes</td>
-            <td class="border border-gray-300 px-4 py-2">Model identifier. Must be a rerank-type model.</td>
+            <td class="border border-border px-4 py-2 font-mono text-sm">model</td>
+            <td class="border border-border px-4 py-2">string</td>
+            <td class="border border-border px-4 py-2">Yes</td>
+            <td class="border border-border px-4 py-2">Model identifier. Must be a rerank-type model.</td>
           </tr>
-          <tr class="bg-gray-50">
-            <td class="border border-gray-300 px-4 py-2 font-mono text-sm">query</td>
-            <td class="border border-gray-300 px-4 py-2">string</td>
-            <td class="border border-gray-300 px-4 py-2">Yes</td>
-            <td class="border border-gray-300 px-4 py-2">The search query to rank documents against.</td>
-          </tr>
-          <tr>
-            <td class="border border-gray-300 px-4 py-2 font-mono text-sm">documents</td>
-            <td class="border border-gray-300 px-4 py-2">string[] | object[]</td>
-            <td class="border border-gray-300 px-4 py-2">Yes</td>
-            <td class="border border-gray-300 px-4 py-2">Documents to rerank. Can be plain strings or objects.</td>
-          </tr>
-          <tr class="bg-gray-50">
-            <td class="border border-gray-300 px-4 py-2 font-mono text-sm">top_n</td>
-            <td class="border border-gray-300 px-4 py-2">integer</td>
-            <td class="border border-gray-300 px-4 py-2">No</td>
-            <td class="border border-gray-300 px-4 py-2">Number of top results to return. Omit to return all documents.</td>
+          <tr class="bg-muted/50">
+            <td class="border border-border px-4 py-2 font-mono text-sm">query</td>
+            <td class="border border-border px-4 py-2">string</td>
+            <td class="border border-border px-4 py-2">Yes</td>
+            <td class="border border-border px-4 py-2">The search query to rank documents against.</td>
           </tr>
           <tr>
-            <td class="border border-gray-300 px-4 py-2 font-mono text-sm">return_documents</td>
-            <td class="border border-gray-300 px-4 py-2">boolean</td>
-            <td class="border border-gray-300 px-4 py-2">No</td>
-            <td class="border border-gray-300 px-4 py-2">Whether to include the document content in the response. Set to false to omit it.</td>
+            <td class="border border-border px-4 py-2 font-mono text-sm">documents</td>
+            <td class="border border-border px-4 py-2">string[] | object[]</td>
+            <td class="border border-border px-4 py-2">Yes</td>
+            <td class="border border-border px-4 py-2">Documents to rerank. Can be plain strings or objects.</td>
+          </tr>
+          <tr class="bg-muted/50">
+            <td class="border border-border px-4 py-2 font-mono text-sm">top_n</td>
+            <td class="border border-border px-4 py-2">integer</td>
+            <td class="border border-border px-4 py-2">No</td>
+            <td class="border border-border px-4 py-2">Number of top results to return. Omit to return all documents.</td>
+          </tr>
+          <tr>
+            <td class="border border-border px-4 py-2 font-mono text-sm">return_documents</td>
+            <td class="border border-border px-4 py-2">boolean</td>
+            <td class="border border-border px-4 py-2">No</td>
+            <td class="border border-border px-4 py-2">Whether to include the document content in the response. Set to false to omit it.</td>
           </tr>
         </tbody>
       </table>
@@ -334,76 +334,76 @@
   </section>
 
   <!-- Error Codes -->
-  <section class="mb-8 p-6 bg-white rounded-lg shadow-md">
+  <section class="mb-8 p-6 bg-card rounded-lg shadow-md">
     <h2 class="text-2xl font-semibold mb-4">Error Codes</h2>
-    <p class="text-gray-600 mb-4">
+    <p class="text-muted-foreground mb-4">
       The API uses standard HTTP status codes to indicate success or failure:
     </p>
 
     <div class="overflow-x-auto">
-      <table class="w-full border-collapse border border-gray-300">
-        <thead class="bg-gray-50">
+      <table class="w-full border-collapse border border-border">
+        <thead class="bg-muted/50">
           <tr>
-            <th class="border border-gray-300 px-4 py-2 text-left"
+            <th class="border border-border px-4 py-2 text-left"
               >Status Code</th
             >
-            <th class="border border-gray-300 px-4 py-2 text-left"
+            <th class="border border-border px-4 py-2 text-left"
               >Description</th
             >
           </tr>
         </thead>
         <tbody>
           <tr>
-            <td class="border border-gray-300 px-4 py-2 font-mono text-sm"
+            <td class="border border-border px-4 py-2 font-mono text-sm"
               >200</td
             >
-            <td class="border border-gray-300 px-4 py-2">Success</td>
+            <td class="border border-border px-4 py-2">Success</td>
           </tr>
-          <tr class="bg-gray-50">
-            <td class="border border-gray-300 px-4 py-2 font-mono text-sm"
+          <tr class="bg-muted/50">
+            <td class="border border-border px-4 py-2 font-mono text-sm"
               >400</td
             >
-            <td class="border border-gray-300 px-4 py-2"
+            <td class="border border-border px-4 py-2"
               >Bad Request: invalid parameters</td
             >
           </tr>
           <tr>
-            <td class="border border-gray-300 px-4 py-2 font-mono text-sm"
+            <td class="border border-border px-4 py-2 font-mono text-sm"
               >401</td
             >
-            <td class="border border-gray-300 px-4 py-2"
+            <td class="border border-border px-4 py-2"
               >Unauthorized: invalid or missing API key</td
             >
           </tr>
-          <tr class="bg-gray-50">
-            <td class="border border-gray-300 px-4 py-2 font-mono text-sm"
+          <tr class="bg-muted/50">
+            <td class="border border-border px-4 py-2 font-mono text-sm"
               >429</td
             >
-            <td class="border border-gray-300 px-4 py-2"
+            <td class="border border-border px-4 py-2"
               >Too Many Requests: the inference backend queue is full. Retry with exponential backoff.</td
             >
           </tr>
           <tr>
-            <td class="border border-gray-300 px-4 py-2 font-mono text-sm"
+            <td class="border border-border px-4 py-2 font-mono text-sm"
               >500</td
             >
-            <td class="border border-gray-300 px-4 py-2"
+            <td class="border border-border px-4 py-2"
               >Internal Server Error</td
             >
           </tr>
-          <tr class="bg-gray-50">
-            <td class="border border-gray-300 px-4 py-2 font-mono text-sm"
+          <tr class="bg-muted/50">
+            <td class="border border-border px-4 py-2 font-mono text-sm"
               >503</td
             >
-            <td class="border border-gray-300 px-4 py-2"
-              >Service Unavailable: backend is unreachable (e.g. restarting). Retry after the duration in the <code class="text-xs font-mono bg-gray-100 px-1 rounded">Retry-After</code> header.</td
+            <td class="border border-border px-4 py-2"
+              >Service Unavailable: backend is unreachable (e.g. restarting). Retry after the duration in the <code class="text-xs font-mono bg-muted px-1 rounded">Retry-After</code> header.</td
             >
           </tr>
           <tr>
-            <td class="border border-gray-300 px-4 py-2 font-mono text-sm"
+            <td class="border border-border px-4 py-2 font-mono text-sm"
               >504</td
             >
-            <td class="border border-gray-300 px-4 py-2"
+            <td class="border border-border px-4 py-2"
               >Gateway Timeout: backend took too long to respond. Retry with exponential backoff.</td
             >
           </tr>
@@ -416,42 +416,42 @@
   </section>
 
   <!-- Best Practices -->
-  <section class="mb-8 p-6 bg-white rounded-lg shadow-md">
+  <section class="mb-8 p-6 bg-card rounded-lg shadow-md">
     <h2 class="text-2xl font-semibold mb-4">Best Practices</h2>
     <ul class="space-y-3">
       <li class="flex items-start gap-3">
-        <span class="text-green-600 text-xl">&#10003;</span>
+        <span class="text-success text-xl">&#10003;</span>
         <div>
           <strong>Implement exponential backoff</strong> when retrying failed requests
         </div>
       </li>
       <li class="flex items-start gap-3">
-        <span class="text-green-600 text-xl">&#10003;</span>
+        <span class="text-success text-xl">&#10003;</span>
         <div>
           <strong>Cache responses</strong> when appropriate to reduce API calls
         </div>
       </li>
       <li class="flex items-start gap-3">
-        <span class="text-green-600 text-xl">&#10003;</span>
+        <span class="text-success text-xl">&#10003;</span>
         <div>
           <strong>Use streaming</strong> for long-form content to improve user experience
         </div>
       </li>
       <li class="flex items-start gap-3">
-        <span class="text-green-600 text-xl">&#10003;</span>
+        <span class="text-success text-xl">&#10003;</span>
         <div>
           <strong>Set appropriate max_tokens</strong> to control response length
         </div>
       </li>
       <li class="flex items-start gap-3">
-        <span class="text-green-600 text-xl">&#10003;</span>
+        <span class="text-success text-xl">&#10003;</span>
         <div>
           <strong>Use the X-Application header</strong> to organize calls by application
           without needing separate API keys
         </div>
       </li>
       <li class="flex items-start gap-3">
-        <span class="text-green-600 text-xl">&#10003;</span>
+        <span class="text-success text-xl">&#10003;</span>
         <div>
           <strong>Attach metadata</strong> to requests for granular filtering and analysis
         </div>
@@ -465,17 +465,17 @@
     <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
       <a
         href="/docs/quick-start/"
-        class="block p-4 bg-white rounded-lg shadow hover:shadow-md transition"
+        class="block p-4 bg-card rounded-lg shadow hover:shadow-md transition"
       >
         <h3 class="font-semibold text-xinity-purple">Quick Start Guide</h3>
-        <p class="text-sm text-gray-600">Get started in minutes</p>
+        <p class="text-sm text-muted-foreground">Get started in minutes</p>
       </a>
       <a
         href="/docs/code-examples/"
-        class="block p-4 bg-white rounded-lg shadow hover:shadow-md transition"
+        class="block p-4 bg-card rounded-lg shadow hover:shadow-md transition"
       >
         <h3 class="font-semibold text-xinity-purple">Code Examples</h3>
-        <p class="text-sm text-gray-600">See practical implementations</p>
+        <p class="text-sm text-muted-foreground">See practical implementations</p>
       </a>
     </div>
   </section>
