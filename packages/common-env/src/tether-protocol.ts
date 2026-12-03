@@ -167,6 +167,32 @@ export const heartbeatReportSchema = z.object({
 export type HeartbeatReport = z.infer<typeof heartbeatReportSchema>;
 export type UnsignedHeartbeatReport = Omit<HeartbeatReport, "signature">;
 
+export const meshEndpointSchema = z.object({
+  address: z.ipv4(),
+  probePort: z.number().int().min(1).max(65535),
+});
+export type MeshEndpoint = z.infer<typeof meshEndpointSchema>;
+
+export const meshPeerSchema = meshEndpointSchema.extend({
+  nodeId: z.uuid(),
+  publicKey: z.string(),
+});
+export type MeshPeer = z.infer<typeof meshPeerSchema>;
+
+export const meshReportSchema = z.object({
+  nodeId: z.uuid(),
+  endpoint: meshEndpointSchema.nullable(),
+  reachable: z.array(z.uuid()),
+  signature: z.string(),
+});
+export type MeshReport = z.infer<typeof meshReportSchema>;
+export type UnsignedMeshReport = Omit<MeshReport, "signature">;
+
+export const meshReportAnswerSchema = z.object({
+  peers: z.array(meshPeerSchema),
+});
+export type MeshReportAnswer = z.infer<typeof meshReportAnswerSchema>;
+
 // What the daemon signs with its node key. Positional and sorted rather than derived from the
 // object, because the two ends must produce identical bytes from the same payload. The request's
 // Authorization header is signed along with it, so a captured body cannot be sent again on a
@@ -233,6 +259,11 @@ export function canonicalHeartbeatReport(report: UnsignedHeartbeatReport, reques
   return JSON.stringify([report.nodeId, requestAuthorization]);
 }
 
+export function canonicalMeshReport(report: UnsignedMeshReport, requestAuthorization: string): string {
+  const endpoint = report.endpoint && [report.endpoint.address, report.endpoint.probePort];
+  return JSON.stringify([report.nodeId, endpoint, report.reachable, requestAuthorization]);
+}
+
 export const tetherRefusalReasonSchema = z.enum([
   "unauthorized",
   "unauthorized_stale",
@@ -270,11 +301,12 @@ export const STREAM_PATH = "/api/v1/stream";
 export const STATUS_PATH = "/api/v1/status";
 export const INTERCONNECT_PATH = "/api/v1/interconnect";
 export const HEARTBEAT_PATH = "/api/v1/heartbeat";
+export const MESH_PATH = "/api/v1/mesh";
 
 export const KEEPALIVE_INTERVAL_HEADER = "X-Keepalive-Interval-Ms";
 
 // Bump whenever signing changes
-const SIGNED_FORM_VERSION = 6;
+const SIGNED_FORM_VERSION = 7;
 
 let cachedFingerprint: string | null = null;
 
@@ -288,6 +320,8 @@ export function protocolFingerprint(): string {
     z.toJSONSchema(installationStateReportSchema),
     z.toJSONSchema(interconnectReportSchema),
     z.toJSONSchema(heartbeatReportSchema),
+    z.toJSONSchema(meshReportSchema),
+    z.toJSONSchema(meshReportAnswerSchema),
     SIGNED_FORM_VERSION,
   ]);
   cachedFingerprint = new Bun.CryptoHasher("sha256")

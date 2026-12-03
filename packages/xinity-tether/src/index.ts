@@ -2,7 +2,7 @@ import "zod/compile";
 
 import { z } from "zod";
 import { DYNAMIC_CONFIG_CHANNEL, createDatabaseProbe, databaseDeprecationChecks, logMigrationFailureFatal, readDynamicConfig } from "common-db";
-import { nodeRegistrationSchema, installationStateReportSchema, interconnectReportSchema, heartbeatReportSchema, protocolFingerprint, activationRefusal, createDbConfigFeed, canonicalRegistration, canonicalStateReport, canonicalInterconnectReport, canonicalHeartbeatReport, verifyNodeSignature, STREAM_PATH, STATUS_PATH, INTERCONNECT_PATH, HEARTBEAT_PATH, KEEPALIVE_INTERVAL_HEADER, createHealthHandler, exitOnHealthFlag, parseMetricsAuth, type TetherRefusal, type TetherRefusalReason, type VerifyFailure } from "common-env";
+import { nodeRegistrationSchema, installationStateReportSchema, interconnectReportSchema, heartbeatReportSchema, meshReportSchema, protocolFingerprint, activationRefusal, createDbConfigFeed, canonicalRegistration, canonicalStateReport, canonicalInterconnectReport, canonicalHeartbeatReport, canonicalMeshReport, verifyNodeSignature, STREAM_PATH, STATUS_PATH, INTERCONNECT_PATH, HEARTBEAT_PATH, MESH_PATH, KEEPALIVE_INTERVAL_HEADER, createHealthHandler, exitOnHealthFlag, parseMetricsAuth, type MeshReportAnswer, type TetherRefusal, type TetherRefusalReason, type VerifyFailure } from "common-env";
 import { tetherConfig } from "./config-schema";
 import { config, configStore } from "./config";
 import { rootLogger } from "./logger";
@@ -13,6 +13,7 @@ import { createConfigBroadcast } from "./config-broadcast";
 import { buildDesiredState, nodesOfGroupsOf } from "./desired-state";
 import { createNotifyBus } from "./notify-bus";
 import { writeRegistration, writeInterconnect, queueInstallationStates, flushAndStop, readPinnedPublicKey, partitionOwnedStates, onGroupStagesChanged } from "./status-writer";
+import { recordMeshReport } from "./mesh";
 import { handleMetrics, httpMetrics, incRequestRejections, type DaemonEndpoint } from "./metrics";
 import { buildListenTarget } from "./serve-config";
 
@@ -274,6 +275,14 @@ function refuseOnDatabaseError(endpoint: Exclude<DaemonEndpoint, "stream">, hand
   };
 }
 
+async function handleMesh(req: Request): Promise<Response> {
+  const verified = await verifiedReport(req, "mesh", MESH_PATH, meshReportSchema, canonicalMeshReport);
+  if ("refusal" in verified) {
+    return verified.refusal;
+  }
+  return Response.json({ peers: await recordMeshReport(verified.report) } satisfies MeshReportAnswer);
+}
+
 const serveTarget = buildListenTarget(config.server);
 const tls = config.tls && { cert: config.tls.cert, key: config.tls.key };
 
@@ -291,6 +300,7 @@ const server = Bun.serve({
     "/api/v1/status": httpMetrics.route("/api/v1/status", refuseOnDatabaseError("status", handleStatus)),
     "/api/v1/interconnect": httpMetrics.route("/api/v1/interconnect", refuseOnDatabaseError("interconnect", handleInterconnect)),
     "/api/v1/heartbeat": httpMetrics.route("/api/v1/heartbeat", refuseOnDatabaseError("heartbeat", handleHeartbeat)),
+    "/api/v1/mesh": httpMetrics.route("/api/v1/mesh", refuseOnDatabaseError("mesh", handleMesh)),
   },
   fetch: httpMetrics.route("<unmatched>", () => new Response("Not Found", { status: 404 })),
   error(err) {

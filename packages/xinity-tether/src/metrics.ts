@@ -71,7 +71,7 @@ export function setConnectedNodes(n: number) {
   connectedNodes.set({}, n);
 }
 
-export type DaemonEndpoint = "stream" | "status" | "interconnect" | "heartbeat";
+export type DaemonEndpoint = "stream" | "status" | "interconnect" | "heartbeat" | "mesh";
 
 export function incRequestRejections(endpoint: DaemonEndpoint, reason: TetherRefusalReason) {
   requestRejectionsTotal.inc({ endpoint, reason });
