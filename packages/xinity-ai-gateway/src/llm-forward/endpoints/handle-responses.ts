@@ -1,6 +1,6 @@
 import { streamText, isLoopFinished, stepCountIs } from "ai";
 import { resolveAuthorizedModel } from "../ai-sdk";
-import { errorResponse, logChatUsage, recordUsage, validateModelType, validateOperation, toModelMessages, sseResponse, validationError, isUpstreamError, upstreamHttpStatus, modelLacksToolSupport } from "../util";
+import { errorResponse, logChatUsage, recordUsage, validateModelType, validateOperation, toModelMessages, sseResponse, validationError, isUpstreamError, upstreamHttpStatus, modelLacksToolSupport, unwrapRetryError, isConnectionRefused, mapBackendStatusToClient, handleEndpointError } from "../util";
 import { deleteResponse, getResponse, getResponseMessages, saveResponse, type ResponseCreation } from "../response-store";
 import { rootLogger } from "../../logger";
 import { processMessageMedia, restoreMediaParts, restoreMessageMedia, mediaStore } from "../../media-store";
@@ -269,7 +269,7 @@ export async function handleCreateResponseRequest(req: Request): Promise<Respons
     if (prepared instanceof Response) return prepared;
 
     if (prepared.deepResearch) {
-      return runDeepResearch(req, prepared);
+      return await runDeepResearch(req, prepared);
     }
 
     const { body, modelInfo, provider, messagesForLLM, activeTools, hasTools, outputConfig } = prepared;
@@ -279,7 +279,7 @@ export async function handleCreateResponseRequest(req: Request): Promise<Respons
 
     // Background generation outlives the request that started it, so it takes no request-scoped deadline.
     if (body.background) {
-      return runInBackground(req, prepared, paramsWith(req.signal));
+      return await runInBackground(req, prepared, paramsWith(req.signal));
     }
 
     const idle = body.stream ? createIdleTimeout() : undefined;
@@ -287,16 +287,16 @@ export async function handleCreateResponseRequest(req: Request): Promise<Respons
     const genParams = paramsWith(AbortSignal.any([req.signal, timeoutSignal]));
 
     if (body.stream) {
-      return runStreaming(prepared, genParams, idle);
+      return await runStreaming(prepared, genParams, idle);
     }
-    return runBlocking(prepared, genParams);
+    return await runBlocking(prepared, genParams);
   } catch (error) {
-    if (isUpstreamError(error)) {
-      log.error({ err: error }, "Upstream error");
-      return errorResponse(error.message || "Bad Gateway", upstreamHttpStatus(error));
+    const failure = unwrapRetryError(error);
+    if (isUpstreamError(failure) && !isConnectionRefused(failure)) {
+      log.error({ err: failure }, "Upstream error");
+      return errorResponse(failure.message || "Bad Gateway", mapBackendStatusToClient(upstreamHttpStatus(failure)));
     }
-    log.error({ err: error }, "Internal gateway error");
-    return errorResponse("Internal Server Error", 500);
+    return handleEndpointError(failure, log);
   }
 }
 
