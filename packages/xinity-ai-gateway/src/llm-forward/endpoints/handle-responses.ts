@@ -33,6 +33,10 @@ const log = rootLogger.child({ name: "handle-responses" });
 // POST /v1/responses
 // ---------------------------------------------------------------------------
 
+function webResearchBlocked(): boolean {
+  return config.egress.mode() === "off";
+}
+
 type Authorized = Exclude<Awaited<ReturnType<typeof resolveAuthorizedModel>>, Response>;
 type GenerationParams = ReturnType<typeof buildGenerationParams>;
 
@@ -74,8 +78,12 @@ async function prepareResponseRequest(req: Request): Promise<PreparedRequest | R
   const { messages } = normalized;
 
   const outputConfig = buildOutputConfig(body.text ?? null);
-  const { activeTools } = resolveActiveTools(body.tools ?? [], body.tool_choice);
+  const { activeTools, hasBuiltinTools } = resolveActiveTools(body.tools ?? [], body.tool_choice);
   const hasTools = Object.keys(activeTools).length > 0;
+
+  if (hasBuiltinTools && webResearchBlocked()) {
+    return errorResponse("Web search is not available: the instance's egress policy is off", 403);
+  }
 
   if (body.background && body.stream) {
     return errorResponse("'background' and 'stream' cannot both be true", 400);
@@ -157,6 +165,9 @@ async function runDeepResearch(req: Request, prepared: PreparedRequest): Promise
       "Streaming is not supported for deep research requests. Deep research runs in background mode. Poll the response ID for results.",
       400,
     );
+  }
+  if (webResearchBlocked()) {
+    return errorResponse("Deep research is not available: the instance's egress policy is off", 403);
   }
   if (!hasSearchProvider()) {
     return errorResponse("Deep research requires web search to be configured (WEB_SEARCH_PROVIDER + WEB_SEARCH_CREDENTIAL)", 501);

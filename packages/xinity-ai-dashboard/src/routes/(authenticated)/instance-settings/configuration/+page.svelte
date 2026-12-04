@@ -229,6 +229,15 @@
                 {/if}
               </div>
               <p class="text-sm text-muted-foreground">{setting.description}</p>
+              {#if setting.key === "EGRESS_POLICY" && draftOf(setting) === "off" && overrides.WEB_SEARCH_PROVIDER}
+                <p class="flex items-start gap-2 text-xs text-amber-600 dark:text-amber-400">
+                  <TriangleAlert class="mt-0.5 size-3.5 shrink-0" />
+                  <span>
+                    A web search provider is configured, but egress is off, so requests that use web search or
+                    deep research fail.
+                  </span>
+                </p>
+              {/if}
               {#if notDelegatedHere.has(setting.key)}
                 <p class="text-xs text-warning">
                   This dashboard was not started with <code class="font-mono">@dynamic</code> for this setting, so a

@@ -14,6 +14,7 @@ mock.module("../tools/url-safety", () => ({
 
 const { setSearchProvider } = await import("../tools/response-tools");
 const { handleCreateResponseRequest, handleCancelResponseRequest } = await import("./handle-responses");
+const { config } = await import("../../config");
 
 let server: any;
 let capturedRequests: Array<{ messages: any[]; hasTools: boolean }> = [];
@@ -187,6 +188,24 @@ describe("deep research", () => {
     expect(res.status).toBe(400);
     const body = await res.json() as any;
     expect(body.error.message).toContain("Streaming is not supported");
+  });
+
+  test("rejects deep research while the egress policy is off", async () => {
+    const originalMode = config.egress.mode;
+    config.egress.mode = () => "off";
+    try {
+      const res = await handleCreateResponseRequest(new Request("http://localhost:4000/v1/responses", {
+        method: "POST", headers: { "Authorization": "Bearer test" },
+        body: JSON.stringify({ model: "llama-3.1-8b-instruct-deep-research", input: "Tell me about Berlin", background: true }),
+      }));
+
+      expect(res.status).toBe(403);
+      const body = await res.json() as any;
+      expect(body.error.message).toContain("egress policy");
+      expect(capturedRequests).toHaveLength(0);
+    } finally {
+      config.egress.mode = originalMode;
+    }
   });
 
   test("rejects when model lacks tool support", async () => {
