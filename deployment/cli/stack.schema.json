@@ -466,6 +466,10 @@
               "description": "Gateway base URL shown to users in docs and code examples (e.g. https://api.example.com). Must NOT include the /v1 path segment - that is appended where needed. A trailing slash is stripped.",
               "default": "http://localhost:4010"
             },
+            "GATEWAY_URL_INTERNAL": {
+              "type": "string",
+              "description": "Gateway base URL as reached from the dashboard itself, where that differs from GATEWAY_URL (e.g. inside a container). Defaults to GATEWAY_URL."
+            },
             "LICENSE_KEY": {
               "type": "string",
               "description": "License key for unlocking paid features (Ed25519-signed token). Secret. Can be set to `@dynamic` to take its value from the dashboard."
@@ -1120,6 +1124,10 @@
                 "type": "string",
                 "description": "Gateway base URL shown to users in docs and code examples (e.g. https://api.example.com). Must NOT include the /v1 path segment - that is appended where needed. A trailing slash is stripped.",
                 "default": "http://localhost:4010"
+              },
+              "GATEWAY_URL_INTERNAL": {
+                "type": "string",
+                "description": "Gateway base URL as reached from the dashboard itself, where that differs from GATEWAY_URL (e.g. inside a container). Defaults to GATEWAY_URL."
               },
               "LICENSE_KEY": {
                 "type": "string",
