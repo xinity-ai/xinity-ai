@@ -1176,6 +1176,13 @@
           secretKeyFile = pick cfg.secrets.secretKeyFile
             generateSecretKey managed.secretKey;
 
+          seaweedfsAcceptsAnyKey = cfg.seaweedfs.enable && cfg.seaweedfs.s3Config == null;
+          anyS3KeyFile = "${pkgs.writeText "xinity-any-s3-key" "any"}";
+          # Object storage stays off until both keys are set, even where any key is accepted.
+          s3KeyFileOrAny = file: if file == null && seaweedfsAcceptsAnyKey then anyS3KeyFile else file;
+          s3AccessKeyIdFile = s3KeyFileOrAny cfg.secrets.s3AccessKeyIdFile;
+          s3SecretAccessKeyFile = s3KeyFileOrAny cfg.secrets.s3SecretAccessKeyFile;
+
 
 
           # An environment file could contain anything, and Nix cannot look inside one, so
@@ -1324,8 +1331,8 @@
             redisUrlFile = lib.mkDefault redisUrlFile;
             metricsAuthFile = lib.mkDefault metricsAuthFile;
             s3Bucket = lib.mkDefault cfg.seaweedfs.bucket;
-            s3AccessKeyIdFile = lib.mkDefault cfg.secrets.s3AccessKeyIdFile;
-            s3SecretAccessKeyFile = lib.mkDefault cfg.secrets.s3SecretAccessKeyFile;
+            s3AccessKeyIdFile = lib.mkDefault s3AccessKeyIdFile;
+            s3SecretAccessKeyFile = lib.mkDefault s3SecretAccessKeyFile;
             secretKeyFile = lib.mkDefault secretKeyFile;
             environmentFiles = lib.mkDefault envFiles;
           };
@@ -1361,8 +1368,8 @@
             mailUrlFile = lib.mkDefault cfg.secrets.mailUrlFile;
             metricsAuthFile = lib.mkDefault metricsAuthFile;
             s3Bucket = lib.mkDefault cfg.seaweedfs.bucket;
-            s3AccessKeyIdFile = lib.mkDefault cfg.secrets.s3AccessKeyIdFile;
-            s3SecretAccessKeyFile = lib.mkDefault cfg.secrets.s3SecretAccessKeyFile;
+            s3AccessKeyIdFile = lib.mkDefault s3AccessKeyIdFile;
+            s3SecretAccessKeyFile = lib.mkDefault s3SecretAccessKeyFile;
             licenseKeyFile = lib.mkDefault cfg.secrets.licenseKeyFile;
             secretKeyFile = lib.mkDefault secretKeyFile;
             environmentFiles = lib.mkDefault envFiles;
