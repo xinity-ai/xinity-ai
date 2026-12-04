@@ -4,7 +4,8 @@
 
   # Containers get the GPU through CDI:
   #   docker run --device=nvidia.com/gpu=all ...
-  #   docker run --gpus all ...              (legacy flag, see systemd.services.docker.path)
+  #   docker run --gpus all ...
+  #   docker run --gpus '"device=GPU-<uuid>"' ...
   # The image supplies the CUDA userspace, so the container's CUDA version must be
   # supported by the driver version chosen here.
   flake.nixosModules.gpu-nvidia = {config, lib, pkgs, ...}: {
@@ -39,9 +40,11 @@
     hardware.nvidia-container-toolkit.enable = true;
     virtualisation.docker.daemon.settings.features.cdi = lib.mkDefault true;
 
-    # dockerd resolves docker's own `--gpus` flag by looking for the toolkit hook on its
-    # PATH. Without this only the CDI syntax works, which breaks third party compose files
-    # and tools that hardcode `--gpus all`.
+    # Docker resolves `--gpus` to a CDI device by name, and the daemon pins cards by UUID. With
+    # the default "index" names it falls back to the legacy hook, which is broken on NixOS.
+    hardware.nvidia-container-toolkit.device-name-strategy = lib.mkDefault "uuid";
+
+    # Lets dockerd find nvidia-cdi-hook.
     systemd.services.docker.path = [
       (lib.getOutput "tools" config.hardware.nvidia-container-toolkit.package)
     ];
