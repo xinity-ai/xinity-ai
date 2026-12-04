@@ -648,6 +648,35 @@ describe("handleResponses", () => {
     expect(body2.previous_response_id).toBe(responseId);
   });
 
+  test("accepts a client-kept tool round trip with reasoning items, without a stored response", async () => {
+    const res = await handleCreateResponseRequest(new Request("http://localhost:4000/v1/responses", {
+      method: "POST",
+      headers: { "Authorization": "Bearer test" },
+      body: JSON.stringify({
+        model: "test-model",
+        store: false,
+        input: [
+          { role: "user", content: "Weather in Berlin and Paris?" },
+          { type: "reasoning", id: "rs_1", summary: [] },
+          { type: "message", role: "assistant", content: [{ type: "output_text", text: "Checking both." }] },
+          { type: "function_call", call_id: "call_berlin", name: "get_weather", arguments: '{"city":"Berlin"}' },
+          { type: "function_call", call_id: "call_paris", name: "get_weather", arguments: '{"city":"Paris"}' },
+          { type: "function_call_output", call_id: "call_berlin", output: '{"temp":20}' },
+          { type: "function_call_output", call_id: "call_paris", output: '{"temp":18}' },
+        ],
+      }),
+    }));
+
+    expect(res.status).toBe(200);
+    expect(lastChatMessages.map((m) => m.role)).toEqual(["user", "assistant", "tool", "tool"]);
+    expect(lastChatMessages[1]).toMatchObject({
+      tool_calls: [
+        { id: "call_berlin", function: { name: "get_weather", arguments: '{"city":"Berlin"}' } },
+        { id: "call_paris", function: { name: "get_weather", arguments: '{"city":"Paris"}' } },
+      ],
+    });
+  });
+
   test("should forward reasoning.effort upstream as reasoning_effort", async () => {
     const req = new Request("http://localhost:4000/v1/responses", {
       method: "POST",

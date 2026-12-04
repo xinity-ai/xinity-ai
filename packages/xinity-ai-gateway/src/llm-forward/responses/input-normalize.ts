@@ -88,6 +88,39 @@ function extractContent(raw: unknown, role: TextMessageRole, at: string): ApiCal
   return extractText(raw);
 }
 
+type InputItemHandler = (item: Record<string, unknown>, messages: ApiCallInputMessage[]) => void;
+
+type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
+
+function appendToolCall(messages: ApiCallInputMessage[], toolCall: ToolCall): void {
+  const previous = messages.at(-1) as { role?: string; tool_calls?: ToolCall[] } | undefined;
+  if (previous?.role === "assistant") {
+    previous.tool_calls = [...(previous.tool_calls ?? []), toolCall];
+    return;
+  }
+  messages.push({ role: "assistant", content: null, tool_calls: [toolCall] } as ApiCallInputMessage);
+}
+
+const skipItem: InputItemHandler = () => {};
+
+const INPUT_ITEM_HANDLERS: Record<string, InputItemHandler> = {
+  function_call: (item, messages) => appendToolCall(messages, {
+    id: item.call_id as string,
+    type: "function",
+    function: { name: item.name as string, arguments: item.arguments as string },
+  }),
+  function_call_output: (item, messages) => {
+    const output = typeof item.output === "string" ? item.output : JSON.stringify(item.output ?? "");
+    messages.push({ role: "tool", content: output, tool_call_id: item.call_id as string } as ApiCallInputMessage);
+  },
+  reasoning: skipItem,
+  web_search_call: skipItem,
+};
+
+function inputItemHandler(type: unknown): InputItemHandler | undefined {
+  return typeof type === "string" && Object.hasOwn(INPUT_ITEM_HANDLERS, type) ? INPUT_ITEM_HANDLERS[type] : undefined;
+}
+
 /** Null when the input has no shape this endpoint understands. */
 export function normalizeMessages(input: unknown): { messages: ApiCallInputMessage[] } | Refusal | null {
   if (typeof input === "string") return { messages: [{ role: "user", content: input }] };
@@ -99,14 +132,9 @@ export function normalizeMessages(input: unknown): { messages: ApiCallInputMessa
       if (!item || typeof item !== "object") return null;
       const obj = item as Record<string, unknown>;
 
-      // Handle function_call_output items (client returning function tool results)
-      if (obj.type === "function_call_output") {
-        const output = typeof obj.output === "string" ? obj.output : JSON.stringify(obj.output ?? "");
-        messages.push({
-          role: "tool",
-          content: output,
-          tool_call_id: obj.call_id as string,
-        } as ApiCallInputMessage);
+      const handleItem = inputItemHandler(obj.type);
+      if (handleItem) {
+        handleItem(obj, messages);
         continue;
       }
 
