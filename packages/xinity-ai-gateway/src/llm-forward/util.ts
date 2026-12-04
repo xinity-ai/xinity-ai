@@ -1,4 +1,5 @@
 import type { Logger } from "common-log";
+import { RetryError } from "ai";
 import { recordBackendError } from "../metrics";
 import { BLOCKED_REQUEST_PARAM_PREFIXES } from "common-env/model-catalog";
 import type { ProviderOperation } from "common-env";
@@ -109,7 +110,8 @@ export type StreamErrorInfo = {
 };
 
 /** Classifies without logging, so each stream can log with its own context. */
-export function classifyStreamError(e: unknown): StreamErrorInfo {
+export function classifyStreamError(error: unknown): StreamErrorInfo {
+  const e = unwrapRetryError(error);
   if (isTimeoutError(e)) {
     return {
       message: "Backend timed out while generating the response",
@@ -330,7 +332,7 @@ export function modelLookupFailureResponse(failure: FailedLookup): Response {
   return errorResponse(message, statusCode, headers?.(failure));
 }
 
-function mapBackendStatusToClient(backendStatus: number): number {
+export function mapBackendStatusToClient(backendStatus: number): number {
   if (backendStatus < 500) return backendStatus;
   if (backendStatus === 503) return 503;
   return 502;
@@ -390,7 +392,14 @@ export async function forwardBackendError(
 
 /** Returns true when the error represents a refused/unreachable backend connection. */
 export function isConnectionRefused(error: unknown): boolean {
-  return error instanceof Error && (error as { code?: string }).code === "ConnectionRefused";
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  return (error as { code?: string }).code === "ConnectionRefused" || isConnectionRefused(error.cause);
+}
+
+export function unwrapRetryError(error: unknown): unknown {
+  return RetryError.isInstance(error) ? error.lastError : error;
 }
 
 export function isUpstreamError(error: unknown): error is Error {
@@ -413,7 +422,8 @@ export function upstreamHttpStatus(error: unknown): number {
  * could leak internals so it gets a generic label.
  */
 export function clientFacingErrorMessage(error: unknown): string {
-  return isUpstreamError(error) ? error.message : "Gateway error";
+  const failure = unwrapRetryError(error);
+  return isUpstreamError(failure) ? failure.message : "Gateway error";
 }
 
 /**

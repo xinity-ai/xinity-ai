@@ -1005,3 +1005,82 @@ describe("handleResponses, instruction messages", () => {
     expect(((await res.json()) as any).error.message).toBe("input[0].content[0]: input_image is not allowed in developer messages. Allowed: input_text");
   });
 });
+
+describe("handleResponses, backend failures", () => {
+  let failing: ReturnType<typeof Bun.serve>;
+  let closedPort: number;
+
+  beforeAll(() => {
+    failing = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const { model } = (await req.json()) as { model: string };
+        if (model === "slow") {
+          await Bun.sleep(2000);
+          return makeChatJsonResponse("slow", "too late");
+        }
+        const status = Number(model.replace("status-", ""));
+        return Response.json(
+          { error: { message: `backend says ${status}` } },
+          { status, headers: { "retry-after-ms": "1" } },
+        );
+      },
+    });
+    const probe = Bun.serve({ port: 0, fetch: () => new Response() });
+    closedPort = probe.port!;
+    probe.stop(true);
+  });
+
+  afterAll(() => {
+    failing.stop(true);
+  });
+
+  async function respondFrom(port: number, specifier: string): Promise<Response> {
+    getModelInfo.mockImplementationOnce(async () => modelFound({
+      target: { type: "daemon", nodeId: "node-1", host: `localhost:${port}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
+      specifier,
+      model: specifier,
+      tags: [],
+      maxContextLength: 131072,
+      release: () => {},
+    }));
+    return handleCreateResponseRequest(new Request("http://localhost:4000/v1/responses", {
+      method: "POST",
+      headers: { "Authorization": "Bearer test" },
+      body: JSON.stringify({ model: "test-model", input: "Hi" }),
+    }));
+  }
+
+  test("passes a backend 4xx through with its message", async () => {
+    const res = await respondFrom(failing.port!, "status-400");
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as any).error.message).toContain("backend says 400");
+  });
+
+  test("reports a backend 500 that persists through retries as 502", async () => {
+    const res = await respondFrom(failing.port!, "status-500");
+    expect(res.status).toBe(502);
+  });
+
+  test("keeps a backend 503 as 503", async () => {
+    const res = await respondFrom(failing.port!, "status-503");
+    expect(res.status).toBe(503);
+  });
+
+  test("reports a backend that exceeds the timeout as 504", async () => {
+    const originalTimeout = config.inference.backendTimeoutMs;
+    config.inference.backendTimeoutMs = () => 100;
+    try {
+      const res = await respondFrom(failing.port!, "slow");
+      expect(res.status).toBe(504);
+    } finally {
+      config.inference.backendTimeoutMs = originalTimeout;
+    }
+  });
+
+  test("reports a refused connection as 503 with Retry-After", async () => {
+    const res = await respondFrom(closedPort, "status-200");
+    expect(res.status).toBe(503);
+    expect(res.headers.get("Retry-After")).not.toBeNull();
+  }, 15_000);
+});
