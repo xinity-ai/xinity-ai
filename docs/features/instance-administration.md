@@ -78,16 +78,20 @@ A few settings are only meaningful as a set, such as a web search provider and t
 
 ## Egress Policy
 
-The egress policy decides which destinations outside the instance [external deployments](dashboard.md#external-deployments) may send requests to. It has three modes:
+The egress policy decides which destinations outside the instance [external deployments](dashboard.md#external-deployments) and web research may send requests to. It has three modes:
 
 | Mode | Requests may go to |
 |---|---|
-| Off | Nowhere. No external deployment can be created or answer requests. |
+| Off | Nowhere. No external deployment can be created or answer requests, and requests that use web search or deep research fail. |
 | Allowlist (default) | Only the listed origins, each a scheme, host and port such as `https://llm.example.com`. The list starts empty, so a fresh instance sends nothing out. |
 | Any | Any destination. |
 
 The mode is `EGRESS_POLICY` and the list `EGRESS_ALLOWED_ORIGINS`, read by the gateway and the dashboard. Both can be [managed from the dashboard](#dynamic-configuration).
 
 The policy is checked when a deployment is created or its endpoint changes, and again for every request. Narrowing it therefore takes effect on deployments that already exist: those outside it show as Blocked, callers get an error, and the organization is notified as for a deployment that is down. Members who create external deployments see the allowed origins, so they can pick an endpoint that passes.
+
+Web research means web search and the page fetches that go with it, including [deep research](gateway.md#deep-research). Under Allowlist and Any, a configured search provider and the pages the model fetches count as allowed without allowlist entries, since the model picks its pages from the whole web. Under Off, a request that asks for web search or deep research fails with an error naming the egress policy, and the configuration page warns while a search provider is set.
+
+Image URLs in requests and the instance's own infrastructure, such as object storage, mail, SSO providers, metrics, audit export and model downloads, are not egress in this sense and are not covered by the policy.
 
 The keys of external deployments are secrets like those above. They are encrypted with `XINITY_SECRET_KEY` and never shown again once saved.

@@ -8,6 +8,7 @@ mockBackendFetch();
 
 const { handleCreateResponseRequest, handleGetOrDeleteResponseRequest } = await import("./handle-responses");
 const { withMetrics } = await import("../../metrics");
+const { config } = await import("../../config");
 
 let server: any;
 let lastUpstreamBody: Record<string, unknown> | undefined;
@@ -301,6 +302,25 @@ describe("handleResponses", () => {
     expect(body.id).toContain("resp_");
     expect(body.object).toBe("response");
     expect(body.status).toBe("completed");
+  });
+
+  test("refuses web search while the egress policy is off", async () => {
+    const originalMode = config.egress.mode;
+    config.egress.mode = () => "off";
+    try {
+      const res = await handleCreateResponseRequest(new Request("http://localhost:4000/v1/responses", {
+        method: "POST",
+        headers: { "Authorization": "Bearer test" },
+        body: JSON.stringify({ model: "test-model", input: "Hi", tools: [{ type: "web_search" }] }),
+      }));
+
+      expect(res.status).toBe(403);
+      const body = (await res.json()) as any;
+      expect(body.error.message).toContain("egress policy");
+      expect(lastUpstreamBody).toBeUndefined();
+    } finally {
+      config.egress.mode = originalMode;
+    }
   });
 
   test("should accept text config for structured output", async () => {

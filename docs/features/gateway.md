@@ -116,7 +116,7 @@ Deep research always runs in background mode (returns 202 regardless of the `bac
 
 ### Prerequisites
 
-Web search must be configured (`WEB_SEARCH_PROVIDER` + `WEB_SEARCH_CREDENTIAL`). The model must support tool calling.
+Web search must be configured (`WEB_SEARCH_PROVIDER` + `WEB_SEARCH_CREDENTIAL`) and the [egress policy](instance-administration.md#egress-policy) must not be Off. The model must support tool calling.
 
 ### Polling and cancellation
 
