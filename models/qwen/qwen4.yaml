@@ -1,0 +1,82 @@
+# yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
+#
+# Qwen4 on vLLM. Verified on GB10 with vllm/vllm-openai:qwen4, the preview of upstream #71659.
+
+models:
+  qwen4-35b-a3b-fp8-vllm:
+    name: Qwen4 35B A3B FP8
+    description: |
+      Qwen's newest generation: a mixture-of-experts model of which only about 3B
+      parameters run per token, so it answers much faster than its size suggests. It
+      reads text and images, calls tools, and was built for long-horizon agentic work
+      and coding. The window is one million tokens.
+
+      Thinking is on by default. Depth is adjustable per request with
+      `reasoning_effort`, which takes `xhigh`, `high` (the default) or `low`, and `none`
+      switches thinking off, as does `chat_template_kwargs: {"enable_thinking": false}`.
+      `medium` and `minimal` are refused, unlike on most OpenAI-compatible models. The
+      model may still answer a simple question without thinking at any level, and Qwen
+      notes that lower effort does not reliably finish agent loops sooner, because
+      shallower analysis tends to cost extra retries.
+
+      Earlier reasoning is kept in multi-turn conversations by default. Pass
+      `chat_template_kwargs: {"preserve_thinking": false}` to drop it from turns before
+      the latest user message.
+
+      The thinking-mode sampling Qwen recommends is the default. Without thinking, Qwen
+      recommends `temperature 0.7, top_p 0.80, top_k 20, presence_penalty 1.5`.
+
+      Long context is comparatively cheap on this architecture, but every request in
+      flight holds a fixed working set whatever its length, so a deployment runs out of
+      concurrency well before it runs out of context.
+    url: https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8
+    license: apache-2.0
+    createdAt: 2026-12-03
+    registeredAt: 2026-12-04
+    engine: vllm
+    engineSpecifier: Qwen/Qwen4-35B-A3B-FP8
+    # minKvCacheGb is authored: every attention layer also keeps the sparse-attention indexer's
+    # keys, which kvBytesPerToken leaves out, and every rank holds them whole. Bracketed across two
+    # nodes: 23.15 aborts, 23.16 starts at 1.00x. One node alone needs 22.48.
+    sizing:
+      kvBytesPerToken: 20480
+      attentionHeads: 16
+      kvHeads: 2
+      stateBytesPerSequence: 64389120
+      minKvCacheGb: 23.16
+      maxContextLength: 1048576
+      weightGb: 59.7   # 36.5 GiB measured on the GPU plus the n-gram table in pinned host memory
+      hostWeightGb: 20.48
+      layers: 40
+      attentionLayers: 10
+      stateLayers: 30
+      nonLayerWeightGb: 2.94
+      activeWeightGb: 5.64
+      largestFileGb: 3.98
+      weightBits: 8
+    placement:
+      limits:
+        - limit: splitSizes
+          values: [1, 2, 4]
+          reason: The FP8 blocks of 128 do not divide the expert width across more than four cards.
+    type: chat
+    family: Qwen4
+    tags: [vision, tools, custom_code]
+    downloadFilter:
+      - "!*.py"
+      - "!tiktoken.model"
+    engineArgs:
+      - --tool-call-parser
+      - qwen4
+      - --reasoning-parser
+      - qwen4
+    requestParams:
+      top_k: number
+      min_p: number
+      repetition_penalty: number
+      chat_template_kwargs.enable_thinking: boolean
+      chat_template_kwargs.preserve_thinking: boolean
+    engineVersions:
+      # Served from upstream #71659, open after the 0.35.0rc1 cut. Verified on its preview image
+      # vllm/vllm-openai:qwen4 (0.1.dev26393).
+      min: "0.36.0"
