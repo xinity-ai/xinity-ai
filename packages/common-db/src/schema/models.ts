@@ -47,14 +47,6 @@ export const deploymentT = pgTable("deployment", {
   uniqueIndex("deployment_managed_id_idx").on(table.managedId),
   uniqueIndex("deployment_canary_id_idx").on(table.canaryId),
   uniqueIndex("deployment_external_id_idx").on(table.externalId),
-  // Every type adds its column to num_nonnulls and its case, so exactly the row of the named type is set.
-  check("deployment_type_row_check", sql`num_nonnulls(${table.legacyId}, ${table.managedId}, ${table.canaryId}, ${table.externalId}) = 1 AND CASE ${table.type}
-    WHEN 'legacy' THEN ${table.legacyId} IS NOT NULL
-    WHEN 'managed' THEN ${table.managedId} IS NOT NULL
-    WHEN 'canary' THEN ${table.canaryId} IS NOT NULL
-    WHEN 'external' THEN ${table.externalId} IS NOT NULL
-    ELSE false
-  END`),
 ]);
 export type Deployment = InferSelectModel<typeof deploymentT>;
 
