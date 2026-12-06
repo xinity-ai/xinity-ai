@@ -180,6 +180,22 @@ describe("syncOllamaInstallations$", () => {
     expect(mockOllamaPull.mock.calls[0]![0]).toMatchObject({ model: "phi3:latest", stream: true });
   });
 
+  test("treats an untagged catalog reference as the :latest model Ollama reports", async () => {
+    mockOllamaList.mockResolvedValue({
+      models: [
+        { model: "nomic-embed-text:latest" },
+        { model: "hf.co/acme/embedder-GGUF:latest" },
+      ],
+    });
+
+    const installations = [makeInstallation("nomic-embed-text"), makeInstallation("hf.co/acme/embedder-GGUF")];
+    await firstValueFrom(syncOllamaInstallations$(installations));
+
+    expect(mockOllamaDelete).not.toHaveBeenCalled();
+    expect(mockOllamaPull).not.toHaveBeenCalled();
+    expect(mockUpdateState).toHaveBeenCalledTimes(2);
+  });
+
   test("skips installations no catalog resolves for ollama", async () => {
     mockOllamaList.mockResolvedValue({ models: [] });
     mockResolveEntry.mockImplementation(() => Promise.resolve(undefined));
