@@ -34,7 +34,7 @@ Models are pulled from the Ollama registry with progress tracking. Up to 2 concu
 **The daemon deletes every model in its Ollama instance that is not deployed to the node**, including models you pulled yourself. On a machine where you already use Ollama, run a separate instance for Xinity and point `OLLAMA_URL` at it:
 
 ```bash
-OLLAMA_HOST=127.0.0.1:11435 OLLAMA_MODELS="$HOME/.xinity-ollama/models" ollama serve
+OLLAMA_HOST=127.0.0.1:11400 OLLAMA_MODELS="$HOME/.xinity-ollama/models" ollama serve
 ```
 
 ### vLLM Driver
