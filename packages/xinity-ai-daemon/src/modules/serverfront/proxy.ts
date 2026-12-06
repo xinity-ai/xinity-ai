@@ -2,6 +2,7 @@ import type { Server, WebSocketHandler } from "bun";
 import { createRequestVerifier, type VerifyFailure } from "common-env";
 import { resolveInstallation } from "../model-registry";
 import { getAuthToken } from "../statekeeper";
+import { config } from "../../config";
 import { rootLogger } from "../../logger";
 
 const log = rootLogger.child({ name: "proxy" });
@@ -38,11 +39,25 @@ function refuseUnsigned(req: Request, url: URL): Response | null {
   return new Response(`Unauthorized: ${refusalDetail(result.reason)}`, { status: 401 });
 }
 
+type ProxyInstallation = NonNullable<ReturnType<typeof resolveInstallation>>;
+
 type ProxyTarget = {
   installationId: string;
-  installation: NonNullable<ReturnType<typeof resolveInstallation>>;
+  installation: ProxyInstallation;
   backendPath: string;
 };
+
+const localEngineBase = ({ port }: ProxyInstallation) => `http://127.0.0.1:${port}`;
+
+// One Ollama server per node serves every Ollama installation, so its assigned port means nothing here.
+const BACKEND_BASE_BY_DRIVER: Record<string, (installation: ProxyInstallation) => string> = {
+  vllm: localEngineBase,
+  ollama: () => config.ollamaUrl.replace(/\/+$/, ""),
+};
+
+function backendBase(installation: ProxyInstallation): string {
+  return (BACKEND_BASE_BY_DRIVER[installation.driver] ?? localEngineBase)(installation);
+}
 
 function resolveProxyTarget(req: Request, url: URL): ProxyTarget | Response {
   const refused = refuseUnsigned(req, url);
@@ -70,7 +85,7 @@ export async function handleProxyRequest(req: Request, url: URL): Promise<Respon
     return target;
   }
   const { installationId, installation, backendPath } = target;
-  const backendUrl = `http://127.0.0.1:${installation.port}${backendPath}`;
+  const backendUrl = `${backendBase(installation)}${backendPath}`;
 
   try {
     return await fetch(backendUrl, {
@@ -82,7 +97,7 @@ export async function handleProxyRequest(req: Request, url: URL): Promise<Respon
       timeout: false,
     });
   } catch (err) {
-    log.error({ err, installationId, specifier: installation.specifier, port: installation.port, path: backendPath }, "Proxy backend error");
+    log.error({ err, installationId, specifier: installation.specifier, backendUrl }, "Proxy backend error");
     return new Response(null, { status: 502 });
   }
 }
@@ -104,7 +119,7 @@ export function handleProxyUpgrade(req: Request, url: URL, server: Server<ProxyS
   }
   const data: ProxySocketData = {
     installationId: target.installationId,
-    backendUrl: `ws://127.0.0.1:${target.installation.port}${target.backendPath}`,
+    backendUrl: `${backendBase(target.installation).replace(/^http/, "ws")}${target.backendPath}`,
   };
   if (server.upgrade(req, { data })) {
     return undefined;

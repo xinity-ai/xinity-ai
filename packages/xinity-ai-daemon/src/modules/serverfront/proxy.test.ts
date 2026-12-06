@@ -6,7 +6,8 @@ import type { ProxySocketData } from "./proxy";
 
 let mockPort: number = 0;
 
-mock.module("../../config", () => ({ config: mockDaemonConfig({ STATE_DIR: "/tmp/test" }) }));
+const mockConfig = mockDaemonConfig({ STATE_DIR: "/tmp/test" });
+mock.module("../../config", () => ({ config: mockConfig }));
 
 const { getAuthToken } = await import("../statekeeper");
 const { updateRegistry } = await import("../model-registry");
@@ -59,12 +60,13 @@ beforeAll(() => {
   });
   if (server.port == null) throw new Error("Bun.serve did not allocate a TCP port");
   mockPort = server.port;
+  mockConfig.ollamaUrl = `http://127.0.0.1:${mockPort}`;
 
   // Accepts the connection and never answers, like an engine stuck before its handshake.
   stalledBackend = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
 
   updateRegistry([
-    { id: "inst-ollama", specifier: "llama3:latest", port: mockPort, driver: "ollama" },
+    { id: "inst-ollama", specifier: "llama3:latest", port: 1, driver: "ollama" },
     { id: "inst-vllm", specifier: "meta-llama/Llama-3.1-8B", port: mockPort, driver: "vllm" },
     { id: "inst-vllm-other-deployment", specifier: "meta-llama/Llama-3.1-8B", port: 1, driver: "vllm" },
     { id: "inst-dead", specifier: "dead-backend", port: 1, driver: "vllm" },
@@ -182,6 +184,21 @@ describe("proxy routing", () => {
     });
     expect(own.status).toBe(200);
     expect(other.status).toBe(502);
+  });
+
+  test("sends Ollama installations to OLLAMA_URL, not to their assigned port", async () => {
+    const configured = mockConfig.ollamaUrl;
+    mockConfig.ollamaUrl = `${configured}/`;
+    lastUpstreamRequest = null;
+    try {
+      const res = await proxyRequest("/proxy/inst-ollama/v1/chat/completions", {
+        body: { model: "llama3:latest", messages: [] },
+      });
+      expect(res.status).toBe(200);
+      expect(lastUpstreamRequest!.path).toBe("/v1/chat/completions");
+    } finally {
+      mockConfig.ollamaUrl = configured;
+    }
   });
 
   test("forwards query string to backend", async () => {
