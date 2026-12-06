@@ -33,6 +33,12 @@ function derivePullProgress(chunk: ProgressResponse): { lifecycleState: OllamaPu
   return { lifecycleState: lifecycleStateForOllamaStatus(chunk.status), progress };
 }
 
+// Ollama reads a reference without a tag as :latest, and `ollama list` always reports the tag.
+function withExplicitTag(model: string): string {
+  const name = model.slice(model.lastIndexOf("/") + 1);
+  return name.includes(":") ? model : `${model}:latest`;
+}
+
 /** Installation paired with its catalog-resolved Ollama provider tag. */
 type ResolvedInstallation = { installation: SyncInstallation; tag: string };
 
@@ -44,7 +50,7 @@ async function resolveInstallations(installations: Array<SyncInstallation>): Pro
       log.warn({ specifier: installation.specifier, installationId: installation.id }, "No ollama catalog entry for installation, skipping");
       continue;
     }
-    resolved.push({ installation, tag: entry.engineSpecifier });
+    resolved.push({ installation, tag: withExplicitTag(entry.engineSpecifier) });
   }
   return resolved;
 }
