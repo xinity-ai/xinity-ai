@@ -10,6 +10,7 @@
  *   - One node starts offline and toggles every 3 minutes
  *   - One node removed from the cluster while its installations survive
  *   - Two coupled nodes serving one replica of a model too large for either
+ *   - Mesh members forming overlapping meshes, with one link reached from one side only
  *
  * Deployments are managed, except one legacy and one canary rolling out over
  * a day, so every deployment type shows in the model hub.
@@ -37,8 +38,9 @@ import {
   asc,
   sql,
   inArray,
+  nodeMeshLinkT,
 } from "common-db";
-import type { GpuInfo, InstallationGroup, InterconnectPort } from "common-env";
+import { DEFAULT_MESH_PROBE_PORT, type GpuInfo, type InstallationGroup, type InterconnectPort } from "common-env";
 
 // Named the way a team names what it runs: by purpose, with a public name of its own, neither one the model's.
 const DEMO_NAMES: Record<string, { name: string; publicSpecifier: string }> = {
@@ -159,6 +161,33 @@ const SMALL_MACHINES: DemoMachine[] = [
   { host: "192.0.2.21", machineName: "H100 Inference Server", gpus: H100_GPUS, estCapacity: 79, baseUtilization: 28, models: [{ publicSpecifier: "qwen3-30b-a3b-instruct-fp8-vllm", driver: "vllm", estCapacity: 70 }], available: true },
   ...coupledPair(["192.0.2.31", "192.0.2.32"], COUPLED_MODEL),
 ];
+
+type MeshReach = [fromHost: string, toHost: string];
+const mutually = (a: string, b: string): MeshReach[] => [[a, b], [b, a]];
+const allMutually = (hosts: string[]) => hosts.flatMap((a, i) => hosts.slice(i + 1).flatMap((b) => mutually(a, b)));
+const meshAddressOf = (host: string) => `10.99.0.${host.split(".").at(-1)}`;
+
+// The coupled pair and the H100 form one mesh that overlaps a second one at the H100.
+const SMALL_MESH_REACHES: MeshReach[] = [
+  ...allMutually(["192.0.2.31", "192.0.2.32", "192.0.2.21"]),
+  ...mutually("192.0.2.21", "192.0.2.11"),
+  ...mutually("192.0.2.1", "192.0.2.2"),
+  ["192.0.2.2", "192.0.2.11"],
+];
+
+function largeMeshReaches(machines: DemoMachine[]): MeshReach[] {
+  const hostsOf = (machineName: string) => machines.filter((m) => m.machineName === machineName && !m.removed).map((m) => m.host);
+  const [h100] = hostsOf("H100 Inference Server");
+  const [firstA100] = hostsOf("A100 Cluster Node");
+  const [l40s] = hostsOf("L40S Workstation");
+  const coupled = machines.filter((m) => m.interconnect).map((m) => m.host);
+  return [
+    ...allMutually(hostsOf("A100 Cluster Node")),
+    ...allMutually([...coupled, h100!]),
+    ...mutually(h100!, firstA100!),
+    [l40s!, firstA100!],
+  ];
+}
 
 function generateLargeMachines(): DemoMachine[] {
   const machines: DemoMachine[] = [];
@@ -331,6 +360,8 @@ async function main() {
   const preset = presetName ?? "small";
   const minutes = Number(minutesArg) || 30;
   const machines = preset === "large" ? generateLargeMachines() : SMALL_MACHINES;
+  const meshReaches = preset === "large" ? largeMeshReaches(machines) : SMALL_MESH_REACHES;
+  const meshHosts = new Set(meshReaches.flat());
   const deadline = Date.now() + minutes * 60 * 1000;
 
   const [org] = await db.select().from(organizationT).orderBy(asc(organizationT.createdAt)).limit(1);
@@ -416,6 +447,7 @@ async function main() {
       driverVersions: machine.models.some((m) => m.driver === "vllm") ? { vllm: VLLM_VERSION } : { ollama: OLLAMA_VERSION },
       machineName: machine.machineName,
       interconnect: machine.interconnect ?? [],
+      mesh: meshHosts.has(machine.host) ? { address: meshAddressOf(machine.host), probePort: DEFAULT_MESH_PROBE_PORT } : null,
       deletedAt: machine.removed ? new Date() : null,
     }).returning();
 
@@ -439,6 +471,9 @@ async function main() {
       });
     }
   }
+
+  const nodeIdByHost = new Map(machines.map((machine, index) => [machine.host, nodeIds[index]!]));
+  await db.insert(nodeMeshLinkT).values(meshReaches.map(([fromHost, toHost]) => ({ nodeId: nodeIdByHost.get(fromHost)!, peerId: nodeIdByHost.get(toHost)! })));
 
   // Backfill one hour of usage events for all machines. Offline nodes have
   // history too, they processed requests before going down.
