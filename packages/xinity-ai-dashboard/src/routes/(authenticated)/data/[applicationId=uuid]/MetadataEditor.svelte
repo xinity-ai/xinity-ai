@@ -19,6 +19,7 @@
   let currentKey = $state("");
   let inputText = $state("");
   let inputRef = $state<HTMLInputElement>(null!);
+  const inputId = $props.id();
 
   $effect(() => {
     if (open) {
@@ -93,10 +94,9 @@
   <DialogPanel>
     <h3 class="text-lg font-semibold mb-4">Edit Metadata</h3>
 
-    <!-- Bound to the input with `for`: an unbound label would label its first control, the first entry's remove button. -->
     <label
-      for="metadata-entry-input"
-      class="flex flex-wrap gap-2 p-3 min-h-[48px] border rounded-md bg-background mb-4 cursor-text focus-within:ring-2 focus-within:ring-ring"
+      for={inputId}
+      class="flex flex-wrap gap-2 p-3 min-h-[48px] border rounded-md bg-background mb-4 cursor-text transition-[color,box-shadow] focus-within:border-ring focus-within:ring-ring/50 focus-within:ring-[3px]"
     >
       {#each entries as [key, value]}
         <span class="inline-flex items-center text-sm bg-muted rounded-md overflow-hidden">
@@ -122,7 +122,7 @@
         {/if}
         <input
           bind:this={inputRef}
-          id="metadata-entry-input"
+          id={inputId}
           type="text"
           aria-label={inputMode === "key" ? "Metadata key" : `Value for ${currentKey}`}
           class="flex-1 min-w-[80px] px-2 py-1 text-sm bg-transparent outline-none"
