@@ -12,7 +12,7 @@ import { collectRemoteState, createCachedHost } from "../remote/remote-probe.ts"
 import {
   type CheckResult,
   checkPostgresAndMigrations, checkRedis, checkServiceHealth, checkHealthEndpoint, probeDaemonHealth, checkSmtp,
-  checkInfoserverUrl, NO_COUPLING, type DaemonCoupling, readServiceDeprecations, serviceBaseUrl,
+  checkInfoserverUrl, checkGatewayUrl, NO_COUPLING, type DaemonCoupling, readServiceDeprecations, serviceBaseUrl,
   fileExistsCheck, serviceActiveCheck, isLocalUrl,
 } from "./doctor-probes.ts";
 
@@ -260,6 +260,7 @@ function requiredFieldsPresenceCheck(
 // same URL says nothing, and a later run on the same host gets its own fresh wrapper.
 const dbCheckCache = new WeakMap<Host, Map<string, CheckResult[]>>();
 const infoserverCheckCache = new WeakMap<Host, Map<string, CheckResult>>();
+const gatewayCheckCache = new WeakMap<Host, Map<string, CheckResult>>();
 
 function cacheFor<T>(caches: WeakMap<Host, Map<string, T>>, host: Host): Map<string, T> {
   let cache = caches.get(host);
@@ -296,6 +297,20 @@ async function pushInfoserverCheck(checks: CheckResult[], values: Record<string,
   checks.push(result);
 }
 
+async function pushGatewayCheck(checks: CheckResult[], values: Record<string, string>, host: Host): Promise<void> {
+  const rawUrl = values.GATEWAY_URL_INTERNAL || values.GATEWAY_URL;
+  if (!rawUrl) return;
+  const url = rawUrl.replace(/\/+$/, "");
+
+  const cache = cacheFor(gatewayCheckCache, host);
+  let result = cache.get(url);
+  if (!result) {
+    result = await checkGatewayUrl(host, url);
+    cache.set(url, result);
+  }
+  checks.push(result);
+}
+
 async function checkGatewayConnectivity(
   values: Record<string, string>,
   serviceActive: boolean,
@@ -324,6 +339,7 @@ async function checkDashboardConnectivity(
   const checks: CheckResult[] = [];
   await pushDbChecks(checks, values, host);
   await pushInfoserverCheck(checks, values, host);
+  await pushGatewayCheck(checks, values, host);
   if (values.MAIL_URL) checks.push(await checkSmtp(values.MAIL_URL, host));
   if (serviceActive) {
     const probeHealth = (scheme: "https" | "http") => {

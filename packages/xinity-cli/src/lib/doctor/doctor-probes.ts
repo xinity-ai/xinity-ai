@@ -344,6 +344,57 @@ export async function probeInfoserverVersion(host: Host, baseUrl: string, label:
   }
 }
 
+const GATEWAY_OPENAPI_TITLE = "Xinity AI Gateway";
+
+export async function checkGatewayUrl(
+  host: Host,
+  baseUrl: string,
+  label = "Gateway",
+): Promise<CheckResult> {
+  const url = baseUrl.replace(/\/+$/, "");
+  const curlArgs = url.startsWith("https:") ? ["-k"] : [];
+  const result = await host.run([
+    "curl", "-s", "-w", "\n%{http_code}",
+    "--connect-timeout", "5", "--max-time", "5",
+    ...curlArgs,
+    `${url}/openapi.json`,
+  ]);
+
+  const lastNewline = result.output.lastIndexOf("\n");
+  const body = lastNewline === -1 ? "" : result.output.slice(0, lastNewline);
+  const statusText = (lastNewline === -1 ? result.output : result.output.slice(lastNewline + 1)).trim();
+  const statusCode = parseInt(statusText, 10);
+
+  if (isNaN(statusCode) || statusCode === 0) {
+    return {
+      label,
+      status: "fail",
+      message: "Unreachable",
+      detail: statusText && statusText !== "000" ? statusText : "curl failed",
+    };
+  }
+  if (statusCode < 200 || statusCode >= 300) {
+    const failed: CheckResult = { label, status: "fail", message: `Returned ${statusCode}` };
+    return statusCode === 404
+      ? { ...failed, detail: `Endpoint /openapi.json not found at ${url}; check that the URL points to a Xinity gateway` }
+      : failed;
+  }
+
+  const spec = parseJson(body);
+  const info = spec?.info && typeof spec.info === "object" ? spec.info as Record<string, unknown> : undefined;
+  if (info?.title !== GATEWAY_OPENAPI_TITLE) {
+    return {
+      label,
+      status: "fail",
+      message: "Not a Xinity gateway",
+      detail: `Expected "${GATEWAY_OPENAPI_TITLE}" OpenAPI spec from ${url}/openapi.json`,
+    };
+  }
+
+  const version = typeof info.version === "string" && info.version ? `v${info.version}` : String(statusCode);
+  return { label, status: "pass", message: `Reachable (${version})` };
+}
+
 export async function checkInfoserverUrl(
   url: string,
   host: Host,
