@@ -70,13 +70,12 @@ function trimZero(formatted: string): string {
   return formatted.replace(/\.0$/, "");
 }
 
-export type NodeInterconnect = { coupledWith: string[]; issues: IssueDescription[] };
+export type NodeInterconnect = { coupled: boolean; issues: IssueDescription[] };
 
-export function interconnectOfNode(overview: InterconnectOverview, nodeId: string, nameOf: (nodeId: string) => string): NodeInterconnect {
+export function interconnectOfNode(overview: InterconnectOverview, nodeId: string): NodeInterconnect {
   const couplings = overview.couplings.filter((coupling) => coupling.nodeIds.includes(nodeId));
-  const peers = new Set(couplings.flatMap((coupling) => coupling.nodeIds).filter((id) => id !== nodeId));
   return {
-    coupledWith: [...peers].map(nameOf).sort(),
+    coupled: couplings.length > 0,
     issues: [
       ...overview.portIssues
         .filter(({ port }) => port.nodeId === nodeId)

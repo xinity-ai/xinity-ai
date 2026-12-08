@@ -72,6 +72,8 @@ While a deployment serves, its page has a Test button that opens the test fittin
 
 Real-time view of all GPU compute nodes (under Instance Settings > Compute). Shows summary stats: machines online, GPU count, compute load, tokens processed, energy consumption, and success rate. Per-node cards display GPU utilization rings, model badges with lifecycle states, and token/energy/success metrics. Auto-polls every 12 seconds.
 
+The **Mesh** view next to the machines draws the machines coupled by cable and the [mesh](daemon.md#mesh) members, with the links between them.
+
 Requires Prometheus (`PROMETHEUS_URL`) for live utilization and energy readings. See [Monitoring](monitoring.md) for setup.
 
 ## Data Management

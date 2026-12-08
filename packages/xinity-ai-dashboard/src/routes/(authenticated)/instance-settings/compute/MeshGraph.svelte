@@ -1,8 +1,14 @@
 <script lang="ts">
   import type { MeshOverview } from "common-env";
+  import type { Coupling } from "common-env/node-coupling";
   import { Maximize, Minus, Plus } from "@lucide/svelte";
 
-  let { mesh, nodeNames, class: className = "h-[28rem]" }: { mesh: MeshOverview; nodeNames: Map<string, string>; class?: string } = $props();
+  let { mesh, couplings, nodeNames, class: className = "h-[28rem]" }: {
+    mesh: MeshOverview;
+    couplings: Coupling[];
+    nodeNames: Map<string, string>;
+    class?: string;
+  } = $props();
 
   type Point = { x: number; y: number };
 
@@ -77,10 +83,21 @@
     return [...half(sorted), ...half(sorted.toReversed())];
   }
 
+  const cables = $derived(
+    couplings.flatMap(({ nodeIds }) => nodeIds.flatMap((a, i) => nodeIds.slice(i + 1).map((b) => [a, b] as [string, string]))),
+  );
+
+  const nodes = $derived(
+    [...new Map([
+      ...cables.flat().map((nodeId) => [nodeId, { nodeId, address: null as string | null }] as const),
+      ...mesh.members.map((member) => [member.nodeId, member] as const),
+    ]).values()].toSorted((a, b) => a.nodeId.localeCompare(b.nodeId)),
+  );
+
   const positions = $derived(
     layout(
-      mesh.members.map(({ nodeId }) => nodeId),
-      mesh.links.filter(({ mutual }) => mutual).map(({ nodeIds }) => nodeIds),
+      nodes.map(({ nodeId }) => nodeId),
+      [...mesh.links.filter(({ mutual }) => mutual).map(({ nodeIds }) => nodeIds as [string, string]), ...cables],
     ),
   );
 
@@ -116,7 +133,7 @@
   }
 
   $effect(() => {
-    const topology = JSON.stringify([mesh.members.map(({ nodeId }) => nodeId), mesh.links]);
+    const topology = JSON.stringify([nodes.map(({ nodeId }) => nodeId), mesh.links, cables]);
     if (width > 0 && topology !== fittedTopology) {
       fittedTopology = topology;
       fit();
@@ -183,17 +200,24 @@
           {#if !link.mutual}<title>Reached from one side only</title>{/if}
         </line>
       {/each}
-      {#each mesh.members as member (member.nodeId)}
-        {@const point = positions.get(member.nodeId)!}
+      {#each cables as cable}
+        {@const [a, b] = cable.map((id) => positions.get(id)!)}
+        <line x1={a!.x} y1={a!.y} x2={b!.x} y2={b!.y} class="stroke-xinity-purple" stroke-width="3.5" vector-effect="non-scaling-stroke">
+          <title>Coupled by cable</title>
+        </line>
+      {/each}
+      {#each nodes as node (node.nodeId)}
+        {@const point = positions.get(node.nodeId)!}
+        {@const name = nodeNames.get(node.nodeId) ?? node.nodeId}
         <g transform="translate({point.x} {point.y})">
           <circle r="7" class="fill-card stroke-foreground" stroke-width="2" vector-effect="non-scaling-stroke">
-            <title>{nodeNames.get(member.nodeId) ?? member.nodeId} ({member.address})</title>
+            <title>{node.address ? `${name} (${node.address})` : name}</title>
           </circle>
           {#if view.zoom >= NAME_MIN_ZOOM}
-            <text y="20" text-anchor="middle" class="fill-foreground text-[12px] font-medium">{nodeNames.get(member.nodeId) ?? member.nodeId}</text>
+            <text y="20" text-anchor="middle" class="fill-foreground text-[12px] font-medium">{name}</text>
           {/if}
-          {#if view.zoom >= ADDRESS_MIN_ZOOM}
-            <text y="33" text-anchor="middle" class="fill-muted-foreground text-[10px]">{member.address}</text>
+          {#if node.address && view.zoom >= ADDRESS_MIN_ZOOM}
+            <text y="33" text-anchor="middle" class="fill-muted-foreground text-[10px]">{node.address}</text>
           {/if}
         </g>
       {/each}
@@ -212,6 +236,9 @@
       <span class="w-2.5 h-2.5 rounded-sm" style:background-color={hull.color}></span>{hull.names.join(", ")}
     </span>
   {/each}
+  {#if cables.length > 0}
+    <span class="flex items-center gap-1.5"><span class="w-4 border-t-[3px] border-xinity-purple"></span>coupled by cable</span>
+  {/if}
   {#if hasOneSidedLinks}
     <span class="flex items-center gap-1.5"><span class="w-4 border-t-2 border-dashed border-warning"></span>reached from one side only</span>
   {/if}

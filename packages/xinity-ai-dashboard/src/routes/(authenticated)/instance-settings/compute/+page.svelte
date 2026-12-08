@@ -241,7 +241,7 @@
           {node}
           {rangeLabel}
           metrics={liveByNodeId.get(node.id) ?? null}
-          interconnect={interconnectOfNode(overview.interconnect, node.id, (id) => nodeNames.get(id) ?? id)}
+          interconnect={interconnectOfNode(overview.interconnect, node.id)}
           onRemove={requestRemoveNode}
         />
       {/each}

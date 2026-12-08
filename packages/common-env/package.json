@@ -35,6 +35,10 @@
       "types": "./src/node-coupling.ts",
       "default": "./src/node-coupling.ts"
     },
+    "./node-mesh": {
+      "types": "./src/node-mesh.ts",
+      "default": "./src/node-mesh.ts"
+    },
     "./deployment-types": {
       "types": "./src/deployment-types.ts",
       "default": "./src/deployment-types.ts"
