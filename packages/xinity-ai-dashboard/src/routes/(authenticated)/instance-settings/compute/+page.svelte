@@ -135,14 +135,11 @@
   <title>Compute · Xinity</title>
 </svelte:head>
 
-<div class="p-6 compact:p-3">
+<div>
   <div class="flex flex-wrap items-center justify-between gap-3 mb-6 compact:mb-3">
-    <div>
-      <h1 class="text-3xl font-bold">Compute</h1>
-      <p class="text-sm text-muted-foreground mt-1">
-        Your machines, live. Statistics are approximate over the selected range.
-      </p>
-    </div>
+    <p class="text-sm text-muted-foreground">
+      Your machines, live. Statistics are approximate over the selected range.
+    </p>
     <div class="flex rounded-lg border border-border bg-card p-0.5 text-sm" role="group" aria-label="Time range">
       {#each RANGES as range}
         <button

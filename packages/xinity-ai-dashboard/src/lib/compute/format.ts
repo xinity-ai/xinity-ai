@@ -1,5 +1,5 @@
 /** Display formatters and shared types for the compute overview page. */
-import type { GpuInfo } from "common-env";
+import type { GpuInfo, MeshOverview } from "common-env";
 import { describeCouplingIssue, describePortIssue, type InterconnectOverview, type IssueDescription } from "common-env/node-coupling";
 
 export type LiveMetricsNode = { nodeId: string; utilizationAvg: number; energyWh: number };
@@ -17,7 +17,7 @@ export type ComputeTotals = {
   machinesOnline: number; machinesTotal: number; gpuCount: number;
   requests: number; failedRequests: number; inputTokens: number; outputTokens: number;
 };
-export type ComputeOverview = { rangeHours: number; nodes: NodeSummary[]; totals: ComputeTotals; interconnect: InterconnectOverview };
+export type ComputeOverview = { rangeHours: number; nodes: NodeSummary[]; totals: ComputeTotals; interconnect: InterconnectOverview; mesh: MeshOverview };
 export type HistoryPoint = { t: number; tokens: number; requests: number };
 export type ComputeHistory = { rangeHours: number; bucketUnit: "hour" | "day"; bucketSeconds: number; buckets: number[]; series: { nodeId: string; points: HistoryPoint[] }[] };
 
