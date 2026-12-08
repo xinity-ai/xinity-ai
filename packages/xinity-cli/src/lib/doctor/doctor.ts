@@ -1,3 +1,4 @@
+import { GATEWAY_DEFAULT_PORT } from "../core/component-meta.ts";
 import { green, yellow, red, dim } from "picocolors";
 import { readManifest, type ComponentEntry } from "../up/manifest.ts";
 import { commandExistsOn, readSecrets, type Host } from "../core/host.ts";
@@ -297,9 +298,10 @@ async function pushInfoserverCheck(checks: CheckResult[], values: Record<string,
   checks.push(result);
 }
 
+const DEFAULT_GATEWAY_URL = `http://localhost:${GATEWAY_DEFAULT_PORT}`;
+
 async function pushGatewayCheck(checks: CheckResult[], values: Record<string, string>, host: Host): Promise<void> {
-  const rawUrl = values.GATEWAY_URL_INTERNAL || values.GATEWAY_URL;
-  if (!rawUrl) return;
+  const rawUrl = values.GATEWAY_URL_INTERNAL || values.GATEWAY_URL || DEFAULT_GATEWAY_URL;
   const url = rawUrl.replace(/\/+$/, "");
 
   const cache = cacheFor(gatewayCheckCache, host);

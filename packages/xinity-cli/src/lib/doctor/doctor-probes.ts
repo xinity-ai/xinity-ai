@@ -100,8 +100,8 @@ export async function checkServiceHealth(
   url: string,
   curlArgs: readonly string[] = [],
 ): Promise<CheckResult> {
-  const result = await curlStatus(host, url, curlArgs);
-  return statusCodeCheck(label, parseInt(result.output.trim(), 10), result.output);
+  const res = await curlStatus(host, url, curlArgs);
+  return statusCodeCheck(label, res.statusCode, res.rawOutput);
 }
 
 const PREDATES_HEALTH = `The service predates /health. Please update it.`;
@@ -112,26 +112,63 @@ export async function checkHealthEndpoint(
   baseUrl: string,
   curlArgs: readonly string[] = [],
 ): Promise<CheckResult> {
-  const result = await curlStatus(host, `${baseUrl}/health`, curlArgs);
-  return statusCodeCheck(label, parseInt(result.output.trim(), 10), result.output, PREDATES_HEALTH);
+  const res = await curlStatus(host, `${baseUrl}/health`, curlArgs);
+  return statusCodeCheck(label, res.statusCode, res.rawOutput, PREDATES_HEALTH);
 }
 
-function curlStatus(host: Host, url: string, curlArgs: readonly string[]) {
-  return host.run([
-    "curl", "-s", "-o", "/dev/null", "-w", "%{http_code}",
+type CurlResponse = {
+  statusCode: number;
+  body: string;
+  rawOutput: string;
+  exitCode: number;
+};
+
+async function curlStatus(
+  host: Host,
+  url: string,
+  curlArgs: readonly string[],
+  options: { includeBody?: boolean } = {},
+): Promise<CurlResponse> {
+  const outputArgs = options.includeBody ? ["-w", "\n%{http_code}"] : ["-o", "/dev/null", "-w", "%{http_code}"];
+  const result = await host.run([
+    "curl", "-s", ...outputArgs,
     "--connect-timeout", "5", "--max-time", "5",
     ...curlArgs,
     url,
   ]);
+  if (!options.includeBody) {
+    const rawOutput = result.output;
+    return {
+      statusCode: parseInt(rawOutput.trim(), 10),
+      body: "",
+      rawOutput,
+      exitCode: result.exitCode,
+    };
+  }
+  const lastNewline = result.output.lastIndexOf("\n");
+  const body = lastNewline === -1 ? "" : result.output.slice(0, lastNewline);
+  const statusText = (lastNewline === -1 ? result.output : result.output.slice(lastNewline + 1)).trim();
+  return {
+    statusCode: parseInt(statusText, 10),
+    body,
+    rawOutput: statusText,
+    exitCode: result.exitCode,
+  };
 }
 
-function statusCodeCheck(label: string, statusCode: number, curlOutput: string, notFoundDetail?: string): CheckResult {
+function statusCodeCheck(
+  label: string,
+  statusCode: number,
+  curlOutput: string,
+  notFoundDetail?: string,
+  unreachableDetail?: string,
+): CheckResult {
   if (isNaN(statusCode) || statusCode === 0) {
     return {
       label,
       status: "fail",
       message: "Unreachable",
-      detail: curlOutput || "curl failed",
+      detail: unreachableDetail || curlOutput || "curl failed",
     };
   }
   if (statusCode >= 200 && statusCode < 300) {
@@ -345,6 +382,7 @@ export async function probeInfoserverVersion(host: Host, baseUrl: string, label:
 }
 
 const GATEWAY_OPENAPI_TITLE = "Xinity AI Gateway";
+const TLS_CERT_HINT = "TLS certificate verification failed; ensure the gateway uses a trusted certificate";
 
 export async function checkGatewayUrl(
   host: Host,
@@ -352,35 +390,20 @@ export async function checkGatewayUrl(
   label = "Gateway",
 ): Promise<CheckResult> {
   const url = baseUrl.replace(/\/+$/, "");
-  const curlArgs = url.startsWith("https:") ? ["-k"] : [];
-  const result = await host.run([
-    "curl", "-s", "-w", "\n%{http_code}",
-    "--connect-timeout", "5", "--max-time", "5",
-    ...curlArgs,
-    `${url}/openapi.json`,
-  ]);
-
-  const lastNewline = result.output.lastIndexOf("\n");
-  const body = lastNewline === -1 ? "" : result.output.slice(0, lastNewline);
-  const statusText = (lastNewline === -1 ? result.output : result.output.slice(lastNewline + 1)).trim();
-  const statusCode = parseInt(statusText, 10);
-
-  if (isNaN(statusCode) || statusCode === 0) {
-    return {
-      label,
-      status: "fail",
-      message: "Unreachable",
-      detail: statusText && statusText !== "000" ? statusText : "curl failed",
-    };
-  }
-  if (statusCode < 200 || statusCode >= 300) {
-    const failed: CheckResult = { label, status: "fail", message: `Returned ${statusCode}` };
-    return statusCode === 404
-      ? { ...failed, detail: `Endpoint /openapi.json not found at ${url}; check that the URL points to a Xinity gateway` }
-      : failed;
+  const res = await curlStatus(host, `${url}/openapi.json`, [], { includeBody: true });
+  const certFailed = res.exitCode === 60 || /certificate|self[- ]signed|ssl/i.test(res.rawOutput);
+  const check = statusCodeCheck(
+    label,
+    res.statusCode,
+    res.rawOutput,
+    `Endpoint /openapi.json not found at ${url}; check that the URL points to a Xinity gateway`,
+    certFailed ? TLS_CERT_HINT : undefined,
+  );
+  if (check.status !== "pass") {
+    return check;
   }
 
-  const spec = parseJson(body);
+  const spec = parseJson(res.body);
   const info = spec?.info && typeof spec.info === "object" ? spec.info as Record<string, unknown> : undefined;
   if (info?.title !== GATEWAY_OPENAPI_TITLE) {
     return {
@@ -391,7 +414,7 @@ export async function checkGatewayUrl(
     };
   }
 
-  const version = typeof info.version === "string" && info.version ? `v${info.version}` : String(statusCode);
+  const version = typeof info.version === "string" && info.version ? `v${info.version}` : String(res.statusCode);
   return { label, status: "pass", message: `Reachable (${version})` };
 }
 

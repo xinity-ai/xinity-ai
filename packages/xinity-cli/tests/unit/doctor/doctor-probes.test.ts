@@ -221,18 +221,21 @@ describe("checkGatewayUrl", () => {
     }
   });
 
-  test("passes -k to curl for https URLs", async () => {
+  test("does not pass -k to curl for https URLs and hints at certificate failure", async () => {
     const host = new FakeHost({
       run: () => ({
-        ok: true,
-        output: `${JSON.stringify({ info: { title: "Xinity AI Gateway", version: "1.0.0" } })}\n200`,
+        ok: false,
+        exitCode: 60,
+        output: "\n000",
       }),
     });
 
     const result = await checkGatewayUrl(host, "https://gateway.internal:4010");
 
-    expect(result).toEqual({ label: "Gateway", status: "pass", message: "Reachable (v1.0.0)" });
-    expect(host.calls[0]).toContain(" -k ");
+    expect(result.status).toBe("fail");
+    expect(result.message).toBe("Unreachable");
+    expect(result.detail).toContain("certificate");
+    expect(host.calls[0]).not.toContain(" -k ");
     expect(host.calls[0]).toContain("https://gateway.internal:4010/openapi.json");
   });
 

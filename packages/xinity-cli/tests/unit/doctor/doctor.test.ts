@@ -37,6 +37,32 @@ function hostWithDashboardEnv(dashboardEnv: string) {
 }
 
 describe("runDoctor dashboard gateway check", () => {
+  test("defaults to http://localhost:4010 when neither GATEWAY_URL_INTERNAL nor GATEWAY_URL is set", async () => {
+    const host = new FakeHost({
+      files: {
+        "/opt/xinity/manifest.json": MANIFEST,
+        "/etc/xinity-ai/dashboard.env": "ORIGIN=http://localhost:4030\n",
+      },
+      run: (args) => {
+        if (args[0] === "curl" && args.at(-1) === "http://localhost:4010/openapi.json") {
+          return {
+            ok: true,
+            exitCode: 0,
+            output: `${JSON.stringify({ openapi: "3.1.0", info: { title: "Xinity AI Gateway", version: "0.27.2" } })}\n200`,
+          };
+        }
+        return { ok: false, output: "", exitCode: 1 };
+      },
+    });
+
+    const report = await runDoctor({ host, interactive: false });
+    const dashboard = report.components.find((c) => c.component === "dashboard");
+    const gatewayCheck = dashboard?.checks.find((c) => c.label === "Gateway");
+
+    expect(gatewayCheck).toEqual({ label: "Gateway", status: "pass", message: "Reachable (v0.27.2)" });
+    expect(host.calls.some((c) => c.includes("http://localhost:4010/openapi.json"))).toBe(true);
+  });
+
   test("prefers GATEWAY_URL_INTERNAL over GATEWAY_URL", async () => {
     const publicHits: string[] = [];
     const internalHits: string[] = [];
