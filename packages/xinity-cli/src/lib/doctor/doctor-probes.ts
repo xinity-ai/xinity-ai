@@ -1,7 +1,7 @@
 import postgres from "postgres";
 import { expectedMigrationCount } from "common-db";
 import { z } from "zod";
-import { groupMemberHealthSchema, interconnectPortSchema, meshHealthSchema, MESH_TRAFFIC_WARNING, parseMetricsAuth, reachableLocalHost, tetherConnectionSchema, type DeprecationReport, type GroupMemberHealth, type InterconnectPort, type MeshHealth, type TetherConnection } from "common-env";
+import { groupMemberHealthSchema, interconnectPortSchema, meshHealthSchema, parseMetricsAuth, reachableLocalHost, tetherConnectionSchema, type DeprecationReport, type GroupMemberHealth, type InterconnectPort, type MeshHealth, type TetherConnection } from "common-env";
 import { type Component, DAEMON_DEFAULT_PORT, DASHBOARD_DEFAULT_PORT, GATEWAY_DEFAULT_PORT, INFOSERVER_DEFAULT_PORT, TETHER_DEFAULT_PORT } from "../core/component-meta.ts";
 import type { Host } from "../core/host.ts";
 import { serviceManagerOf, serviceStatusOn } from "../up/service-manager.ts";
@@ -322,7 +322,7 @@ function meshCheck({ network, address }: MeshHealth): CheckResult {
       detail: "The node takes no part in the mesh until it has one. Check that the network is up on this host.",
     };
   }
-  return { label: "Mesh network", status: "warn", message: `${address} on ${network}`, detail: MESH_TRAFFIC_WARNING };
+  return { label: "Mesh network", status: "pass", message: `${address} on ${network}` };
 }
 
 export function isLocalUrl(url: string, expectedPort: string): boolean {

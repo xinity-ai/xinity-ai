@@ -105,10 +105,10 @@ describe("probeDaemonHealth", () => {
     });
   });
 
-  test("warns about a mesh member's open traffic, and fails one without an address on its network", async () => {
+  test("passes a mesh member with an address on its network, and fails one without", async () => {
     await withDaemon({ ok: true, mesh: { network: "tailscale0", address: "100.64.0.7" } }, async (baseUrl) => {
       const { checks } = await probeDaemonHealth(new FakeHost(), baseUrl, METRICS_AUTH);
-      expect(checks[1]).toMatchObject({ label: "Mesh network", status: "warn", message: "100.64.0.7 on tailscale0" });
+      expect(checks[1]).toMatchObject({ label: "Mesh network", status: "pass", message: "100.64.0.7 on tailscale0" });
     });
     await withDaemon({ ok: true, mesh: { network: "100.64.0.0/10", address: null } }, async (baseUrl) => {
       const { checks } = await probeDaemonHealth(new FakeHost(), baseUrl, METRICS_AUTH);
