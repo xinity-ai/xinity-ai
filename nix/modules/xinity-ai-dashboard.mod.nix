@@ -387,7 +387,11 @@
         systemd.services.xinity-ai-dashboard = {
           description = "Xinity AI Dashboard";
           wantedBy = [ "multi-user.target" ];
-          after = [ "network-online.target" ];
+          after = [
+            "network-online.target"
+            "xinity-db-migrate.service"
+            "xinity-infoserver.service"
+          ];
           wants = [ "network-online.target" ];
           environment = dynamicConfig.delegateToDashboard cfg.dashboardManaged ({
             HTTP_PORT = toString cfg.port;

@@ -139,7 +139,11 @@
         systemd.services.xinity-tether = {
           description = "Xinity Tether";
           wantedBy = [ "multi-user.target" ];
-          after = [ "network-online.target" ];
+          after = [
+            "network-online.target"
+            "xinity-db-migrate.service"
+            "xinity-infoserver.service"
+          ];
           wants = [ "network-online.target" ];
           environment = dynamicConfig.delegateToDashboard cfg.dashboardManaged ({
             PORT = toString cfg.port;
