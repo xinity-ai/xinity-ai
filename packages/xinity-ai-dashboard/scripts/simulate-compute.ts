@@ -175,17 +175,26 @@ const SMALL_MESH_REACHES: MeshReach[] = [
   ["192.0.2.2", "192.0.2.11"],
 ];
 
+// Every site's machines reach each other, a few machines bridge sites, and one bridge is reached from one side only.
 function largeMeshReaches(machines: DemoMachine[]): MeshReach[] {
-  const hostsOf = (machineName: string) => machines.filter((m) => m.machineName === machineName && !m.removed).map((m) => m.host);
-  const [h100] = hostsOf("H100 Inference Server");
-  const [firstA100] = hostsOf("A100 Cluster Node");
-  const [l40s] = hostsOf("L40S Workstation");
+  const hostsOf = (machineName: string) => machines.filter((m) => m.machineName === machineName && !m.interconnect).map((m) => m.host);
+  const ascents = hostsOf("Ascent GX10");
+  const rtx = hostsOf("RTX PRO 6000 Workstation");
+  const h100 = hostsOf("H100 Inference Server");
+  const a100 = hostsOf("A100 Cluster Node");
+  const l40s = hostsOf("L40S Workstation");
   const coupled = machines.filter((m) => m.interconnect).map((m) => m.host);
   return [
-    ...allMutually(hostsOf("A100 Cluster Node")),
-    ...allMutually([...coupled, h100!]),
-    ...mutually(h100!, firstA100!),
-    [l40s!, firstA100!],
+    ...Array.from({ length: 5 }, (_, site) => allMutually(ascents.slice(site * 5, site * 5 + 5))).flat(),
+    ...allMutually(rtx.slice(0, 6)),
+    ...allMutually(rtx.slice(6)),
+    ...allMutually([...h100, ...coupled]),
+    ...allMutually(a100),
+    ...allMutually(l40s),
+    ...mutually(h100[0]!, a100[0]!),
+    ...mutually(rtx[0]!, h100[1]!),
+    ...mutually(ascents[0]!, rtx[6]!),
+    [l40s[0]!, a100[0]!],
   ];
 }
 
