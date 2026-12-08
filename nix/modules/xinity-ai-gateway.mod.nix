@@ -131,9 +131,9 @@
         };
 
         responseCacheTtlSeconds = lib.mkOption {
-          type = lib.types.int;
+          type = lib.types.ints.positive;
           default = 3600;
-          description = "Time-to-live in seconds for cached LLM responses. Identical requests within this window are served from cache without hitting the inference backend. Set to 0 to disable caching.";
+          description = "Time-to-live in seconds for cached LLM responses. Identical requests within this window are served from cache without hitting the inference backend.";
         };
 
         infoserverUrl = lib.mkOption {
