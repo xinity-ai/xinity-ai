@@ -94,7 +94,7 @@ steps.)
 | `platforms` | Set when the variant needs a specific GPU vendor (e.g. CUDA-only quant kernels → `[nvidia]`). A `wrong_platform` failure is evidence. |
 | `engineArgs` | Extra serve flags (e.g. `["--max-model-len", "8192"]`). Note the blocked-args list in `model-fields.md`; system-managed flags are stripped. Carry a flag only once you can show it does something on **this** architecture. See "Vendor-recommended flags are not all universal". |
 | `requestParams` | Allowlist for the **non-standard** request fields this model needs forwarded: `top_k`, `min_p`, `repetition_penalty`, `chat_template_kwargs.*` and the like. Standard OpenAI fields are the gateway's responsibility, so do **not** list one here just because the gateway does not forward it today. An entry states facts about the model; a gap elsewhere in the stack is a bug to fix there, and a workaround encoded here outlives the bug silently and becomes wrong data nobody re-examines. Validate anything you list ("A 200 is not proof" below). |
-| `downloadFilter` | Gitignore-style globs to narrow the download (e.g. pick one quant, drop `*.gguf`). |
+| `downloadFilter` | Globs applied after the daemon's default filter, the last matching rule winning. A plain glob excludes (`*.gguf`), and a leading `!` adds a file the defaults leave out (`!*.py`). |
 
 ## Verify it runs
 
@@ -426,14 +426,23 @@ empirical `X GiB needed` figure rather than the estimate.
 
 An entry without `hostWeightGb` is placed on one node only. Stating it, 0 included, says the entry
 has run as one installation across nodes, so state it only after that run. Start one `run-model`
-per node with the same `--nnodes`, `--master-addr` (rank 0's address) and a `--node-rank` each,
-and put the entry through the same checks as on one node: a real request, every
-declared capability. Then copy the `hostWeightGb` that `derive-sizing` prints.
+per node with the same `--nnodes` and a `--node-rank` each. Rank 0 serves and the other ranks run
+headless. Each node needs a coupled RDMA port with a neighbour on it (`xinity stack doctor` shows
+why one is missing). run-model takes the member addresses on those ports itself, so there is no
+address to pass. Then put the entry through the same checks as on one node: a real request, every
+declared capability. Copy the `hostWeightGb` that `derive-sizing` prints.
 
 The usual failure is an `engineArgs` flag that only works within one machine. Such a flag starts
 fine on one node and breaks a rank on another, for example `--mm-processor-cache-type shm`, which
 needs `lru` across nodes. Fix the flag rather than adding a `nodes` limit, unless the model itself
 cannot be split.
+
+**Bracket an authored `minKvCacheGb` again across nodes.** The daemon gives each rank the floor times
+the share of KV heads a card holds, which is half the floor across two ranks of a model with two KV
+heads. Cache that every rank holds whole is not shared out that way, for example a sparse-attention
+indexer's keys, so such a rank can need more than its share and abort with `X GiB KV cache is
+needed`. Pass the same `--kv-cache` to every rank, bracket the figure that starts, and keep the
+larger of the one-node and the multi-node floor.
 
 ### Confirm the version floor (`engineVersions.min`)
 

@@ -2698,12 +2698,7 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "deployment_type_row_check": {
-          "name": "deployment_type_row_check",
-          "value": "num_nonnulls(\"deployment\".\"legacy_id\", \"deployment\".\"managed_id\", \"deployment\".\"canary_id\", \"deployment\".\"external_id\") = 1 AND CASE \"deployment\".\"type\"\n    WHEN 'legacy' THEN \"deployment\".\"legacy_id\" IS NOT NULL\n    WHEN 'managed' THEN \"deployment\".\"managed_id\" IS NOT NULL\n    WHEN 'canary' THEN \"deployment\".\"canary_id\" IS NOT NULL\n    WHEN 'external' THEN \"deployment\".\"external_id\" IS NOT NULL\n    ELSE false\n  END"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.model_installation_state": {
