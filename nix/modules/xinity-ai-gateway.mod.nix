@@ -2,6 +2,7 @@
   flake.nixosModules.gateway = moduleWithSystem ({ self' }: { config, lib, pkgs, ... }:
     let
       cfg = config.services.xinity-ai-gateway;
+      unprivileged = import ./lib/unprivileged-service.nix { inherit lib pkgs; };
       s3Options = import ./lib/s3-options.nix { inherit lib; };
       dynamicConfig = import ./lib/dynamic-config.nix { inherit lib; };
 
@@ -299,6 +300,8 @@
           }
         ];
 
+        users = unprivileged.users "xinity-ai-gateway";
+
         systemd.services.xinity-ai-gateway = {
           description = "Xinity AI Gateway";
           wantedBy = [ "multi-user.target" ];
@@ -394,7 +397,8 @@
             RestartSec = 5;
             RestartSteps = 10;
             RestartMaxDelaySec = 300;
-          } // lib.optionalAttrs (loadCredentialEntries != [ ]) {
+          } // unprivileged.serviceConfig { user = "xinity-ai-gateway"; inherit (cfg) port logDir; }
+          // lib.optionalAttrs (loadCredentialEntries != [ ]) {
             LoadCredential = loadCredentialEntries;
           };
         };

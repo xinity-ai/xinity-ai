@@ -2,6 +2,7 @@
   flake.nixosModules.dashboard = moduleWithSystem ({ self' }: { config, lib, pkgs, ... }:
     let
       cfg = config.services.xinity-ai-dashboard;
+      unprivileged = import ./lib/unprivileged-service.nix { inherit lib pkgs; };
       s3Options = import ./lib/s3-options.nix { inherit lib; };
       dynamicConfig = import ./lib/dynamic-config.nix { inherit lib; };
 
@@ -384,6 +385,8 @@
           }
         ];
 
+        users = unprivileged.users "xinity-ai-dashboard";
+
         systemd.services.xinity-ai-dashboard = {
           description = "Xinity AI Dashboard";
           wantedBy = [ "multi-user.target" ];
@@ -505,7 +508,8 @@
             RestartSec = 5;
             RestartSteps = 10;
             RestartMaxDelaySec = 300;
-          } // lib.optionalAttrs (loadCredentialEntries != [ ]) {
+          } // unprivileged.serviceConfig { user = "xinity-ai-dashboard"; inherit (cfg) port logDir; }
+          // lib.optionalAttrs (loadCredentialEntries != [ ]) {
             LoadCredential = loadCredentialEntries;
           };
         };

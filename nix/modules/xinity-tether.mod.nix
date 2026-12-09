@@ -2,6 +2,7 @@
   flake.nixosModules.tether = moduleWithSystem ({ self' }: { config, lib, pkgs, ... }:
     let
       cfg = config.services.xinity-tether;
+      unprivileged = import ./lib/unprivileged-service.nix { inherit lib pkgs; };
       dynamicConfig = import ./lib/dynamic-config.nix { inherit lib; };
 
       # [sync:dynamic-keys] - generated from the config declaration, do not edit
@@ -136,6 +137,8 @@
         networking.firewall.allowedTCPPorts =
           lib.mkIf cfg.openFirewall [ cfg.port ];
 
+        users = unprivileged.users "xinity-tether";
+
         systemd.services.xinity-tether = {
           description = "Xinity Tether";
           wantedBy = [ "multi-user.target" ];
@@ -186,7 +189,8 @@
             RestartSec = 5;
             RestartSteps = 10;
             RestartMaxDelaySec = 300;
-          } // lib.optionalAttrs (loadCredentialEntries != [ ]) {
+          } // unprivileged.serviceConfig { user = "xinity-tether"; inherit (cfg) port logDir; }
+          // lib.optionalAttrs (loadCredentialEntries != [ ]) {
             LoadCredential = loadCredentialEntries;
           };
         };
