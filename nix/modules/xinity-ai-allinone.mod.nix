@@ -561,12 +561,13 @@
 
             # A password out of a secrets manager can hold anything, so it is encoded
             # before going into a URL. The Compose setup instead generates URL-safe ones.
-            encode() { ${pkgs.jq}/bin/jq -rn --arg v "$1" '$v|@uri'; }
+            # Read through stdin, since an argument is visible to every user in the process list.
+            encode() { ${pkgs.jq}/bin/jq -Rrs 'sub("\n+$"; "")|@uri' < "$1"; }
 
             if ${lib.boolToString cfg.dbConnectionUrl.enable}; then
               printf 'postgresql://%s:%s@127.0.0.1:%d/%s' \
                 '${whenOn cfg.dbConnectionUrl.enable cfg.dbConnectionUrl.user}' \
-                "$(encode "$(cat "$CREDENTIALS_DIRECTORY/pg-password")")" \
+                "$(encode "$CREDENTIALS_DIRECTORY/pg-password")" \
                 ${toString cfg.dbConnectionUrl.port} \
                 '${whenOn cfg.dbConnectionUrl.enable cfg.dbConnectionUrl.name}' \
                 > ${cfg.paths.dbConnectionUrl}
@@ -574,7 +575,7 @@
 
             if ${lib.boolToString redisAuthed}; then
               printf 'redis://:%s@127.0.0.1:%d' \
-                "$(encode "$(cat "$CREDENTIALS_DIRECTORY/redis-password")")" \
+                "$(encode "$CREDENTIALS_DIRECTORY/redis-password")" \
                 ${toString cfg.redisUrl.port} \
                 > ${cfg.paths.redisUrl}
             elif ${lib.boolToString cfg.redisUrl.enable}; then
