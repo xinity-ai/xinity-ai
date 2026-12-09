@@ -73,6 +73,8 @@ export type StreamResponseParams = {
   onFinished: (usage: LanguageModelUsage, text: string) => void;
   /** called on every stream part, so a caller's idle timeout can be reset */
   onChunk?: () => void;
+  /** called once the stream ends, whether it completed, failed or was aborted */
+  onSettled?: () => void;
 }
 
 /**
@@ -82,7 +84,7 @@ export type StreamResponseParams = {
 export function createResponseStream(params: StreamResponseParams): ReadableStream {
   const {
     result, orgId, responseId, messageItemId, createdAt, originalModel, body,
-    baseResponse, toolCalls, toolResults, include, abortSignal, onFinished, onChunk,
+    baseResponse, toolCalls, toolResults, include, abortSignal, onFinished, onChunk, onSettled,
   } = params;
 
   return new ReadableStream({
@@ -246,6 +248,8 @@ export function createResponseStream(params: StreamResponseParams): ReadableStre
         } catch {
           try { controller.error(error as Error); } catch {}
         }
+      } finally {
+        onSettled?.();
       }
     },
   });

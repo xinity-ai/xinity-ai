@@ -292,7 +292,10 @@ export const handleChatCompletion = withEndpointGuards({
     const timeoutSignal = idle?.signal ?? AbortSignal.timeout(config.inference.backendTimeoutMs());
     const signal = AbortSignal.any([req.signal, timeoutSignal]);
 
-    const backendResponse = await forwardPostJson(modelInfo.target, "/v1/chat/completions", fetchBody, signal);
+    const backendResponse = await forwardPostJson(modelInfo.target, "/v1/chat/completions", fetchBody, signal).catch((err) => {
+      idle?.clear();
+      throw err;
+    });
 
     return forwardOpenAIResponse({
       backendResponse,
