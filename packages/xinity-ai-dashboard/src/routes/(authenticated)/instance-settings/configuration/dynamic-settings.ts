@@ -269,6 +269,8 @@ const KIND_BY_JSON_TYPE: Record<string, FieldKind> = {
   array: "list",
 };
 
+export type Override = { value?: string; digest?: string; updatedBy: string | null; updatedAt: string };
+
 /** The part of a setting that survives the wire, since a schema cannot be serialized. */
 export type DynamicSettingSummary = {
   key: string;
