@@ -1,6 +1,7 @@
 import { $ } from "bun";
 import { totalmem, hostname } from "node:os";
 import { readdir, readFile, readlink } from "node:fs/promises";
+import { z } from "zod";
 import type { GpuInfo } from "common-env";
 import type { GpuVendor } from "common-env/model-catalog";
 import { rootLogger } from "../logger";
@@ -240,11 +241,30 @@ async function readSysfsFile(path: string): Promise<string | null> {
 }
 
 async function detectAmdGpusRocmSmi(): Promise<DetectedGpu[]> {
-  const output = await $`rocm-smi --showmeminfo vram`.throws(false).text();
-
-  if (!output.trim()) return [];
-
+  const output = await $`rocm-smi --showmeminfo vram --json`.throws(false).text();
   return parseRocmSmiOutput(output);
+}
+
+const rocmSmiCardSchema = z.looseObject({ "VRAM Total Memory (B)": z.string().regex(/^\d+$/) });
+
+export function parseRocmSmiOutput(json: string): DetectedGpu[] {
+  let cards: unknown;
+  try {
+    cards = JSON.parse(json);
+  } catch {
+    return [];
+  }
+  if (typeof cards !== "object" || cards === null) {
+    return [];
+  }
+  return Object.entries(cards).flatMap(([key, card]): DetectedGpu[] => {
+    const index = key.match(/^card(\d+)$/)?.[1];
+    const parsed = rocmSmiCardSchema.safeParse(card);
+    if (index === undefined || !parsed.success) {
+      return [];
+    }
+    return [{ vendor: "amd", name: `AMD GPU ${index}`, vramMb: bytesToMb(Number(parsed.data["VRAM Total Memory (B)"])) }];
+  });
 }
 
 function parseRocmSmiGpuLines<T>(text: string, parseLine: (line: string) => T | null): T[] {
@@ -253,24 +273,6 @@ function parseRocmSmiGpuLines<T>(text: string, parseLine: (line: string) => T | 
     .filter((line) => line.startsWith("GPU["))
     .map(parseLine)
     .filter((x): x is T => x !== null);
-}
-
-export function parseRocmSmiOutput(text: string): DetectedGpu[] {
-  return parseRocmSmiGpuLines(text, parseRocmSmiLine);
-}
-
-function parseRocmSmiLine(line: string): DetectedGpu | null {
-  const match = line.match(
-    /GPU\[(\d+)\]\s*:\s*(\d+)\s*MB\s*total/i
-  );
-  if (!match) return null;
-
-  const [, index, totalMemory] = match;
-  return {
-    vendor: "amd",
-    name: `AMD GPU ${index}`,
-    vramMb: Number(totalMemory) || 0,
-  };
 }
 
 export async function getAmdRuntimeStats(): Promise<GpuRuntimeStats[]> {
