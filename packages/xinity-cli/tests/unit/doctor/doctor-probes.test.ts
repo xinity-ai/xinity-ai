@@ -226,7 +226,7 @@ describe("checkGatewayUrl", () => {
       run: () => ({
         ok: false,
         exitCode: 60,
-        output: "\n000",
+        output: "\n__STATUS__000",
       }),
     });
 
@@ -237,6 +237,30 @@ describe("checkGatewayUrl", () => {
     expect(result.detail).toContain("certificate");
     expect(host.calls[0]).not.toContain(" -k ");
     expect(host.calls[0]).toContain("https://gateway.internal:4010/openapi.json");
+  });
+
+  test("ignores trailing stderr after the __STATUS__ marker when parsing status and body", async () => {
+    const body = JSON.stringify({ openapi: "3.1.0", info: { title: "Xinity AI Gateway", version: "0.27.2" } });
+    const gatewayHost = new FakeHost({
+      run: () => ({
+        ok: true,
+        exitCode: 0,
+        output: `${body}\n__STATUS__200\nWarning: Permanently added 'gateway.internal' to the list of known hosts.\n`,
+      }),
+    });
+    const healthHost = new FakeHost({
+      run: () => ({
+        ok: true,
+        exitCode: 0,
+        output: "\n__STATUS__200\nWelcome to Ubuntu 24.04 LTS\n",
+      }),
+    });
+
+    const gatewayResult = await checkGatewayUrl(gatewayHost, "http://gateway.internal:4010");
+    const healthResult = await checkHealthEndpoint(healthHost, "Health endpoint", "http://gateway.internal:4121");
+
+    expect(gatewayResult).toEqual({ label: "Gateway", status: "pass", message: "Reachable (v0.27.2)" });
+    expect(healthResult).toEqual({ label: "Health endpoint", status: "pass", message: "Reachable (200)" });
   });
 
   test("fails when /openapi.json belongs to a non-gateway service", async () => {

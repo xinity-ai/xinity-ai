@@ -123,35 +123,49 @@ type CurlResponse = {
   exitCode: number;
 };
 
+const CURL_STATUS_MARKER = "\n__STATUS__";
+
 async function curlStatus(
   host: Host,
   url: string,
   curlArgs: readonly string[],
   options: { includeBody?: boolean } = {},
 ): Promise<CurlResponse> {
-  const outputArgs = options.includeBody ? ["-w", "\n%{http_code}"] : ["-o", "/dev/null", "-w", "%{http_code}"];
+  const outputArgs = options.includeBody
+    ? ["-w", "\n__STATUS__%{http_code}"]
+    : ["-o", "/dev/null", "-w", "\n__STATUS__%{http_code}"];
   const result = await host.run([
     "curl", "-s", ...outputArgs,
     "--connect-timeout", "5", "--max-time", "5",
     ...curlArgs,
     url,
   ]);
-  if (!options.includeBody) {
-    const rawOutput = result.output;
+  const markerIdx = result.output.lastIndexOf(CURL_STATUS_MARKER);
+  if (markerIdx !== -1) {
+    const body = options.includeBody ? result.output.slice(0, markerIdx) : "";
+    const afterMarker = result.output.slice(markerIdx + CURL_STATUS_MARKER.length);
+    const statusText = afterMarker.split(/\r?\n/, 1)[0]!.trim();
     return {
-      statusCode: parseInt(rawOutput.trim(), 10),
-      body: "",
-      rawOutput,
+      statusCode: parseInt(afterMarker, 10),
+      body,
+      rawOutput: statusText,
       exitCode: result.exitCode,
     };
   }
-  const lastNewline = result.output.lastIndexOf("\n");
-  const body = lastNewline === -1 ? "" : result.output.slice(0, lastNewline);
-  const statusText = (lastNewline === -1 ? result.output : result.output.slice(lastNewline + 1)).trim();
+  if (result.output.startsWith("__STATUS__")) {
+    const afterMarker = result.output.slice("__STATUS__".length);
+    const statusText = afterMarker.split(/\r?\n/, 1)[0]!.trim();
+    return {
+      statusCode: parseInt(afterMarker, 10),
+      body: "",
+      rawOutput: statusText,
+      exitCode: result.exitCode,
+    };
+  }
   return {
-    statusCode: parseInt(statusText, 10),
-    body,
-    rawOutput: statusText,
+    statusCode: parseInt(result.output.trim(), 10),
+    body: "",
+    rawOutput: result.output,
     exitCode: result.exitCode,
   };
 }
@@ -391,7 +405,7 @@ export async function checkGatewayUrl(
 ): Promise<CheckResult> {
   const url = baseUrl.replace(/\/+$/, "");
   const res = await curlStatus(host, `${url}/openapi.json`, [], { includeBody: true });
-  const certFailed = res.exitCode === 60 || /certificate|self[- ]signed|ssl/i.test(res.rawOutput);
+  const certFailed = res.exitCode === 60;
   const check = statusCodeCheck(
     label,
     res.statusCode,

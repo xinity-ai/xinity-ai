@@ -48,7 +48,7 @@ describe("runDoctor dashboard gateway check", () => {
           return {
             ok: true,
             exitCode: 0,
-            output: `${JSON.stringify({ openapi: "3.1.0", info: { title: "Xinity AI Gateway", version: "0.27.2" } })}\n200`,
+            output: `${JSON.stringify({ openapi: "3.1.0", info: { title: "Xinity AI Gateway", version: "0.27.2" } })}\n__STATUS__200`,
           };
         }
         return { ok: false, output: "", exitCode: 1 };
