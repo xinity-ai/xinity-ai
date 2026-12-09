@@ -134,7 +134,7 @@ describe("derive", () => {
     expect(client.get()).toBe("client:60");
   });
 
-  test("a build that throws neither breaks the update nor discards the old value", async () => {
+  test("a build that throws keeps the old value until a later change builds again", async () => {
     const { config, push } = await startFed();
     const closed: string[] = [];
     let failing = false;
@@ -153,10 +153,12 @@ describe("derive", () => {
     failing = true;
     expect(push({ RESPONSE_CACHE_TTL_SECONDS: "60" })).toEqual(["cache.responseTtlSeconds"]);
     expect(closed).toEqual([]);
-    expect(() => client.get()).toThrow(/cannot build/);
+    expect(client.get()).toBe("client:3600");
 
     failing = false;
+    push({ RESPONSE_CACHE_TTL_SECONDS: "60", CACHE_MODEL_TTL_SECONDS: "30" });
     expect(client.get()).toBe("client:60");
+    expect(closed).toEqual(["client:3600"]);
   });
 
   test("a derivation selecting another one rebuilds behind it", async () => {
