@@ -1,4 +1,4 @@
-import { GATEWAY_DEFAULT_PORT } from "../core/component-meta.ts";
+import { GATEWAY_DEFAULT_PORT, type Component, ENV_DIR, SECRETS_DIR, INFOSERVER_DEFAULT_PORT, DASHBOARD_DEFAULT_PORT, DEFAULT_OLLAMA_URL } from "../core/component-meta.ts";
 import { green, yellow, red, dim } from "picocolors";
 import { readManifest, type ComponentEntry } from "../up/manifest.ts";
 import { commandExistsOn, readSecrets, type Host } from "../core/host.ts";
@@ -8,7 +8,6 @@ import { componentFields, categorizeFields, isRequired } from "../config/env-pro
 import { reachableLocalHost, type EnvField, type GroupMemberHealth, type InterconnectPort } from "common-env";
 import { parseEnvString } from "../config/env-file.ts";
 import { isServiceActiveOn, serviceManagerOf } from "../up/service-manager.ts";
-import { type Component, ENV_DIR, SECRETS_DIR, INFOSERVER_DEFAULT_PORT, DASHBOARD_DEFAULT_PORT, DEFAULT_OLLAMA_URL } from "../core/component-meta.ts";
 import { collectRemoteState, createCachedHost } from "../remote/remote-probe.ts";
 import {
   type CheckResult,
