@@ -1,3 +1,4 @@
+import { GATEWAY_DEFAULT_PORT, type Component, ENV_DIR, SECRETS_DIR, INFOSERVER_DEFAULT_PORT, DASHBOARD_DEFAULT_PORT, DEFAULT_OLLAMA_URL } from "../core/component-meta.ts";
 import { green, yellow, red, dim } from "picocolors";
 import { readManifest, type ComponentEntry } from "../up/manifest.ts";
 import { commandExistsOn, readSecrets, type Host } from "../core/host.ts";
@@ -7,12 +8,11 @@ import { componentFields, categorizeFields, isRequired } from "../config/env-pro
 import { reachableLocalHost, type EnvField, type GroupMemberHealth, type InterconnectPort } from "common-env";
 import { parseEnvString } from "../config/env-file.ts";
 import { isServiceActiveOn, serviceManagerOf } from "../up/service-manager.ts";
-import { type Component, ENV_DIR, SECRETS_DIR, INFOSERVER_DEFAULT_PORT, DASHBOARD_DEFAULT_PORT, DEFAULT_OLLAMA_URL } from "../core/component-meta.ts";
 import { collectRemoteState, createCachedHost } from "../remote/remote-probe.ts";
 import {
   type CheckResult,
   checkPostgresAndMigrations, checkRedis, checkServiceHealth, checkHealthEndpoint, probeDaemonHealth, checkSmtp,
-  checkInfoserverUrl, NO_COUPLING, type DaemonCoupling, readServiceDeprecations, serviceBaseUrl,
+  checkInfoserverUrl, checkGatewayUrl, NO_COUPLING, type DaemonCoupling, readServiceDeprecations, serviceBaseUrl,
   fileExistsCheck, serviceActiveCheck, isLocalUrl,
 } from "./doctor-probes.ts";
 
@@ -260,6 +260,7 @@ function requiredFieldsPresenceCheck(
 // same URL says nothing, and a later run on the same host gets its own fresh wrapper.
 const dbCheckCache = new WeakMap<Host, Map<string, CheckResult[]>>();
 const infoserverCheckCache = new WeakMap<Host, Map<string, CheckResult>>();
+const gatewayCheckCache = new WeakMap<Host, Map<string, CheckResult>>();
 
 function cacheFor<T>(caches: WeakMap<Host, Map<string, T>>, host: Host): Map<string, T> {
   let cache = caches.get(host);
@@ -296,6 +297,21 @@ async function pushInfoserverCheck(checks: CheckResult[], values: Record<string,
   checks.push(result);
 }
 
+const DEFAULT_GATEWAY_URL = `http://localhost:${GATEWAY_DEFAULT_PORT}`;
+
+async function pushGatewayCheck(checks: CheckResult[], values: Record<string, string>, host: Host): Promise<void> {
+  const rawUrl = values.GATEWAY_URL_INTERNAL || values.GATEWAY_URL || DEFAULT_GATEWAY_URL;
+  const url = rawUrl.replace(/\/+$/, "");
+
+  const cache = cacheFor(gatewayCheckCache, host);
+  let result = cache.get(url);
+  if (!result) {
+    result = await checkGatewayUrl(host, url);
+    cache.set(url, result);
+  }
+  checks.push(result);
+}
+
 async function checkGatewayConnectivity(
   values: Record<string, string>,
   serviceActive: boolean,
@@ -324,6 +340,7 @@ async function checkDashboardConnectivity(
   const checks: CheckResult[] = [];
   await pushDbChecks(checks, values, host);
   await pushInfoserverCheck(checks, values, host);
+  await pushGatewayCheck(checks, values, host);
   if (values.MAIL_URL) checks.push(await checkSmtp(values.MAIL_URL, host));
   if (serviceActive) {
     const probeHealth = (scheme: "https" | "http") => {

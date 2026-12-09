@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { checkHealthEndpoint, checkSmtp, probeDaemonHealth, readServiceDeprecations } from "../../../src/lib/doctor/doctor-probes.ts";
+import { checkGatewayUrl, checkHealthEndpoint, checkSmtp, probeDaemonHealth, readServiceDeprecations } from "../../../src/lib/doctor/doctor-probes.ts";
+import type { RunResult } from "../../../src/lib/core/host.ts";
 import { FakeHost } from "../../helpers/fake-host.ts";
 
 const SINCE = "2026-10-05T10:00:00.000Z";
@@ -173,5 +174,144 @@ describe("readServiceDeprecations", () => {
     await withDaemon({ ok: true }, async (baseUrl) => {
       expect(await read(baseUrl)).toEqual({ kind: "unchecked", reason: "it predates deprecation reports" });
     });
+  });
+});
+
+
+describe("checkGatewayUrl", () => {
+  class CurlFakeHost extends FakeHost {
+    override async run(args: string[]): Promise<RunResult> {
+      this.calls.push(args.join(" "));
+      if (args[0] !== "curl") return { ok: false, output: "", exitCode: 1 };
+      const proc = Bun.spawn(args, { stdout: "pipe", stderr: "pipe" });
+      const [stdout, exitCode] = await Promise.all([
+        new Response(proc.stdout).text(),
+        proc.exited,
+      ]);
+      return { ok: exitCode === 0, output: stdout, exitCode };
+    }
+  }
+
+  function realCurlHost() {
+    return new CurlFakeHost();
+  }
+
+  test("passes when /openapi.json serves the Xinity AI Gateway spec", async () => {
+    const seenPaths: string[] = [];
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        seenPaths.push(new URL(req.url).pathname);
+        if (new URL(req.url).pathname === "/openapi.json") {
+          return Response.json({ openapi: "3.1.0", info: { title: "Xinity AI Gateway", version: "0.27.2" } });
+        }
+        return new Response("Not found", { status: 404 });
+      },
+    });
+    try {
+      const host = realCurlHost();
+      const result = await checkGatewayUrl(host, `http://127.0.0.1:${server.port}/`);
+
+      expect(seenPaths).toEqual(["/openapi.json"]);
+      expect(result).toEqual({ label: "Gateway", status: "pass", message: "Reachable (v0.27.2)" });
+      expect(host.calls[0]).not.toContain(" -k ");
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("does not pass -k to curl for https URLs and hints at certificate failure", async () => {
+    const host = new FakeHost({
+      run: () => ({
+        ok: false,
+        exitCode: 60,
+        output: "\n__STATUS__000",
+      }),
+    });
+
+    const result = await checkGatewayUrl(host, "https://gateway.internal:4010");
+
+    expect(result.status).toBe("fail");
+    expect(result.message).toBe("Unreachable");
+    expect(result.detail).toContain("certificate");
+    expect(host.calls[0]).not.toContain(" -k ");
+    expect(host.calls[0]).toContain("https://gateway.internal:4010/openapi.json");
+  });
+
+  test("ignores trailing stderr after the __STATUS__ marker when parsing status and body", async () => {
+    const body = JSON.stringify({ openapi: "3.1.0", info: { title: "Xinity AI Gateway", version: "0.27.2" } });
+    const gatewayHost = new FakeHost({
+      run: () => ({
+        ok: true,
+        exitCode: 0,
+        output: `${body}\n__STATUS__200\nWarning: Permanently added 'gateway.internal' to the list of known hosts.\n`,
+      }),
+    });
+    const healthHost = new FakeHost({
+      run: () => ({
+        ok: true,
+        exitCode: 0,
+        output: "\n__STATUS__200\nWelcome to Ubuntu 24.04 LTS\n",
+      }),
+    });
+
+    const gatewayResult = await checkGatewayUrl(gatewayHost, "http://gateway.internal:4010");
+    const healthResult = await checkHealthEndpoint(healthHost, "Health endpoint", "http://gateway.internal:4121");
+
+    expect(gatewayResult).toEqual({ label: "Gateway", status: "pass", message: "Reachable (v0.27.2)" });
+    expect(healthResult).toEqual({ label: "Health endpoint", status: "pass", message: "Reachable (200)" });
+  });
+
+  test("fails when /openapi.json belongs to a non-gateway service", async () => {
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const path = new URL(req.url).pathname;
+        if (path === "/health") return Response.json({ ok: true });
+        if (path === "/openapi.json") return Response.json({ info: { title: "Some Other API", version: "1.0.0" } });
+        return new Response("Not found", { status: 404 });
+      },
+    });
+    try {
+      const result = await checkGatewayUrl(realCurlHost(), `http://127.0.0.1:${server.port}`);
+
+      expect(result.status).toBe("fail");
+      expect(result.message).toBe("Not a Xinity gateway");
+      expect(result.detail).toContain("Xinity AI Gateway");
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("fails with a clear hint when /openapi.json returns 404 (e.g. pointing at infoserver)", async () => {
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        if (new URL(req.url).pathname === "/health") return Response.json({ ok: true });
+        return new Response("Not found", { status: 404 });
+      },
+    });
+    try {
+      const result = await checkGatewayUrl(realCurlHost(), `http://127.0.0.1:${server.port}`);
+
+      expect(result.status).toBe("fail");
+      expect(result.message).toBe("Returned 404");
+      expect(result.detail).toContain("/openapi.json");
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("fails when the gateway address is unreachable", async () => {
+    const closed = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+    const port = closed.port;
+    await closed.stop(true);
+
+    const result = await checkGatewayUrl(realCurlHost(), `http://127.0.0.1:${port}`);
+
+    expect(result).toMatchObject({ label: "Gateway", status: "fail", message: "Unreachable" });
   });
 });
