@@ -1,6 +1,7 @@
 import { describe, test, expect } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { ownerFetch } from "./api-helpers";
+import { preconfigureDB, usageEventT } from "common-db";
+import { getSetupState, ownerFetch } from "./api-helpers";
 
 // The test run's egress policy allows this origin and no other.
 const ALLOWED_BASE_URL = "http://llm.e2e.test:8000/v1";
@@ -17,7 +18,20 @@ type ExternalDeployment = {
   };
 };
 
-type ExternalCredential = { id: string; label: string; keyHint: string; lastFailure: unknown };
+type ExternalCredential = { id: string; label: string; keyHint: string; lastFailure: unknown; lastUsedAt: string | null };
+
+async function recordCredentialUse(credentialId: string, createdAt: Date) {
+  if (!process.env.DB_CONNECTION_URL) {
+    throw new Error("DB_CONNECTION_URL not set; copy example.env to .env at the repo root");
+  }
+  const { orgId } = await getSetupState();
+  await preconfigureDB(process.env.DB_CONNECTION_URL).getDB().insert(usageEventT).values({
+    organizationId: orgId,
+    model: "upstream-model",
+    credentialId,
+    createdAt,
+  });
+}
 
 function createBody(baseUrl: string) {
   const publicSpecifier = `external-e2e-${randomUUID()}`;
@@ -118,6 +132,25 @@ describe("External deployments", () => {
       const body = await listed.text();
       expect(body).not.toContain("sk-e2e-secret");
       expect((JSON.parse(body) as ExternalCredential[]).map(({ id }) => id)).toEqual([credential.id]);
+    });
+  });
+
+  test("show when each credential last served a request", async () => {
+    await withExternalDeployment(async (deployment) => {
+      const credentials = `/api/deployments/${deployment.id}/credentials`;
+      const add = async (label: string, key: string) =>
+        (await (await ownerFetch(credentials, { method: "POST", body: JSON.stringify({ label, key }) })).json()) as ExternalCredential;
+      const used = await add("used", "sk-e2e-used-0123456789");
+      await add("idle", "sk-e2e-idle-0123456789");
+      const servedAt = new Date("2026-01-02T03:04:05.000Z");
+      await recordCredentialUse(used.id, servedAt);
+
+      const listed = (await (await ownerFetch(credentials)).json()) as ExternalCredential[];
+      const lastUsed = Object.fromEntries(listed.map(({ label, lastUsedAt }) => [label, lastUsedAt]));
+      expect(lastUsed).toEqual({ used: servedAt.toISOString(), idle: null });
+
+      const relabelled = await ownerFetch(`${credentials}/${used.id}`, { method: "PATCH", body: JSON.stringify({ label: "renamed" }) });
+      expect(((await relabelled.json()) as ExternalCredential).lastUsedAt).toBe(servedAt.toISOString());
     });
   });
 

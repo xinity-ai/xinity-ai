@@ -2,6 +2,7 @@
   flake.nixosModules.gateway = moduleWithSystem ({ self' }: { config, lib, pkgs, ... }:
     let
       cfg = config.services.xinity-ai-gateway;
+      unprivileged = import ./lib/unprivileged-service.nix { inherit lib pkgs; };
       s3Options = import ./lib/s3-options.nix { inherit lib; };
       dynamicConfig = import ./lib/dynamic-config.nix { inherit lib; };
 
@@ -131,9 +132,9 @@
         };
 
         responseCacheTtlSeconds = lib.mkOption {
-          type = lib.types.int;
+          type = lib.types.ints.positive;
           default = 3600;
-          description = "Time-to-live in seconds for cached LLM responses. Identical requests within this window are served from cache without hitting the inference backend. Set to 0 to disable caching.";
+          description = "Time-to-live in seconds for cached LLM responses. Identical requests within this window are served from cache without hitting the inference backend.";
         };
 
         infoserverUrl = lib.mkOption {
@@ -299,10 +300,16 @@
           }
         ];
 
+        users = unprivileged.users "xinity-ai-gateway";
+
         systemd.services.xinity-ai-gateway = {
           description = "Xinity AI Gateway";
           wantedBy = [ "multi-user.target" ];
-          after = [ "network-online.target" ];
+          after = [
+            "network-online.target"
+            "xinity-db-migrate.service"
+            "xinity-infoserver.service"
+          ];
           wants = [ "network-online.target" ];
           environment = dynamicConfig.delegateToDashboard cfg.dashboardManaged ({
             HOST = cfg.host;
@@ -390,7 +397,8 @@
             RestartSec = 5;
             RestartSteps = 10;
             RestartMaxDelaySec = 300;
-          } // lib.optionalAttrs (loadCredentialEntries != [ ]) {
+          } // unprivileged.serviceConfig { user = "xinity-ai-gateway"; inherit (cfg) port logDir; }
+          // lib.optionalAttrs (loadCredentialEntries != [ ]) {
             LoadCredential = loadCredentialEntries;
           };
         };

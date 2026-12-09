@@ -1327,6 +1327,28 @@ describe("handleChatCompletion, usage recording", () => {
     expect(lastUpstreamBody?.stream_options).toEqual({ include_usage: true, continuous_usage_stats: true });
   });
 
+  test("asks an external endpoint only for the standard final usage on a streaming call", async () => {
+    getModelInfo.mockImplementationOnce(async () => modelFound({
+      target: {
+        type: "external",
+        kind: "openai-compatible",
+        baseUrl: `http://localhost:${mockPort}/v1`,
+        credentials: [{ id: "cred-1", label: "team-a", headers: { authorization: "Bearer sk-test" } }],
+        served: { id: "cred-1", label: "team-a", headers: { authorization: "Bearer sk-test" } },
+      },
+      specifier: "upstream-model",
+      model: "upstream-model",
+      type: "chat",
+      maxContextLength: 131072,
+      release: () => {},
+    }));
+
+    const res = await handleChatCompletion(chatRequest({ stream: true }));
+    await res.text();
+
+    expect(lastUpstreamBody?.stream_options).toEqual({ include_usage: true });
+  });
+
   test("a model's requestParams cannot turn off continuous_usage_stats", async () => {
     getModelInfo.mockImplementationOnce(async () => modelFound({
       target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },

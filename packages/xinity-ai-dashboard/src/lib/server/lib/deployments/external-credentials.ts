@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { deploymentExternalCredentialT, inArray, sql, usageEventT } from "common-db";
+import { deploymentExternalCredentialT, getTableName, inArray, sql, usageEventT } from "common-db";
 import type { SecretKeyring } from "common-env";
 import { getDB } from "$lib/server/db";
 import { secretKeyring } from "$lib/server/lib/instance/secret-keyring";
@@ -14,6 +14,10 @@ function keyHintOf(key: string): string {
   return key.length >= MIN_HINTED_KEY_LENGTH ? key.slice(-HINT_CHARS) : "";
 }
 
+// Drizzle drops the table prefix of columns in single-table selects and returning clauses,
+// which would bind a bare "id" in the subquery to usage_event.id.
+const outerCredentialId = sql`${sql.identifier(getTableName(deploymentExternalCredentialT))}.${sql.identifier(deploymentExternalCredentialT.id.name)}`;
+
 const listed = {
   id: deploymentExternalCredentialT.id,
   label: deploymentExternalCredentialT.label,
@@ -21,7 +25,7 @@ const listed = {
   lastFailure: deploymentExternalCredentialT.lastFailure,
   createdAt: deploymentExternalCredentialT.createdAt,
   // Read through usage_event_credential_id_created_at_idx, one index entry per key.
-  lastUsedAt: sql<Date | null>`(SELECT max(${usageEventT.createdAt}) FROM ${usageEventT} WHERE ${usageEventT.credentialId} = ${deploymentExternalCredentialT.id})`
+  lastUsedAt: sql<Date | null>`(SELECT max(${usageEventT.createdAt}) FROM ${usageEventT} WHERE ${usageEventT.credentialId} = ${outerCredentialId})`
     .mapWith(usageEventT.createdAt),
 };
 

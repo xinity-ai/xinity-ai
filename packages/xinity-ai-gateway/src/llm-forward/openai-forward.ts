@@ -353,8 +353,7 @@ export function forwardOpenAIResponse<Chunk extends StreamChunkLike, Acc, Choice
   onStreamEnd?: () => void;
 }): Response | Promise<Response> {
   if (!backendResponse.ok) {
-    onStreamEnd?.();
-    return forwardBackendError(backendResponse, log, route);
+    return forwardBackendError(backendResponse, log, route).finally(onStreamEnd);
   }
   if (stream) {
     return forwardOpenAIStream({ backendResponse, originalModel, includeUsage, spec: streamSpec, logFields, log, onStreamChunk, onStreamEnd });

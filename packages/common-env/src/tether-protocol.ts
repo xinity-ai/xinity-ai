@@ -243,6 +243,7 @@ export const tetherRefusalReasonSchema = z.enum([
   "identity_mismatch",
   "invalid_signature",
   "installation_not_owned",
+  "database_unavailable",
   "method_not_allowed",
 ]);
 export type TetherRefusalReason = z.infer<typeof tetherRefusalReasonSchema>;

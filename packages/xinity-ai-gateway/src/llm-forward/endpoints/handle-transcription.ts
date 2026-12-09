@@ -317,9 +317,14 @@ export async function handleTranscription(req: Request): Promise<Response> {
     const idle = wantsStream ? createIdleTimeout() : undefined;
     const timeoutSignal = idle?.signal ?? AbortSignal.timeout(config.inference.backendTimeoutMs());
     const signal = AbortSignal.any([req.signal, timeoutSignal]);
-    const backendResponse = await forwardPostForm(modelInfo.target, "/v1/audio/transcriptions", form as FormData, signal);
+    const backendResponse = await forwardPostForm(modelInfo.target, "/v1/audio/transcriptions", form as FormData, signal).catch((err) => {
+      idle?.clear();
+      throw err;
+    });
     if (!backendResponse.ok) {
-      return noteFailedRequest(await forwardBackendError(backendResponse, log, modelInfo));
+      const failure = await forwardBackendError(backendResponse, log, modelInfo);
+      idle?.clear();
+      return noteFailedRequest(failure);
     }
 
     if (wantsStream) {

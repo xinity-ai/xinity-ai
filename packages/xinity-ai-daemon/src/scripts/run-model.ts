@@ -322,8 +322,16 @@ async function startServer(config: VllmInstanceConfig): Promise<never> {
 
 async function stopServer(): Promise<void> {
   if (backend === "docker") {
-    await $`docker stop vllm-${id}`.nothrow();
-    await $`docker rm vllm-${id}`.nothrow();
+    for (const verb of ["stop", "rm"]) {
+      const { exitCode, stderr } = await $`docker ${verb} vllm-${id}`.quiet().nothrow();
+      if (exitCode !== 0) {
+        const reason = stderr.toString().trim();
+        if (reason.includes("No such container")) {
+          die(`no running instance found for --id ${id} (no container vllm-${id}).`, "not_running");
+        }
+        die(`could not stop container vllm-${id}: ${reason}`);
+      }
+    }
     console.error(`Stopped docker container vllm-${id}.`);
     emit({ ok: true, event: "stopped", backend, id });
     return;

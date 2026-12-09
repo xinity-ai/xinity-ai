@@ -6,8 +6,7 @@ import type { ApiCallInputMessage } from "common-db";
 import { rootLogger } from "../../logger";
 import { config } from "../../config";
 import { createIdleTimeout } from "../backend-fetch";
-import { forwardPostJson } from "../forward-target";
-import { STREAM_USAGE_OPTIONS } from "../stream-usage-options";
+import { forwardPostJson, streamOptions } from "../forward-target";
 import {
   forwardOpenAIResponse,
   type NonStreamSpec,
@@ -124,14 +123,17 @@ export const handleCompletion = withEndpointGuards({
       stream: body.stream,
     };
     if (body.stream) {
-      fetchBody.stream_options = STREAM_USAGE_OPTIONS;
+      fetchBody.stream_options = streamOptions(modelInfo.target);
     }
 
     const idle = body.stream ? createIdleTimeout() : undefined;
     const timeoutSignal = idle?.signal ?? AbortSignal.timeout(config.inference.backendTimeoutMs());
     const signal = AbortSignal.any([req.signal, timeoutSignal]);
 
-    const backendResponse = await forwardPostJson(modelInfo.target, "/v1/completions", fetchBody, signal);
+    const backendResponse = await forwardPostJson(modelInfo.target, "/v1/completions", fetchBody, signal).catch((err) => {
+      idle?.clear();
+      throw err;
+    });
 
     return forwardOpenAIResponse({
       backendResponse,

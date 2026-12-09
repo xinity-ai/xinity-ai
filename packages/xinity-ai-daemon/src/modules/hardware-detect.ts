@@ -1,6 +1,7 @@
 import { $ } from "bun";
 import { totalmem, hostname } from "node:os";
 import { readdir, readFile, readlink } from "node:fs/promises";
+import { z } from "zod";
 import type { GpuInfo } from "common-env";
 import type { GpuVendor } from "common-env/model-catalog";
 import { rootLogger } from "../logger";
@@ -10,13 +11,6 @@ const log = rootLogger.child({ name: "hardware-detect" });
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export type DetectedGpu = GpuInfo & { vendor: GpuVendor };
-
-export type GpuRuntimeStats = {
-  name: string;
-  totalMemory: number;
-  usedMemory: number;
-  freeMemory: number;
-};
 
 export type CapacitySource =
   | "nvidia"
@@ -89,16 +83,12 @@ async function detectNvidiaGpus(): Promise<DetectedGpu[]> {
   return [];
 }
 
-function parseNvidiaCsvLines<T>(csv: string, parseLine: (line: string) => T | null): T[] {
+export function parseNvidiaSmiOutput(csv: string): DetectedGpu[] {
   return csv
     .split("\n")
     .filter((line) => line.trim().length > 0)
-    .map(parseLine)
-    .filter((x): x is T => x !== null);
-}
-
-export function parseNvidiaSmiOutput(csv: string): DetectedGpu[] {
-  return parseNvidiaCsvLines(csv, parseNvidiaSmiLine);
+    .map(parseNvidiaSmiLine)
+    .filter((gpu): gpu is DetectedGpu => gpu !== null);
 }
 
 function parseNvidiaSmiLine(line: string): DetectedGpu | null {
@@ -112,35 +102,6 @@ function parseNvidiaSmiLine(line: string): DetectedGpu | null {
     ...(index && Number.isInteger(Number(index)) ? { index: Number(index) } : {}),
     ...(uuid ? { uuid } : {}),
     ...pciBusIdField(busId),
-  };
-}
-
-export async function getNvidiaRuntimeStats(): Promise<GpuRuntimeStats[]> {
-  const output =
-    await $`nvidia-smi --query-gpu=index,name,memory.total,memory.used,memory.free --format=csv,noheader,nounits`
-      .throws(false)
-      .text();
-
-  if (!output.trim()) return [];
-
-  return parseNvidiaRuntimeOutput(output);
-}
-
-export function parseNvidiaRuntimeOutput(csv: string): GpuRuntimeStats[] {
-  return parseNvidiaCsvLines(csv, parseNvidiaRuntimeLine);
-}
-
-function parseNvidiaRuntimeLine(line: string): GpuRuntimeStats | null {
-  const [_index, name, totalMemory, usedMemory, freeMemory] = line
-    .split(",")
-    .map((s) => s.trim());
-  if (!name) return null;
-
-  return {
-    name,
-    totalMemory: Number(totalMemory) || 0,
-    usedMemory: Number(usedMemory) || 0,
-    freeMemory: Number(freeMemory) || 0,
   };
 }
 
@@ -240,64 +201,30 @@ async function readSysfsFile(path: string): Promise<string | null> {
 }
 
 async function detectAmdGpusRocmSmi(): Promise<DetectedGpu[]> {
-  const output = await $`rocm-smi --showmeminfo vram`.throws(false).text();
-
-  if (!output.trim()) return [];
-
+  const output = await $`rocm-smi --showmeminfo vram --json`.throws(false).text();
   return parseRocmSmiOutput(output);
 }
 
-function parseRocmSmiGpuLines<T>(text: string, parseLine: (line: string) => T | null): T[] {
-  return text
-    .split("\n")
-    .filter((line) => line.startsWith("GPU["))
-    .map(parseLine)
-    .filter((x): x is T => x !== null);
-}
+const rocmSmiCardSchema = z.looseObject({ "VRAM Total Memory (B)": z.string().regex(/^\d+$/) });
 
-export function parseRocmSmiOutput(text: string): DetectedGpu[] {
-  return parseRocmSmiGpuLines(text, parseRocmSmiLine);
-}
-
-function parseRocmSmiLine(line: string): DetectedGpu | null {
-  const match = line.match(
-    /GPU\[(\d+)\]\s*:\s*(\d+)\s*MB\s*total/i
-  );
-  if (!match) return null;
-
-  const [, index, totalMemory] = match;
-  return {
-    vendor: "amd",
-    name: `AMD GPU ${index}`,
-    vramMb: Number(totalMemory) || 0,
-  };
-}
-
-export async function getAmdRuntimeStats(): Promise<GpuRuntimeStats[]> {
-  const output = await $`rocm-smi --showmeminfo vram`.throws(false).text();
-
-  if (!output.trim()) return [];
-
-  return parseRocmSmiRuntimeOutput(output);
-}
-
-export function parseRocmSmiRuntimeOutput(text: string): GpuRuntimeStats[] {
-  return parseRocmSmiGpuLines(text, parseRocmSmiRuntimeLine);
-}
-
-function parseRocmSmiRuntimeLine(line: string): GpuRuntimeStats | null {
-  const match = line.match(
-    /GPU\[(\d+)\]\s*:\s*(\d+)\s*MB\s*total,\s*(\d+)\s*MB\s*used,\s*(\d+)\s*MB\s*free/i
-  );
-  if (!match) return null;
-
-  const [, index, totalMemory, usedMemory, freeMemory] = match;
-  return {
-    name: `AMD GPU ${index}`,
-    totalMemory: Number(totalMemory) || 0,
-    usedMemory: Number(usedMemory) || 0,
-    freeMemory: Number(freeMemory) || 0,
-  };
+export function parseRocmSmiOutput(json: string): DetectedGpu[] {
+  let cards: unknown;
+  try {
+    cards = JSON.parse(json);
+  } catch {
+    return [];
+  }
+  if (typeof cards !== "object" || cards === null) {
+    return [];
+  }
+  return Object.entries(cards).flatMap(([key, card]): DetectedGpu[] => {
+    const index = key.match(/^card(\d+)$/)?.[1];
+    const parsed = rocmSmiCardSchema.safeParse(card);
+    if (index === undefined || !parsed.success) {
+      return [];
+    }
+    return [{ vendor: "amd", name: `AMD GPU ${index}`, vramMb: bytesToMb(Number(parsed.data["VRAM Total Memory (B)"])) }];
+  });
 }
 
 // ─── Intel detection (xpu-smi) ──────────────────────────────────────────────

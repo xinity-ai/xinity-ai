@@ -45,6 +45,7 @@ export function createDerivation<T, I, R>(deps: {
     try {
       next = { inputs, value: deps.build(inputs) };
     } catch {
+      built = stale;
       return;
     }
 

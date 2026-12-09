@@ -119,11 +119,13 @@
             "properties": {
               "weightGb": {
                 "type": "number",
+                "exclusiveMinimum": 0,
                 "description": "Memory consumed by this variant's weights, in GB, wherever the engine keeps them"
               },
               "activeWeightGb": {
                 "description": "Weights read per token by a mixture-of-experts variant, in GB. Present exactly when the model is a mixture of experts, so it must be set for every one: it decides the concurrency knee and, when the model spans nodes, the extra collective communicator its experts need. Absent means dense, where every weight participates. Capacity still needs the full weight",
-                "type": "number"
+                "type": "number",
+                "exclusiveMinimum": 0
               },
               "largestFileGb": {
                 "description": "Size of the largest weight file in the checkpoint, in GB. Loading holds copies of up to a few such files in host memory besides the installation's steady part",
@@ -166,7 +168,8 @@
               },
               "minKvCacheGb": {
                 "description": "Minimum KV-cache allocation in decimal GB. Optional once kvBytesPerToken is stated, because the floor then follows from it: one request at full context in whole 16-token blocks plus the block the engine keeps in reserve, and for a hybrid model its per-sequence state. Author it only to demand more than that floor, and expect the server to log any entry whose figure disagrees with the derived one by more than a factor of two",
-                "type": "number"
+                "type": "number",
+                "minimum": 0
               },
               "kvBytesPerToken": {
                 "description": "KV cache one token of context consumes, in bytes, i.e. 2 * num_hidden_layers * num_key_value_heads * head_dim * dtype_bytes. How many requests a deployment can serve at once follows from this and the cache it was given, so it is the figure concurrency is computed from",

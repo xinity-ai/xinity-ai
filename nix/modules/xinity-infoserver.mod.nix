@@ -2,6 +2,7 @@
   flake.nixosModules.infoserver = moduleWithSystem ({ self' }: { config, lib, pkgs, ... }:
     let
       cfg = config.services.xinity-infoserver;
+      unprivileged = import ./lib/unprivileged-service.nix { inherit lib pkgs; };
 
       removed = path: message:
         lib.mkRemovedOptionModule
@@ -107,6 +108,8 @@
       };
 
       config = lib.mkIf cfg.enable {
+        users = unprivileged.users "xinity-infoserver";
+
         systemd.services.xinity-infoserver = {
           description = "Xinity Infoserver";
           wantedBy = [ "multi-user.target" ];
@@ -136,7 +139,8 @@
             RestartSec = 5;
             RestartSteps = 10;
             RestartMaxDelaySec = 300;
-          } // lib.optionalAttrs (cfg.metricsAuthFile != null) {
+          } // unprivileged.serviceConfig { user = "xinity-infoserver"; inherit (cfg) port logDir; }
+          // lib.optionalAttrs (cfg.metricsAuthFile != null) {
             LoadCredential = [ "metrics-auth:${cfg.metricsAuthFile}" ];
           };
         };

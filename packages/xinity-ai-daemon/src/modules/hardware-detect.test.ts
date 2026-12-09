@@ -91,47 +91,42 @@ describe("parseNvidiaSmiOutput", () => {
 // ---------------------------------------------------------------------------
 
 describe("parseRocmSmiOutput", () => {
-  test("parses single AMD GPU line", () => {
-    const text = "GPU[0] : 16384 MB total";
-    const gpus = parseRocmSmiOutput(text);
+  test("parses a single AMD GPU", () => {
+    const json = JSON.stringify({ card0: { "VRAM Total Memory (B)": "17163091968", "VRAM Total Used Memory (B)": "10223616" } });
+    const gpus = parseRocmSmiOutput(json);
     expect(gpus).toHaveLength(1);
     expect(gpus[0]!.vendor).toBe("amd");
     expect(gpus[0]!.name).toBe("AMD GPU 0");
-    expect(gpus[0]!.vramMb).toBe(16384);
+    expect(gpus[0]!.vramMb).toBe(16368);
   });
 
   test("parses multiple AMD GPUs", () => {
-    const text = [
-      "GPU[0] : 32768 MB total",
-      "GPU[1] : 32768 MB total",
-    ].join("\n");
-    const gpus = parseRocmSmiOutput(text);
+    const json = JSON.stringify({
+      card0: { "VRAM Total Memory (B)": "34342961152", "VRAM Total Used Memory (B)": "10223616" },
+      card1: { "VRAM Total Memory (B)": "34342961152", "VRAM Total Used Memory (B)": "10223616" },
+    });
+    const gpus = parseRocmSmiOutput(json);
     expect(gpus).toHaveLength(2);
     expect(gpus[0]!.name).toBe("AMD GPU 0");
     expect(gpus[1]!.name).toBe("AMD GPU 1");
+    expect(gpus[1]!.vramMb).toBe(32752);
   });
 
-  test("returns empty for empty input", () => {
+  test("returns empty for empty or non-JSON output", () => {
     expect(parseRocmSmiOutput("")).toEqual([]);
+    expect(parseRocmSmiOutput("ERROR: GPU[0] : Unable to get VRAM information")).toEqual([]);
   });
 
-  test("ignores non-GPU lines (headers, separators)", () => {
-    const text = [
-      "======================== ROCm System Management Interface ========================",
-      "GPU[0] : 49152 MB total",
-      "======================== End of ROCm SMI Log ====================================",
-    ].join("\n");
-    const gpus = parseRocmSmiOutput(text);
-    expect(gpus).toHaveLength(1);
-    expect(gpus[0]!.vramMb).toBe(49152);
-  });
-
-  test("handles malformed GPU line gracefully", () => {
-    const text = "GPU[0] : some random text\nGPU[1] : 8192 MB total";
-    const gpus = parseRocmSmiOutput(text);
-    // First line doesn't match the regex → filtered out
+  test("skips entries that are not cards or carry no VRAM total", () => {
+    const json = JSON.stringify({
+      system: { "Driver version": "6.10.5" },
+      card0: { "VRAM Total Used Memory (B)": "10223616" },
+      card1: { "VRAM Total Memory (B)": "8573157376" },
+    });
+    const gpus = parseRocmSmiOutput(json);
     expect(gpus).toHaveLength(1);
     expect(gpus[0]!.name).toBe("AMD GPU 1");
+    expect(gpus[0]!.vramMb).toBe(8176);
   });
 });
 

@@ -223,7 +223,10 @@ async function runStreaming(prepared: PreparedRequest, genParams: GenerationPara
 
   const toolCalls: ToolCallItem[] = [];
   const toolResults: ToolResultData[] = [];
-  const baseResponse = await createAndSaveInProgressResponse(auth.orgId, responseId, createdAt, originalModel, body, creation);
+  const baseResponse = await createAndSaveInProgressResponse(auth.orgId, responseId, createdAt, originalModel, body, creation).catch((err) => {
+    idle?.clear();
+    throw err;
+  });
 
   const streamBody = createResponseStream({
     result: streamText(genParams),
@@ -231,8 +234,8 @@ async function runStreaming(prepared: PreparedRequest, genParams: GenerationPara
     baseResponse, toolCalls, toolResults, include,
     abortSignal: genParams.abortSignal,
     onChunk: idle?.reset,
+    onSettled: idle?.clear,
     onFinished: (usage, text) => {
-      idle?.clear();
       logChatUsage({
         ...logFields,
         usage,

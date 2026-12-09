@@ -260,6 +260,17 @@ export function groupOwning(key: string): DynamicGroup | undefined {
 
 type JsonSchema = { type?: string; enum?: string[]; default?: unknown; description?: string };
 
+type FieldKind = "number" | "integer" | "boolean" | "string" | "list";
+
+const KIND_BY_JSON_TYPE: Record<string, FieldKind> = {
+  number: "number",
+  integer: "integer",
+  boolean: "boolean",
+  array: "list",
+};
+
+export type Override = { value?: string; digest?: string; updatedBy: string | null; updatedAt: string };
+
 /** The part of a setting that survives the wire, since a schema cannot be serialized. */
 export type DynamicSettingSummary = {
   key: string;
@@ -268,7 +279,7 @@ export type DynamicSettingSummary = {
   description: string;
   defaultValue?: string;
   isSecret: boolean;
-  kind: "number" | "integer" | "boolean" | "string";
+  kind: FieldKind;
   enumValues?: string[];
 };
 
@@ -276,7 +287,7 @@ type FieldShape = {
   description: string;
   defaultValue?: string;
   isSecret: boolean;
-  kind: "number" | "integer" | "boolean" | "string";
+  kind: FieldKind;
   enumValues?: string[];
 };
 
@@ -286,7 +297,7 @@ function shapeOf(schema: z.ZodType): FieldShape {
     description: json.description ?? "",
     defaultValue: json.default === undefined ? undefined : String(json.default),
     isSecret: readLeafMeta(schema).secret === true,
-    kind: json.type === "number" || json.type === "integer" || json.type === "boolean" ? json.type : "string",
+    kind: KIND_BY_JSON_TYPE[json.type ?? ""] ?? "string",
     enumValues: json.enum,
   };
 }

@@ -175,7 +175,7 @@ services.xinity-ai.secrets = {
 };
 ```
 
-**File permissions:** Each host file just needs to be readable by the user the service runs as. The services run as `root` by default (override via `systemd.services.<name>.serviceConfig.User`), so any file readable by root is sufficient. With agenix:
+**File permissions:** systemd reads each of these files as root and hands it to the service, so a file readable by root is enough, even though the services themselves do not run as root (see [Service Users](#service-users)). With agenix:
 
 ```nix
 age.secrets.xinity-db-url = {
@@ -185,6 +185,15 @@ age.secrets.xinity-db-url = {
 ```
 
 All three tiers can be mixed. Direct values and `environmentFiles` entries take precedence over `_FILE` variants. For the full list of per-secret options, see the module source in [nix/modules/](../../nix/modules/).
+
+### Service Users
+
+The gateway, dashboard, infoserver and tether each run as their own system user (`xinity-ai-gateway`, `xinity-ai-dashboard`, `xinity-infoserver`, `xinity-tether`) in the shared group `xinity-ai`, and can write only to their log directory. The daemon runs as root, because it manages inference engines on the host.
+
+- **`logDir`** is handed to the `xinity-ai` group on every start, log files from earlier versions included, so several services can share one directory.
+- **Ports below 1024** work: a service configured with one gets the right to bind it.
+- **Files a service reads itself**, such as a custom `modelInfoDir`, must be readable by its user. Secrets and TLS files are not affected, because systemd reads those for the service.
+- **A database or Redis reached over a unix socket with peer authentication** sees the service user instead of `root`, so map that user there. The all-in-one setup connects over TCP with a password and needs nothing.
 
 ### Subdomains
 

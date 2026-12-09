@@ -12,8 +12,7 @@ import { config } from "../../config";
 import { processMessageMedia, mediaStore } from "../../media-store";
 import { callWillBeLogged } from "../usage";
 import { createIdleTimeout } from "../backend-fetch";
-import { acceptsStructuredOutputs, forwardPostJson } from "../forward-target";
-import { STREAM_USAGE_OPTIONS } from "../stream-usage-options";
+import { acceptsStructuredOutputs, forwardPostJson, streamOptions } from "../forward-target";
 import {
   forwardOpenAIResponse,
   type NonStreamSpec,
@@ -274,7 +273,7 @@ export const handleChatCompletion = withEndpointGuards({
     }
     // After the merge, so a model's request params cannot turn off the usage that recording needs.
     if (body.stream) {
-      fetchBody.stream_options = STREAM_USAGE_OPTIONS;
+      fetchBody.stream_options = streamOptions(modelInfo.target);
     }
 
     const logFields = {
@@ -292,7 +291,10 @@ export const handleChatCompletion = withEndpointGuards({
     const timeoutSignal = idle?.signal ?? AbortSignal.timeout(config.inference.backendTimeoutMs());
     const signal = AbortSignal.any([req.signal, timeoutSignal]);
 
-    const backendResponse = await forwardPostJson(modelInfo.target, "/v1/chat/completions", fetchBody, signal);
+    const backendResponse = await forwardPostJson(modelInfo.target, "/v1/chat/completions", fetchBody, signal).catch((err) => {
+      idle?.clear();
+      throw err;
+    });
 
     return forwardOpenAIResponse({
       backendResponse,

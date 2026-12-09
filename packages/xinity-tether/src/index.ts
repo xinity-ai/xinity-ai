@@ -262,6 +262,18 @@ async function handleHeartbeat(req: Request): Promise<Response> {
   return "refusal" in verified ? verified.refusal : Response.json({ ok: true });
 }
 
+// Past signature and payload checks, the reports only fail when the database does.
+function refuseOnDatabaseError(endpoint: Exclude<DaemonEndpoint, "stream">, handler: (req: Request) => Promise<Response>) {
+  return async (req: Request): Promise<Response> => {
+    try {
+      return await handler(req);
+    } catch (err) {
+      log.error({ err, endpoint }, "Report refused, the database is unavailable");
+      return refuse(endpoint, "database_unavailable", "Tether cannot reach its database", 503);
+    }
+  };
+}
+
 const serveTarget = buildListenTarget(config.server);
 const tls = config.tls && { cert: config.tls.cert, key: config.tls.key };
 
@@ -276,11 +288,15 @@ const server = Bun.serve({
     })),
     "/metrics": handleMetrics,
     "/api/v1/stream": httpMetrics.route("/api/v1/stream", handleSSEStream),
-    "/api/v1/status": httpMetrics.route("/api/v1/status", handleStatus),
-    "/api/v1/interconnect": httpMetrics.route("/api/v1/interconnect", handleInterconnect),
-    "/api/v1/heartbeat": httpMetrics.route("/api/v1/heartbeat", handleHeartbeat),
+    "/api/v1/status": httpMetrics.route("/api/v1/status", refuseOnDatabaseError("status", handleStatus)),
+    "/api/v1/interconnect": httpMetrics.route("/api/v1/interconnect", refuseOnDatabaseError("interconnect", handleInterconnect)),
+    "/api/v1/heartbeat": httpMetrics.route("/api/v1/heartbeat", refuseOnDatabaseError("heartbeat", handleHeartbeat)),
   },
   fetch: httpMetrics.route("<unmatched>", () => new Response("Not Found", { status: 404 })),
+  error(err) {
+    log.error({ err }, "Unhandled request error");
+    return new Response("Internal Server Error", { status: 500 });
+  },
 });
 
 log.info({ ...serveTarget, tls: !!tls }, `Tether started (${tls ? "https" : "http"})`);

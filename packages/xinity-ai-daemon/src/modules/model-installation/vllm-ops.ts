@@ -541,10 +541,10 @@ export function createDockerVllmOps(): VllmOps {
     },
 
     async ensureSetup() {
-      // Ensure cache directories exist with open permissions so the
-      // container process (which may run as any uid) can read/write.
+      // Open so the container process (which may run as any uid) can read/write, sticky so
+      // no local user can rename or replace an entry they do not own.
       await $`mkdir -p ${daemonConfig.vllm.hfCacheDir} ${daemonConfig.vllm.tritonCacheDir}`;
-      await $`chmod 777 ${daemonConfig.vllm.hfCacheDir} ${daemonConfig.vllm.tritonCacheDir}`;
+      await $`chmod 1777 ${daemonConfig.vllm.hfCacheDir} ${daemonConfig.vllm.tritonCacheDir}`;
     },
   };
 }
