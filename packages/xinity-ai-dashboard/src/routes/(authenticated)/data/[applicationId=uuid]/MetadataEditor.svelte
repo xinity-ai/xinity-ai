@@ -19,6 +19,7 @@
   let currentKey = $state("");
   let inputText = $state("");
   let inputRef = $state<HTMLInputElement>(null!);
+  const inputId = $props.id();
 
   $effect(() => {
     if (open) {
@@ -93,7 +94,10 @@
   <DialogPanel>
     <h3 class="text-lg font-semibold mb-4">Edit Metadata</h3>
 
-    <label class="flex flex-wrap gap-2 p-3 min-h-[48px] border rounded-md bg-background mb-4 cursor-text">
+    <label
+      for={inputId}
+      class="flex flex-wrap gap-2 p-3 min-h-[48px] border rounded-md bg-background mb-4 cursor-text transition-[color,box-shadow] focus-within:border-ring focus-within:ring-ring/50 focus-within:ring-[3px]"
+    >
       {#each entries as [key, value]}
         <span class="inline-flex items-center text-sm bg-muted rounded-md overflow-hidden">
           <span class="px-2 py-1 font-medium">{key}</span>
@@ -102,6 +106,7 @@
           <button
             type="button"
             class="px-1.5 py-1 hover:bg-destructive/10 hover:text-destructive transition-colors cursor-pointer"
+            aria-label={`Remove ${key}`}
             onclick={() => removeEntry(key)}
           >
             <X class="w-3 h-3" />
@@ -117,7 +122,9 @@
         {/if}
         <input
           bind:this={inputRef}
+          id={inputId}
           type="text"
+          aria-label={inputMode === "key" ? "Metadata key" : `Value for ${currentKey}`}
           class="flex-1 min-w-[80px] px-2 py-1 text-sm bg-transparent outline-none"
           placeholder={inputMode === "key" ? "Add key..." : "Value, then Enter"}
           bind:value={inputText}
