@@ -54,6 +54,8 @@ type TargetHandlers<T extends ForwardTarget> = {
   socket: (target: T, path: string, handlers: BackendSocketHandlers) => BackendSocket;
   provider: (target: T) => OpenAICompatibleProvider;
   acceptsStructuredOutputs: (target: T) => boolean;
+  // continuous_usage_stats is a vLLM extension that strict APIs reject.
+  streamOptions: Record<string, boolean>;
   offers: (target: T, operation: ProviderOperation) => boolean;
   /** Whether the catalog knows what the model can do. Unknown capabilities are never refused, the upstream answers. */
   capabilitiesKnown: boolean;
@@ -68,6 +70,7 @@ const FORWARD_TARGETS: { [K in ForwardTarget["type"]]: TargetHandlers<Extract<Fo
     socket: backendSocket,
     provider: nodeProvider,
     acceptsStructuredOutputs: (target) => target.driver === "vllm",
+    streamOptions: { include_usage: true, continuous_usage_stats: true },
     offers: () => true,
     capabilitiesKnown: true,
     logFields: (target) => ({
@@ -84,6 +87,7 @@ const FORWARD_TARGETS: { [K in ForwardTarget["type"]]: TargetHandlers<Extract<Fo
     socket: externalSocket,
     provider: externalProvider,
     acceptsStructuredOutputs: () => true,
+    streamOptions: { include_usage: true },
     offers: (target, operation) => PROVIDER_KINDS[target.kind].operations.includes(operation),
     capabilitiesKnown: false,
     logFields: (target) => ({ origin: new URL(target.baseUrl).origin, credential: target.served.label }),
@@ -133,4 +137,8 @@ export function usageAttribution(target: ForwardTarget | undefined): UsageAttrib
 
 export function offersOperation(target: ForwardTarget, operation: ProviderOperation): boolean {
   return handlersOf(target).offers(target, operation);
+}
+
+export function streamOptions(target: ForwardTarget): Record<string, boolean> {
+  return handlersOf(target).streamOptions;
 }
