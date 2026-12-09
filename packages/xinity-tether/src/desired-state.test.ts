@@ -10,7 +10,7 @@ mock.module("./logger", () => ({
 const { toDesiredState } = await import("./desired-state");
 
 const row = (id: string, nodeId: string, group: InstallationGroup | null = null): ModelInstallation => ({
-  id, nodeId, deploymentId: "dep-1", specifier: "big", estCapacity: 40, kvCacheCapacity: 8, hostCapacity: 8, maxNumSeqs: 16,
+  id, nodeId, legacyId: null, managedId: "dep-1", specifier: "big", estCapacity: 40, kvCacheCapacity: 8, hostCapacity: 8, maxNumSeqs: 16,
   port: 11435, driver: "vllm", settings: { version: 1 }, gpuIds: [], group,
   deletedAt: null, createdAt: new Date(), updatedAt: new Date(),
 });
