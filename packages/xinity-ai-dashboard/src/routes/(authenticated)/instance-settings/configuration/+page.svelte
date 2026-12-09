@@ -12,6 +12,7 @@
   import { Search, RotateCcw, TriangleAlert } from "@lucide/svelte";
   import { toastState } from "$lib/state/toast.svelte";
   import type { DynamicGroupSummary, DynamicSettingSummary } from "./dynamic-settings";
+  import ListSettingInput from "./ListSettingInput.svelte";
 
   type Override = { value?: string; digest?: string; updatedBy: string | null; updatedAt: string };
 
@@ -269,6 +270,15 @@
                   </Tooltip.Root>
                 </Tooltip.Provider>
               {/if}
+              {#if setting.kind === "list"}
+                <div class="max-w-xl pt-2">
+                  <ListSettingInput
+                    value={draftOf(setting)}
+                    label={setting.key}
+                    onchange={(value) => (drafts[setting.key] = value)}
+                  />
+                </div>
+              {/if}
             </div>
 
             <div class="flex shrink-0 flex-wrap items-center gap-2 lg:justify-end">
@@ -295,7 +305,7 @@
                     {/each}
                   </Select.Content>
                 </Select.Root>
-              {:else}
+              {:else if setting.kind !== "list"}
                 <Input
                   class="w-56 font-mono"
                   type={setting.isSecret ? "password" : setting.kind === "string" ? "text" : "number"}
