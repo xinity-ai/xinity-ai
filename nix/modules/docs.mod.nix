@@ -26,6 +26,11 @@
                   default = {};
                   internal = true;
                 };
+                users = lib.mkOption {
+                  type = lib.types.attrsOf lib.types.unspecified;
+                  default = {};
+                  internal = true;
+                };
                 # External NixOS services our modules configure
                 services.caddy = lib.mkOption { type = lib.types.unspecified; default = {}; internal = true; };
                 services.postgresql = lib.mkOption { type = lib.types.unspecified; default = {}; internal = true; };
