@@ -1,9 +1,49 @@
 # yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
 #
-# Qwen4 on vLLM. Verified on GB10 with vllm/vllm-openai:qwen4, the preview of upstream #71659.
+# Qwen4 on vLLM and Ollama. The vLLM entries are verified on GB10 with vllm/vllm-openai:qwen4, the
+# preview of upstream #71659.
+
+x-shared:
+  identity: &qwen4
+    license: apache-2.0
+    createdAt: 2026-12-03
+    engine: vllm
+    type: chat
+    family: Qwen4
+    tags: [vision, tools, custom_code]
+    downloadFilter:
+      - "!*.py"
+      - "!tiktoken.model"
+    requestParams:
+      top_k: number
+      min_p: number
+      repetition_penalty: number
+      chat_template_kwargs.enable_thinking: boolean
+      chat_template_kwargs.preserve_thinking: boolean
+    engineVersions:
+      # Served from upstream #71659, open after the 0.35.0rc1 cut. Verified on its preview image
+      # vllm/vllm-openai:qwen4 (0.1.dev26393).
+      min: "0.36.0"
+  sizing: &qwen4-sizing
+    kvBytesPerToken: 20480
+    attentionHeads: 16
+    kvHeads: 2
+    stateBytesPerSequence: 64389120
+    maxContextLength: 1048576
+    hostWeightGb: 20.48
+    layers: 40
+    attentionLayers: 10
+    stateLayers: 30
+    nonLayerWeightGb: 2.94
+  parsers: &qwen4-parsers
+    - --tool-call-parser
+    - qwen4
+    - --reasoning-parser
+    - qwen4
 
 models:
   qwen4-35b-a3b-fp8-vllm:
+    <<: *qwen4
     name: Qwen4 35B A3B FP8
     description: |
       Qwen's newest generation: a mixture-of-experts model of which only about 3B
@@ -30,53 +70,135 @@ models:
       flight holds a fixed working set whatever its length, so a deployment runs out of
       concurrency well before it runs out of context.
     url: https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8
-    license: apache-2.0
-    createdAt: 2026-12-03
     registeredAt: 2026-12-04
-    engine: vllm
     engineSpecifier: Qwen/Qwen4-35B-A3B-FP8
     # minKvCacheGb is authored: every attention layer also keeps the sparse-attention indexer's
     # keys, which kvBytesPerToken leaves out, and every rank holds them whole. Bracketed across two
     # nodes: 23.15 aborts, 23.16 starts at 1.00x. One node alone needs 22.48.
-    sizing:
-      kvBytesPerToken: 20480
-      attentionHeads: 16
-      kvHeads: 2
-      stateBytesPerSequence: 64389120
+    sizing: &qwen4-fp8-sizing
+      <<: *qwen4-sizing
       minKvCacheGb: 23.16
-      maxContextLength: 1048576
       weightGb: 59.7   # 36.5 GiB measured on the GPU plus the n-gram table in pinned host memory
-      hostWeightGb: 20.48
-      layers: 40
-      attentionLayers: 10
-      stateLayers: 30
-      nonLayerWeightGb: 2.94
       activeWeightGb: 5.64
       largestFileGb: 3.98
       weightBits: 8
-    placement:
+    placement: &qwen4-fp8-placement
       limits:
         - limit: splitSizes
           values: [1, 2, 4]
           reason: The FP8 blocks of 128 do not divide the expert width across more than four cards.
+    engineArgs: *qwen4-parsers
+
+  qwen4-35b-a3b-fp8-mtp-vllm:
+    <<: *qwen4
+    name: Qwen4 35B A3B FP8 (fast decode)
+    description: |
+      Gives exactly the same answers as "Qwen4 35B A3B FP8", only faster: about a third
+      faster for ordinary text and about two thirds faster for code, also when many people
+      use it at once. In exchange it takes a little more room on the node.
+
+      Pick this one whenever it fits. If you want more speed or it does not fit, the two
+      "NVFP4" entries are faster still and much smaller, with answers that differ at most
+      marginally.
+    url: https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8
+    registeredAt: 2026-12-11
+    engineSpecifier: Qwen/Qwen4-35B-A3B-FP8
+    variantOf: qwen4-35b-a3b-fp8-vllm
+    # The MTP head is one more attention layer with its own cache and indexer, so the floor moves.
+    # Bracketed on one node: 24.92 aborts, 24.94 starts at 1.00x.
+    sizing:
+      <<: *qwen4-fp8-sizing
+      attentionLayers: 11
+      minKvCacheGb: 24.94
+      weightGb: 60.63   # 37.39 GiB measured on the GPU with the MTP head, plus the n-gram table
+    placement: *qwen4-fp8-placement
+    engineArgs:
+      - *qwen4-parsers
+      # Two drafted tokens measured fastest on code and level with one on prose.
+      - --speculative-config
+      - '{"method":"mtp","num_speculative_tokens":2,"index_share_for_mtp_iteration":true}'
+
+  qwen4-35b-a3b-nvfp4-mtp-vllm:
+    <<: *qwen4
+    name: Qwen4 35B A3B NVFP4 (fast decode)
+    description: |
+      The fastest way to run Qwen4: about twice as fast as "Qwen4 35B A3B FP8", also when
+      many people use it at once, and much smaller.
+
+      Answers are practically the same as on "Qwen4 35B A3B FP8". At most a marginal
+      difference can show on the hardest reasoning tasks. If even that matters to you,
+      take "Qwen4 35B A3B NVFP4, FP8 attention", which is a little slower and stays
+      closer to the original there.
+    url: https://huggingface.co/kenwaylabs/Qwen4-35B-A3B-NVFP4
+    registeredAt: 2026-12-11
+    engineSpecifier: kenwaylabs/Qwen4-35B-A3B-NVFP4
+    variantOf: qwen4-35b-a3b-fp8-vllm
+    platforms: [nvidia]
+    # Bracketed on one node: 24.81 aborts, 24.83 starts at 1.00x.
+    sizing: &qwen4-nvfp4-mtp-sizing
+      <<: *qwen4-sizing
+      attentionLayers: 11
+      minKvCacheGb: 24.83
+      weightGb: 45.06   # 22.89 GiB measured on the GPU with the MTP head, plus the n-gram table
+      activeWeightGb: 3.18
+      largestFileGb: 5
+      weightBits: 4
+    engineArgs: &qwen4-nvfp4-mtp-args
+      - *qwen4-parsers
+      # One drafted token measured faster than two on prose and on code.
+      - --speculative-config
+      - '{"method":"mtp","num_speculative_tokens":1,"index_share_for_mtp_iteration":true}'
+
+  qwen4-35b-a3b-nvfp4-fp8-attn-mtp-vllm:
+    <<: *qwen4
+    name: Qwen4 35B A3B NVFP4, FP8 attention (fast decode)
+    description: |
+      Almost twice as fast as "Qwen4 35B A3B FP8" and much smaller, like "Qwen4 35B A3B
+      NVFP4 (fast decode)", but it stays a little closer to the original on the hardest
+      reasoning tasks.
+
+      Compared with "Qwen4 35B A3B NVFP4 (fast decode)", a single request runs about a
+      tenth slower. With many people using it at once the two are equally fast. Pick this
+      one for demanding reasoning work, and the other when speed comes first.
+    url: https://huggingface.co/kenwaylabs/Qwen4-35B-A3B-NVFP4-FP8-Attn
+    registeredAt: 2026-12-11
+    engineSpecifier: kenwaylabs/Qwen4-35B-A3B-NVFP4-FP8-Attn
+    variantOf: qwen4-35b-a3b-fp8-vllm
+    platforms: [nvidia]
+    sizing:
+      <<: *qwen4-nvfp4-mtp-sizing
+      weightGb: 45.67   # 23.46 GiB measured on the GPU with the MTP head, plus the n-gram table
+      activeWeightGb: 3.79
+    engineArgs: *qwen4-nvfp4-mtp-args
+
+  qwen4-35b-a3b-q4-ollama:
+    name: Qwen4 35B A3B Q4 (Ollama)
+    description: |
+      Qwen4 for nodes that run Ollama. It is the smallest of all Qwen4 entries, so it
+      leaves the most room for other models on the same node. It reads images, uses tools
+      and thinks before it answers, like the other Qwen4 entries.
+
+      Two things work differently from the other Qwen4 entries. For `reasoning_effort`,
+      use `none`, `low`, `high` or `xhigh` (`max` means the same as `xhigh`). Other values
+      are not refused but quietly fall back to the default. And the extra settings the
+      others offer (`top_k`, `min_p`, `repetition_penalty` and `chat_template_kwargs`) are
+      not available here.
+    url: https://ollama.com/library/qwen4
+    license: apache-2.0
+    createdAt: 2026-12-03
+    registeredAt: 2026-12-11
+    engine: ollama
+    engineSpecifier: qwen4:35b-a3b-q4_K_M
+    variantOf: qwen4-35b-a3b-fp8-vllm
+    sizing:
+      # Measured on Ollama: 22.22 GB resident at a 4K window, 26.65 GB at the full 1M.
+      kvBytesPerToken: 4244
+      maxContextLength: 1048576
+      weightGb: 22.22
+      activeWeightGb: 3.18   # the all-4-bit vLLM build's figure, the same parameters at the same width
+      weightBits: 4
     type: chat
     family: Qwen4
-    tags: [vision, tools, custom_code]
-    downloadFilter:
-      - "!*.py"
-      - "!tiktoken.model"
-    engineArgs:
-      - --tool-call-parser
-      - qwen4
-      - --reasoning-parser
-      - qwen4
-    requestParams:
-      top_k: number
-      min_p: number
-      repetition_penalty: number
-      chat_template_kwargs.enable_thinking: boolean
-      chat_template_kwargs.preserve_thinking: boolean
+    tags: [vision, tools]
     engineVersions:
-      # Served from upstream #71659, open after the 0.35.0rc1 cut. Verified on its preview image
-      # vllm/vllm-openai:qwen4 (0.1.dev26393).
-      min: "0.36.0"
+      min: "0.40.21"
