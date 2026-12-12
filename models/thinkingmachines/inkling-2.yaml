@@ -90,3 +90,36 @@ models:
       # DSpark takes exactly the checkpoint's block size minus one draft tokens.
       - --speculative-config
       - '{"method":"dspark","num_speculative_tokens":7,"draft_sample_method":"probabilistic"}'
+
+  inkling-2-mini-iq4-ollama:
+    name: Inkling 2 Mini IQ4 (Ollama)
+    description: |
+      Inkling 2 Mini for nodes that run Ollama. It reads text and images, calls tools,
+      reasons before it answers and reads up to one million tokens at once. It writes
+      about a fifth slower than "Inkling 2 Mini".
+
+      `reasoning_effort` takes `none`, `minimal`, `low`, `medium`, `high`, `xhigh` and
+      `max`, where `max` means the same as `xhigh`. Other values are not refused but
+      quietly fall back to the default `high`. With `none` the reasoning is not returned,
+      although the model still reasons briefly and those tokens count as usage.
+    url: https://ollama.com/library/inkling-2-mini
+    license: apache-2.0
+    createdAt: 2026-11-20
+    registeredAt: 2026-12-11
+    engine: ollama
+    engineSpecifier: inkling-2-mini:26b-a5b-iq4_nl
+    variantOf: inkling-2-mini-nvfp4-vllm
+    sizing:
+      # Measured as GPU memory of the Ollama runner, since Ollama's own size report leaves out
+      # the mapped weights for this model: 20.37 GB at a 4K window, 62.40 GB at the full 1M.
+      kvBytesPerToken: 40241
+      maxContextLength: 1048576
+      weightGb: 20.37
+      activeWeightGb: 4.2   # the vLLM build's figure, the same parameters at about the same width
+      weightBits: 4
+    type: chat
+    family: Inkling 2
+    tags: [tools, vision]
+    engineVersions:
+      # The model's own minimum per its Ollama manifest. Verified on 0.40.21.
+      min: "0.40.18"
