@@ -177,7 +177,7 @@ describe("downloadModel resume edge cases", () => {
   /** Serves `files` from a mocked Hugging Face; `respond` may override the answer to the nth GET of a file. */
   async function downloadFrom(
     files: Record<string, Uint8Array>,
-    respond: (file: string, attempt: number) => Response | undefined = () => undefined,
+    respond: (file: string, attempt: number, init?: RequestInit) => Response | Promise<Response> | undefined = () => undefined,
     { stallMs, source }: { stallMs?: number; source?: FileSource } = {},
   ) {
     const gets: { file: string; headers: RequestInit["headers"] }[] = [];
@@ -201,7 +201,7 @@ describe("downloadModel resume edge cases", () => {
       }
       gets.push({ file, headers: init?.headers ?? {} });
       const attempt = gets.filter((g) => g.file === file).length;
-      return respond(file, attempt) ?? new Response(files[file]);
+      return respond(file, attempt, init) ?? new Response(files[file]);
     }) as typeof fetch);
 
     try {
@@ -265,15 +265,65 @@ describe("downloadModel resume edge cases", () => {
 
   test("gives up on a file that stalls without sending anything, rather than waiting forever", async () => {
     const attempt = downloadFrom({ "model.safetensors": contents }, () => hangingAfter(new Uint8Array(0)), { stallMs: 50 });
-    await expect(attempt).rejects.toThrow("Download of model.safetensors stalled: no data for 0.05s, 5 times in a row");
+    await expect(attempt).rejects.toThrow("Download of model.safetensors got no new data in 5 attempts in a row");
     expect(fs.existsSync(blobPath("model.safetensors"))).toBe(false);
   });
 
-  test("counts an attempt as stalled when the stall hits before the body is read", async () => {
-    const answeredAfterStall = (_fromByte: number, signal: AbortSignal) =>
-      new Promise<Response>((resolve) => signal.addEventListener("abort", () => resolve(hangingAfter(new Uint8Array(0))), { once: true }));
+  test("resumes a download whose server closes the connection before the body is complete", async () => {
+    const realFetch = fetch;
+    const server = Bun.listen({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: {
+        data: (socket, request) => {
+          const from = Number(/range: bytes=(\d+)-/i.exec(request.toString())?.[1] ?? 0);
+          socket.write(`HTTP/1.1 ${from > 0 ? "206 Partial Content" : "200 OK"}\r\ncontent-length: ${contents.byteLength - from}\r\n\r\n`);
+          socket.write(contents.subarray(from, from + 4));
+          setTimeout(() => socket.end(), 20);
+        },
+      },
+    });
+    try {
+      const { gets } = await downloadFrom({ "model.safetensors": contents }, (_file, _attempt, init) =>
+        realFetch(`http://127.0.0.1:${server.port}/blob`, init),
+      );
 
-    expect(await streamResumed(incompletePath("model.safetensors"), 10, async () => {}, answeredAfterStall)).toBe("stalled");
+      expect(gets.map((g) => (g.headers as Record<string, string>).Range)).toEqual([undefined, "bytes=4-", "bytes=8-"]);
+      expect(new Uint8Array(fs.readFileSync(blobPath("model.safetensors")))).toEqual(contents);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("never takes a body longer than the listed size as the file", async () => {
+    const { progress } = await downloadFrom({ "model.safetensors": contents }, (_file, attempt) =>
+      attempt === 1 ? new Response(new TextEncoder().encode("0123456789X")) : attempt === 2 ? new Response(null, { status: 416 }) : undefined,
+    );
+
+    expect(new Uint8Array(fs.readFileSync(blobPath("model.safetensors")))).toEqual(contents);
+    expect(progress.at(-1)).toBe(1);
+  });
+
+  test("gives up on a request that ignores the stall and never answers", async () => {
+    const neverAnswered = () => new Promise<Response>(() => {});
+
+    expect(await streamResumed(incompletePath("model.safetensors"), 50, async () => {}, neverAnswered)).toBe("interrupted");
+  });
+
+  test("gives up on a body read that never settles, even when cancelled", async () => {
+    const body = { getReader: () => ({ read: () => new Promise(() => {}), cancel: async () => {} }) };
+    const stuckBody = async () => ({ ok: true, status: 200, body }) as unknown as Response;
+
+    expect(await streamResumed(incompletePath("model.safetensors"), 50, async () => {}, stuckBody)).toBe("interrupted");
+  });
+
+  test("gives up on a Hugging Face API call that never answers", async () => {
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((() => new Promise<Response>(() => {})) as unknown as typeof fetch);
+    try {
+      await expect(downloadModel(model, async () => {}, [], { stallMs: 50 })).rejects.toThrow("Nothing received for 0.05s");
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   test("counts the bytes already on disk when a download resumes", async () => {

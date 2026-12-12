@@ -139,8 +139,8 @@ async function copyFromPeer(
       log.warn({ err, model, etag, peer: machine }, "Copy from the peer failed, downloading the file instead");
       return false;
     }
-    if (outcome === "stalled") {
-      log.warn({ model, etag, peer: machine }, "Copy from the peer stalled, downloading the file instead");
+    if (outcome === "interrupted") {
+      log.warn({ model, etag, peer: machine }, "Copy from the peer was interrupted, downloading the file instead");
       return false;
     }
     if (outcome === "written") {
