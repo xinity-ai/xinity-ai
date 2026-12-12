@@ -436,6 +436,19 @@ models:
       Thinking, `reasoning_effort` (`xhigh`, `medium` or `low`) and the 262K window behave
       exactly as on the other Flash Next entries.
     url: https://huggingface.co/nvidia/Qwen3.8-Flash-Next-FP4-Local
+    license:
+      name: NVIDIA Open Model Agreement and Qwen Community License 1.0
+      url: https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-agreement/
+      use: conditional
+      summary: |
+        NVIDIA's quantization of a Qwen model, bound by both licenses. Free to use, modify
+        and deploy, and unrestricted for internal use. Offering it to third parties as a
+        model service or an AI coding or office assistant needs a separate license from
+        Qwen, and a product above 100 million monthly users or US$20 million monthly
+        revenue must display the model name. Rights end for anyone who sues claiming the
+        model or its output infringes a patent or copyright, the user answers for third-party
+        claims arising from its use, and redistributing the weights requires NVIDIA's
+        agreement and notices.
     engineSpecifier: nvidia/Qwen3.8-Flash-Next-FP4-Local
     registeredAt: 2026-12-11
     # Bracketed on one GB10 on nightly 0.35.0rc1.dev208: 7.21 aborts, 7.22 starts at 1.01x.
