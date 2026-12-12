@@ -419,6 +419,69 @@ models:
       - --hf-overrides
       - '{"text_config":{"max_position_embeddings":1048576,"rope_parameters":{"mrope_interleaved":true,"mrope_section":[11,11,10],"rope_type":"yarn","rope_theta":10000000,"partial_rotary_factor":0.25,"factor":4.0,"original_max_position_embeddings":262144}}}'
 
+  qwen3.8-flash-next-fp4-local-vllm: &qwen38-flash-next-local
+    <<: *qwen38-flash-next-nvfp4
+    name: Qwen3.8 Flash Next NVFP4 (compact)
+    description: |
+      Flash Next in a build that NVIDIA retrained after shrinking it, so it needs a good
+      deal less room on the node than the other Flash Next entries and fits where they do
+      not. NVIDIA measured it within about a point of the full model on graduate-level
+      science questions and on tool calling.
+
+      It writes about 28 tokens per second for a single request and gains little from
+      parallel requests: 32 at once came to about 180 tokens per second in total. Pick it
+      when room is short, and the other NVFP4 entries for heavier serving. The fast decode
+      variant answers a single request about 30% faster at the same throughput.
+
+      Thinking, `reasoning_effort` (`xhigh`, `medium` or `low`) and the 262K window behave
+      exactly as on the other Flash Next entries.
+    url: https://huggingface.co/nvidia/Qwen3.8-Flash-Next-FP4-Local
+    engineSpecifier: nvidia/Qwen3.8-Flash-Next-FP4-Local
+    registeredAt: 2026-12-11
+    # Bracketed on one GB10 on nightly 0.35.0rc1.dev208: 7.21 aborts, 7.22 starts at 1.01x.
+    sizing: &sizing-flash-next-local
+      <<: *sizing-flash-next-nvfp4
+      minKvCacheGb: 7.22
+      weightGb: 75.6   # measured resident, 70.36 GiB
+      # The n-gram table stays in the checkpoint files and is read from there each step. Speed
+      # was the same with 60 GB and with 27 GB of host memory allowed for the container.
+      hostWeightGb: 0
+    # The default keeps the n-gram table in pinned host memory, which on GB10 never finished
+    # loading (90 minutes at one core). NVIDIA's own Spark recipe reads it from disk as well.
+    engineArgs: &args-flash-next-local
+      - *parsers
+      - --engram-config
+      - '{"disk_offload":true}'
+    engineVersions:
+      # Hub shards under tensors/ load only after vllm-project/vllm#64739, which is not in
+      # 0.34.0. Verified on nightly 0.35.0rc1.dev208.
+      min: "0.35.0"
+
+  qwen3.8-flash-next-fp4-local-mtp-vllm:
+    <<: *qwen38-flash-next-local
+    name: Qwen3.8 Flash Next NVFP4 (compact, fast decode)
+    description: |
+      The compact Flash Next build with speculative decoding enabled: a single request is
+      answered about 30% faster, about 36 instead of 28 tokens per second, and 32 requests
+      at once still come to about 180 tokens per second in total. It takes slightly more
+      room on the node.
+
+      Thinking, `reasoning_effort` (`xhigh`, `medium` or `low`) and the 262K window behave
+      exactly as on the other Flash Next entries.
+    variantOf: qwen3.8-flash-next-fp4-local-vllm
+    # The MTP head is one more attention layer with its own cache and indexer. Bracketed on one
+    # GB10 on nightly 0.35.0rc1.dev208: 7.99 aborts, 8.00 starts at 1.01x. Two speculative
+    # tokens were no faster for one request and about 16% slower for 32.
+    sizing:
+      <<: *sizing-flash-next-local
+      attentionLayers: 13
+      minKvCacheGb: 8.00
+      weightGb: 77.2   # measured resident with the MTP head, 71.89 GiB
+    engineArgs:
+      - *args-flash-next-local
+      - --speculative-config
+      - '{"method":"mtp","num_speculative_tokens":1}'
+
   qwen3.8-27b-ollama: &q38-ollama
     name: Qwen3.8 27B (Ollama)
     description: |
