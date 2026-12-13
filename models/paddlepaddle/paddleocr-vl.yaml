@@ -1,0 +1,72 @@
+# yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
+
+models:
+  paddleocr-vl-1.8-vllm:
+    name: PaddleOCR-VL 1.8
+    description: |
+      Send one page image with the text `OCR:` and it returns the text of the page in
+      reading order, keeping the line layout. `Table Recognition:` returns a table as
+      compact cell markup (`<fcel>` starts a cell, `<lcel>` continues a merged cell, `<nl>`
+      ends a row) that PaddleOCR's own toolkit converts to HTML, and `Formula Recognition:`
+      returns LaTeX. PaddlePaddle also lists `Chart Recognition:`, `Seal Recognition:` and
+      `Spotting:` (text with its position on the page). Use `temperature` 0.
+
+      PaddlePaddle's small model for reading documents, including photographed and skewed
+      pages and many languages and scripts. In testing it read a full invoice page without
+      a single error in about 1.2 seconds, and 16 pages at once came to about 14 pages per
+      second. A cropped table came back exactly.
+
+      Like other document readers, it expects the table and formula prompts on a cropped
+      region: given a whole page, they returned the entire page as one table or one
+      formula. PaddleOCR's toolkit finds and crops those regions first.
+    url: https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8
+    license: apache-2.0
+    createdAt: 2026-08-31
+    registeredAt: 2026-12-12
+    engine: vllm
+    engineSpecifier: PaddlePaddle/PaddleOCR-VL-1.8
+    sizing:
+      # 18 layers, 2 kv heads, head_dim 128 -> 2 * 18 * 2 * 128 * 2
+      # Bracketed on nightly 0.35.0rc1.dev208: 2.41 aborts, 2.42 starts at 1.00x.
+      kvBytesPerToken: 18432
+      attentionHeads: 16
+      kvHeads: 2
+      maxContextLength: 131072
+      minKvCacheGb: 2.42
+      weightGb: 1.95  # measured resident, 1.82 GiB on 0.21.0 and 1.70 GiB on nightly
+      layers: 18
+      attentionLayers: 18
+      weightBits: 16
+    type: chat
+    family: PaddleOCR-VL
+    tags: [vision]
+    engineVersions:
+      min: "0.21.0"   # verified on 0.21.0 and nightly 0.35.0rc1.dev208
+
+  paddleocr-vl-1.8-ollama:
+    name: PaddleOCR-VL 1.8 (Ollama)
+    description: |
+      PaddleOCR-VL 1.8 in PaddlePaddle's own build for Ollama. In testing it read the full
+      invoice page and the cropped table exactly as the standard entry did, in under a
+      second per page. Prompts, output formats and the advice to crop tables and formulas
+      are exactly as on the standard entry.
+    url: https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF
+    license: apache-2.0
+    createdAt: 2026-08-31
+    registeredAt: 2026-12-12
+    engine: ollama
+    engineSpecifier: hf.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF
+    variantOf: paddleocr-vl-1.8-vllm
+    sizing:
+      # Measured as GPU memory of the Ollama runner on 0.40.21: 2.02 GB at a 4K window,
+      # 4.98 GB at the full 131072.
+      kvBytesPerToken: 23270
+      maxContextLength: 131072
+      weightGb: 1.93
+      largestFileGb: 0.94
+      weightBits: 16
+    type: chat
+    family: PaddleOCR-VL
+    tags: [vision]
+    engineVersions:
+      min: "0.40.21"   # the only Ollama version tested
