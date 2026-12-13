@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
+
+models:
+  harrier-oss-v1-270m-vllm:
+    name: Harrier 270M
+    description: |
+      Microsoft's smallest Harrier embedding model, for search and semantic similarity
+      across many languages. It turns text of up to 32K tokens into vectors of 640 numbers.
+
+      Queries take a one-sentence instruction, documents do not. Microsoft's format is
+      `Instruct: {task description}\nQuery: {query}`, for example `Instruct: Given a web
+      search query, retrieve relevant passages that answer the query\nQuery: ` followed by
+      the query. Embed documents as plain text, and keep the instruction identical
+      between indexing and searching.
+
+      In testing it matched each of 8 questions in English, German, French and Japanese to
+      the right one of 8 documents in five languages, with and without the instruction.
+    url: https://huggingface.co/microsoft/harrier-oss-v1-270m
+    license: mit
+    createdAt: 2026-03-30
+    registeredAt: 2026-12-12
+    engine: vllm
+    engineSpecifier: microsoft/harrier-oss-v1-270m
+    sizing:
+      # 18 layers, 1 kv head, head_dim 256 -> 2 * 18 * 1 * 256 * 2
+      kvBytesPerToken: 18432
+      attentionHeads: 4
+      kvHeads: 1
+      maxContextLength: 32768
+      weightGb: 0.56  # measured resident, 0.52 GiB
+      layers: 18
+      attentionLayers: 18
+      weightBits: 16
+    type: embedding
+    family: Harrier
+    tags: []
+    engineVersions:
+      # Every layer is full attention, but config.json also carries sliding_window 512.
+      # Before 0.27.0 vLLM applied that window to every layer of a model whose layers are
+      # all one type: on 0.21.0 a 2,000-word text embeds at cosine 0.62 to the nightly
+      # vector, a short one at 1.00. Verified correct on nightly 0.35.0rc1.dev208.
+      min: "0.27.0"
