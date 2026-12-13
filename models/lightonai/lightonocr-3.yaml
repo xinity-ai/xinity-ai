@@ -1,0 +1,50 @@
+# yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
+
+models:
+  lightonocr-3-0.8b-vllm:
+    name: LightOnOCR 3 0.8B
+    description: |
+      Send one page image with no text at all and it returns the whole page as Markdown,
+      with tables as HTML and formulas as LaTeX. Send the image with the text `grounding`
+      instead and every block also comes with its kind (title, text, table, image, chart
+      and so on) and its position on the page. Images get a short description and charts
+      a table of their data. LightOn warns that any other instruction gives unpredictable
+      results.
+
+      LightOn's small model for reading whole documents in one step, without cropping
+      regions first. In testing it read a full invoice page without a single error,
+      including the table with its header row and the formula, in about 4 seconds, about
+      5 with `grounding`, and 16 pages at once came to under 3 pages per second. LightOn
+      recommends rendering PDF pages so their longest side is 2048 pixels.
+    url: https://huggingface.co/lightonai/LightOnOCR-3-0.8B
+    license: apache-2.0
+    createdAt: 2026-10-07
+    registeredAt: 2026-12-12
+    engine: vllm
+    engineSpecifier: lightonai/LightOnOCR-3-0.8B
+    # 24 layers: 6 full attention + 18 linear, 2 kv heads, head_dim 256.
+    #   kvBytesPerToken       = 2 * 6 * 2 * 256 * 2    = 12288
+    #   block size 576, mamba page padded 8.68% to 1,179,648
+    #   stateBytesPerSequence = 1,179,648 * 18         = 21,233,664
+    # Bracketed on nightly 0.35.0rc1.dev208: 3.28 aborts, 3.30 starts at 1.00x.
+    sizing:
+      kvBytesPerToken: 12288
+      attentionHeads: 8
+      kvHeads: 2
+      stateBytesPerSequence: 21233664
+      maxContextLength: 262144
+      minKvCacheGb: 3.30
+      weightGb: 1.85  # measured resident, 1.72 GiB on 0.21.0 and 1.63 GiB on nightly
+      layers: 24
+      attentionLayers: 6
+      stateLayers: 18
+      weightBits: 16
+    type: chat
+    family: LightOnOCR
+    tags: [vision]
+    # The chat template thinks by default, which the model is not trained for.
+    engineArgs:
+      - --default-chat-template-kwargs
+      - '{"enable_thinking": false}'
+    engineVersions:
+      min: "0.21.0"   # verified on 0.21.0 and nightly 0.35.0rc1.dev208
