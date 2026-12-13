@@ -1,0 +1,76 @@
+# yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
+
+models:
+  glm-ocr-vllm: &glm-ocr
+    name: GLM-OCR
+    description: |
+      Send one page image with the text `Text Recognition:` and it returns the text of the
+      page in reading order. `Table Recognition:` returns the tables on the page as HTML,
+      and `Formula Recognition:` returns formulas as LaTeX. Use `temperature` 0.
+
+      Z.ai's small model for reading documents: scans, photographed pages and PDF pages
+      turned into images. It is built for reading pages, not for conversation.
+
+      It also fills in forms. Send the page with a JSON template of the fields you want,
+      introduced by `请按下列JSON格式输出图中信息:` (the instruction it was trained on),
+      and the template comes back filled in, wrapped in a ```json block. In testing it got
+      names, amounts and line items right but turned the date 03.12.2026 into March 12,
+      so check dates.
+
+      Z.ai's own document toolkit first cuts a page into regions and sends each region
+      with the matching prompt. The model alone does not do that: asked for formulas on a
+      whole invoice, it returned the totals instead of the one formula on the page. The
+      fast decode entry reads a page in about half the time.
+    url: https://huggingface.co/zai-org/GLM-OCR
+    license: mit
+    createdAt: 2026-01-30
+    registeredAt: 2026-12-11
+    engine: vllm
+    engineSpecifier: zai-org/GLM-OCR
+    sizing:
+      # 16 layers, 8 kv heads, head_dim 128 -> 2 * 16 * 8 * 128 * 2
+      # Bracketed on nightly 0.35.0rc1.dev208: 8.59 aborts, 8.60 starts at 1.00x.
+      kvBytesPerToken: 65536
+      attentionHeads: 16
+      kvHeads: 8
+      maxContextLength: 131072
+      minKvCacheGb: 8.60
+      weightGb: 2.37  # measured resident, 2.21 GiB
+      layers: 16
+      attentionLayers: 16
+      weightBits: 16
+    type: chat
+    family: GLM-OCR
+    tags: [vision]
+    engineVersions:
+      # Verified on 0.31.0, 0.33.0 and nightly 0.35.0rc1.dev208. On 0.21.0 the container
+      # outgrows its host memory limit while starting.
+      min: "0.31.0"
+
+  glm-ocr-mtp-vllm:
+    <<: *glm-ocr
+    name: GLM-OCR (fast decode)
+    description: |
+      GLM-OCR with its built-in speculative decoding enabled, as Z.ai recommends for
+      serving. A page comes back in about half the time when it is the only request, and
+      about a third more pages per second go through under load. The output is the same
+      as on the standard entry, and it takes slightly more room on the node.
+
+      Prompting is exactly as on the standard entry: one page image with
+      `Text Recognition:`, `Table Recognition:`, `Formula Recognition:` or a JSON template.
+    variantOf: glm-ocr-vllm
+    sizing:
+      # 16 layers plus one MTP layer, 8 kv heads, head_dim 128.
+      # Bracketed on nightly 0.35.0rc1.dev208: 9.13 aborts, 9.14 starts at 1.00x.
+      kvBytesPerToken: 69632
+      attentionHeads: 16
+      kvHeads: 8
+      maxContextLength: 131072
+      minKvCacheGb: 9.14
+      weightGb: 2.45  # measured resident with the MTP layer, 2.28 GiB
+      layers: 16
+      attentionLayers: 17
+      weightBits: 16
+    engineArgs:
+      - --speculative-config
+      - '{"method":"mtp","num_speculative_tokens":1}'

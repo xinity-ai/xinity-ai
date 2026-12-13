@@ -1,0 +1,83 @@
+# yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
+
+models:
+  caveling-2-mini-nvfp4-vllm: &caveling-2-mini
+    name: Caveling 2 Mini
+    description: |
+      Inkling 2 Mini, retrained to think more briefly. On the same questions it reaches
+      the same answers with about a fifth to a quarter less reasoning, so replies arrive
+      that much sooner, and the gap grows with a higher `reasoning_effort`. Answer
+      quality stays on par with "Inkling 2 Mini", and it takes the same room on the node.
+
+      It reads text and images, calls tools and reads up to one million tokens at once.
+      It always reasons before it answers, and the reasoning comes back separately. Set
+      how much with `reasoning_effort`, from `minimal` up to `max` (the default is
+      `high`). Even `none` only shortens the reasoning instead of switching it off.
+
+      Pick this over "Inkling 2 Mini" when waiting time matters, for example in agents
+      that make many calls in a row. For coding agents, "Caveling 2 Mini (fast decode)"
+      is faster still.
+    url: https://huggingface.co/caveman-so/caveling-2-mini
+    license: apache-2.0
+    createdAt: 2026-11-29
+    registeredAt: 2026-12-11
+    engine: vllm
+    engineSpecifier: caveman-so/caveling-2-mini
+    platforms: [nvidia]
+    sizing:
+      # Same architecture and files as Inkling 2 Mini, only the BF16 weights are retrained.
+      <<: &caveling-2-mini-shape
+        attentionHeads: 24
+        kvHeads: 8
+        maxContextLength: 1048576
+        layers: 24
+        nonLayerWeightGb: 2.49
+        activeWeightGb: 4.2
+        largestFileGb: 19.53
+        weightBits: 4
+      # Bracketed on nightly 0.35.0rc1.dev208: 38.45 aborts, 38.46 starts at 1.00x.
+      kvBytesPerToken: 32768
+      stateBytesPerSequence: 167772160
+      attentionLayers: 8
+      minKvCacheGb: 38.46
+      weightGb: 19.59  # measured resident, 18.24 GiB
+    type: chat
+    family: Caveling 2
+    tags: [tools, vision]
+    engineArgs:
+      - &caveling-parsers
+        - --reasoning-parser
+        - inkling
+        - --tool-call-parser
+        - inkling
+    engineVersions:
+      # Served from upstream main (#69028, merged after the 0.34.0 cut). Verified on nightly
+      # 0.35.0rc1.dev208.
+      min: "0.35.0"
+
+  caveling-2-mini-nvfp4-dspark-vllm:
+    <<: *caveling-2-mini
+    name: Caveling 2 Mini (fast decode)
+    description: |
+      Caveling 2 Mini set up to write faster. Code comes out about a third faster than on
+      "Caveling 2 Mini", also when many people use it at once, and reasoning-heavy tasks
+      finish in close to half the time. Ordinary prose runs at about the same speed.
+      Answers are of the same quality. In exchange it takes a little more room on the
+      node.
+
+      Pick this one for coding agents and step-by-step reasoning, and "Caveling 2 Mini"
+      when room on the node is tight.
+    variantOf: caveling-2-mini-nvfp4-vllm
+    sizing:
+      <<: *caveling-2-mini-shape
+      # Bracketed on nightly 0.35.0rc1.dev208: 43.39 aborts, 43.40 starts at 1.00x.
+      kvBytesPerToken: 36864
+      stateBytesPerSequence: 176160768
+      attentionLayers: 9
+      minKvCacheGb: 43.40
+      weightGb: 20.98  # measured resident with the speculator, 19.54 GiB
+    engineArgs:
+      - *caveling-parsers
+      # DSpark takes exactly the checkpoint's block size minus one draft tokens.
+      - --speculative-config
+      - '{"method":"dspark","num_speculative_tokens":7,"draft_sample_method":"probabilistic"}'

@@ -1,0 +1,108 @@
+# yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
+
+models:
+  sqlforge-3b-vllm: &sqlforge
+    name: SQLForge 3B
+    description: |
+      Turns a question about a SQLite database into a single SQLite `SELECT` query. Send
+      this exact system prompt, which the model was trained on: `You are an expert SQLite
+      engineer. Given a database schema and a question, write a single correct SQLite
+      SELECT query that answers it. Return only the SQL, with no explanation.` The user
+      message starts with `### Database schema` followed by the `CREATE TABLE` statements
+      and a few sample rows per table as `--` comments, then `### Question` with the
+      question, optionally `### Hint` with background knowledge, and ends with `### SQL`.
+      Use `temperature` 0.
+
+      In testing on a small shop database it got 10 of 12 questions right, from simple
+      counts to joins across four tables. Both misses used a column that does not exist
+      on the table it named, which the author also reports as its main weakness, so check
+      queries against the schema. It knows only SQLite. Very wide schemas need trimming to
+      the relevant tables, as the author found prompts beyond about 8K tokens unreliable.
+
+      Never run its output on a database without safeguards: the author saw it produce
+      `DROP TABLE` when a question was crafted to trick it. A read-only connection is the
+      safe choice. The FP8 entry gives the same results at twice the speed.
+    url: https://huggingface.co/ay2r/sqlforge-3b
+    license: &sqlforge-license
+      name: Qwen Research License Agreement
+      url: https://huggingface.co/Qwen/Qwen2.5-Coder-3B-Instruct/blob/main/LICENSE
+      use: non-commercial
+      summary: >
+        Built on a Qwen model under Qwen's research license. Research and evaluation only.
+        Any commercial use needs a separate license from Alibaba, and copies passed on must
+        carry Qwen's attribution notice.
+    createdAt: 2026-11-23
+    registeredAt: 2026-12-12
+    engine: vllm
+    engineSpecifier: ay2r/sqlforge-3b
+    sizing: &sqlforge-sizing
+      # 36 layers, 2 kv heads, head_dim 128 -> 2 * 36 * 2 * 128 * 2
+      # Bracketed on nightly 0.35.0rc1.dev208: 1.21 aborts, 1.22 starts at 1.01x, for both entries.
+      kvBytesPerToken: 36864
+      attentionHeads: 16
+      kvHeads: 2
+      maxContextLength: 32768
+      minKvCacheGb: 1.22
+      weightGb: 6.21  # measured resident, 5.78 GiB
+      layers: 36
+      attentionLayers: 36
+      weightBits: 16
+    type: chat
+    family: SQLForge
+    engineVersions:
+      min: "0.21.0"   # verified on 0.21.0 and nightly 0.35.0rc1.dev208, for both entries
+
+  sqlforge-3b-fp8-vllm:
+    <<: *sqlforge
+    name: SQLForge 3B FP8
+    description: |
+      SQLForge 3B at twice the speed: about 57 instead of 29 tokens per second for a
+      single request, so a typical query comes back in about a second. In testing it was
+      within one question of the standard entry, and the author measured no loss in
+      accuracy either. Prompting, limits and the warning about running its output
+      unchecked are exactly as on the standard entry.
+    variantOf: sqlforge-3b-vllm
+    sizing:
+      <<: *sqlforge-sizing
+      weightGb: 3.46  # measured resident, 3.22 GiB
+      weightBits: 8
+    engineArgs: [--quantization, fp8_per_tensor]
+
+  sqlforge-3b-q8-ollama: &sqlforge-ollama
+    <<: *sqlforge
+    name: SQLForge 3B (Ollama)
+    description: |
+      SQLForge 3B in the author's own build for Ollama. It got 10 of 12 test questions
+      right, like the standard entry. Prompting, limits and the warning about running its
+      output unchecked are exactly as on the standard entry.
+    url: https://huggingface.co/ay2r/sqlforge-3b/tree/main/gguf
+    engine: ollama
+    engineSpecifier: hf.co/ay2r/sqlforge-3b:Q8_0
+    variantOf: sqlforge-3b-vllm
+    sizing: &sqlforge-ollama-sizing
+      # Measured as GPU memory of the Ollama runner on 0.40.21: 3.64 GB at a 2K window,
+      # 4.93 GB at the full 32K.
+      kvBytesPerToken: 41744
+      maxContextLength: 32768
+      weightGb: 3.56
+      largestFileGb: 3.29
+      weightBits: 8
+    engineArgs: []
+    engineVersions:
+      min: "0.40.21"   # the only Ollama version tested
+
+  sqlforge-3b-q4-ollama:
+    <<: *sqlforge-ollama
+    name: SQLForge 3B Q4 (Ollama)
+    description: |
+      The smallest SQLForge 3B build, for Ollama. It got 11 of 12 test questions right,
+      while the author measured it about two points below the standard entry on a large
+      benchmark. Prompting, limits and the warning about running its output unchecked are
+      exactly as on the standard entry.
+    engineSpecifier: hf.co/ay2r/sqlforge-3b:Q4_K_M
+    sizing:
+      <<: *sqlforge-ollama-sizing
+      # 2.29 GB at a 2K window, 3.57 GB at the full 32K.
+      weightGb: 2.20
+      largestFileGb: 1.93
+      weightBits: 4

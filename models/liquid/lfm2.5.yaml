@@ -89,3 +89,93 @@ models:
       nonLayerWeightGb: 0.52
       activeWeightGb: 2.1
       weightBits: 16
+
+  lfm2.5-230m-vllm:
+    <<: *lfm25
+    name: LFM2.5 230M
+    description: |
+      Liquid AI's smallest model, made for pulling structured data out of text and for
+      simple tool calls in lightweight agent pipelines. It answers almost instantly and
+      takes very little room on the node. It reads and writes English, German, French,
+      Spanish, Italian, Portuguese, Arabic, Chinese, Japanese and Korean.
+
+      It answers straight away without thinking first, and it calls tools reliably.
+      Knowledge and reasoning are limited: in testing it got half of a set of simple
+      questions wrong, among them counting letters and continuing a number sequence.
+      Liquid AI advises against it for math, code and creative writing.
+
+      The window is 32K tokens. For general chat or anything that needs reasoning, pick
+      "LFM2.5 2.6B".
+    url: https://huggingface.co/LiquidAI/LFM2.5-230M
+    license: *lfm-license
+    createdAt: 2026-06-24
+    registeredAt: 2026-12-11
+    engineSpecifier: LiquidAI/LFM2.5-230M
+    sizing:
+      # 14 layers, only 6 full attention: 2 * 6 * 8 * 64 * 2.
+      # 8 conv layers x (1024 x 3 x 2 bytes).
+      kvBytesPerToken: 12288
+      attentionHeads: 16
+      kvHeads: 8
+      stateBytesPerSequence: 49152
+      # Bracketed on nightly 0.35.0rc1.dev208: 0.54 aborts, 0.55 starts at 1.02x.
+      minKvCacheGb: 0.55
+      maxContextLength: 32768
+      weightGb: 0.48  # measured resident, 0.45 GiB
+      layers: 14
+      attentionLayers: 6
+      stateLayers: 8
+      weightBits: 16
+    # config.json says 128000, but the model is trained for 32768. It answers without thinking, and the
+    # reasoning parser would then return the whole answer as reasoning.
+    engineArgs:
+      - --tool-call-parser
+      - lfm2
+      - --max-model-len
+      - "32768"
+    engineVersions:
+      min: "0.21.0"   # verified on 0.21.0, 0.31.0 and nightly 0.35.0rc1.dev208
+
+  lfm2.5-embedding-350m-vllm:
+    name: LFM2.5 Embedding 350M
+    description: |
+      Liquid's embedding model for search over short texts such as product listings, FAQ
+      answers and notes, in English, Spanish, German, French, Italian, Portuguese, Arabic,
+      Swedish, Norwegian, Japanese and Korean. Vectors have 1024 numbers.
+
+      Start every query with `query: ` and every document with `document: `, the prefixes
+      it was trained on. Liquid warns that leaving them out quietly lowers retrieval
+      quality. Texts are limited to 512 tokens, about 350 words, and longer ones are
+      rejected, so split documents into passages first.
+
+      In testing it matched each of 8 questions in English, German, French and Japanese to
+      the right one of 8 documents in five languages, with a wide gap to the next best
+      match.
+    url: https://huggingface.co/LiquidAI/LFM2.5-Embedding-350M
+    license: *lfm-license
+    createdAt: 2026-05-05
+    registeredAt: 2026-12-12
+    engine: vllm
+    engineSpecifier: LiquidAI/LFM2.5-Embedding-350M
+    sizing:
+      # 16 layers: 6 attention + 10 short convolution, 8 kv heads, head_dim 64
+      # -> 2 * 6 * 8 * 64 * 2. Bidirectional, so no paged cache is reserved.
+      kvBytesPerToken: 12288
+      attentionHeads: 16
+      kvHeads: 8
+      maxContextLength: 512
+      weightGb: 0.74  # measured resident, 0.69 GiB
+      layers: 16
+      attentionLayers: 6
+      weightBits: 16
+    type: embedding
+    family: LFM2.5
+    tags: []
+    # Liquid trained and evaluates it at 512 tokens, against 128000 in config.json. The
+    # sentence-transformers config has no Normalize module, so vLLM would
+    # return raw vectors of length about 70. Liquid normalizes on the client side.
+    engineArgs: [--max-model-len, "512", --pooler-config, '{"use_activation":true}']
+    engineVersions:
+      # Lfm2BidirectionalModel is registered from 0.33.0. Verified on nightly
+      # 0.35.0rc1.dev208.
+      min: "0.33.0"

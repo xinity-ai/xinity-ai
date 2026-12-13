@@ -1,0 +1,79 @@
+# yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
+
+models:
+  nuextract-2.0-2b-vllm:
+    name: NuExtract 2.0 2B
+    description: |
+      Pulls structured data out of text or a page image and returns it as JSON in exactly
+      the shape you ask for. Send the text or image as the message, pass a JSON template of
+      the fields you want as a string in `chat_template_kwargs.template`, and use
+      `temperature` 0.
+
+      Each field in the template names its type: `verbatim-string` (copied as written),
+      `string` (may be reworded), `integer`, `number` or `date-time` (returned as an ISO
+      date), a list of options to pick one from, the options wrapped in a second list to
+      pick several, or a list of any of these. Fields it finds nothing for come back as
+      `null` or `[]`.
+
+      In testing it filled a 10-field invoice template from a scanned page without a single
+      mistake, including the line items and the date, in about 4 seconds, and 16 pages at
+      once in about 7 seconds. From an email it got names, roles, amounts and languages
+      right. Without a template it drafts one from a plain description of what to extract.
+      It is not meant for conversation. The window is 32K.
+    url: https://huggingface.co/numind/NuExtract-2.0-2B
+    license: mit
+    createdAt: 2025-05-28
+    registeredAt: 2026-12-12
+    engine: vllm
+    engineSpecifier: numind/NuExtract-2.0-2B
+    sizing:
+      # 28 layers, 2 kv heads, head_dim 128 -> 2 * 28 * 2 * 128 * 2
+      # Bracketed on nightly 0.35.0rc1.dev208: 0.94 aborts, 0.95 starts at 1.01x.
+      kvBytesPerToken: 28672
+      attentionHeads: 12
+      kvHeads: 2
+      maxContextLength: 32768
+      minKvCacheGb: 0.95
+      weightGb: 4.57  # measured resident, 4.26 GiB
+      layers: 28
+      attentionLayers: 28
+      weightBits: 16
+    type: chat
+    family: NuExtract
+    tags: [vision]
+    requestParams:
+      chat_template_kwargs.template: string
+    engineVersions:
+      min: "0.21.0"   # verified on 0.21.0 and nightly 0.35.0rc1.dev208
+
+  nuextract-2.0-2b-q8-ollama:
+    name: NuExtract 2.0 2B (Ollama)
+    description: |
+      NuExtract 2.0 2B for nodes that run Ollama, with the same results as the standard
+      entry in testing. Ollama cannot take the template as a separate setting, so it goes
+      into the message: start with `# Template:`, then the JSON template, then
+      `# Context:` on its own line, followed by the text, or followed by the page image as
+      the next part of the message. Use `temperature` 0.
+
+      The template's field types and the `null` or `[]` for missing fields work exactly as
+      on the standard entry. The window is 32K.
+    url: https://huggingface.co/numind/NuExtract-2.0-2B-GGUF
+    license: mit
+    createdAt: 2025-05-28
+    registeredAt: 2026-12-12
+    engine: ollama
+    engineSpecifier: hf.co/numind/NuExtract-2.0-2B-GGUF:Q8_0
+    variantOf: nuextract-2.0-2b-vllm
+    sizing:
+      # Measured as GPU memory of the Ollama runner on 0.40.21: 3.58 GB at a 2K window,
+      # 4.72 GB at the full 32K.
+      kvBytesPerToken: 37036
+      maxContextLength: 32768
+      weightGb: 3.51
+      largestFileGb: 1.65
+      weightBits: 8
+    type: chat
+    family: NuExtract
+    tags: [vision]
+    engineVersions:
+      min: "0.40.21"   # the only Ollama version tested

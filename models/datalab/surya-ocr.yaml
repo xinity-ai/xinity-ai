@@ -1,0 +1,68 @@
+# yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
+
+models:
+  surya-ocr-2.5-vllm:
+    name: Surya OCR 2.5
+    description: |
+      Send one page image with the text `OCR this image to HTML. Each block is a div with
+      data-label and data-bbox (x0 y0 x1 y1, normalized 0-1000).` and
+      `skip_special_tokens: false`, and it returns every block on the page in reading
+      order, each led by its kind (text, table and so on) and its position, followed by
+      its content as HTML. Formulas come back as LaTeX inside `<math>` tags. For a cropped
+      region, send `OCR this block image to HTML.` instead. The wording has to match
+      exactly, since Datalab trained the model on these prompts.
+
+      Datalab's small model for reading documents, built for their Surya toolkit, which
+      also turns the output into clean HTML. Tables leave out closing tags and mark merged
+      cells in a shorthand of their own, so output for anything other than Surya needs
+      that conversion. In testing it read a full invoice page without a single error in
+      about 5 seconds, and 16 pages at once came to about 4 pages per second. German,
+      French, Spanish and Danish accents came back exactly.
+    url: https://huggingface.co/datalab-to/surya-ocr-2.5
+    license:
+      name: AI Pubs Open RAIL-M License (modified by Datalab)
+      url: https://huggingface.co/datalab-to/surya-ocr-2.5/blob/main/LICENSE
+      use: conditional
+      summary: >
+        Free for research and personal use, and for organizations with less than US$5
+        million in yearly revenue and less than US$5 million in funding raised. Larger
+        organizations, and anyone offering a product that competes with Datalab's, need a
+        commercial license from Datalab.
+    createdAt: 2026-10-25
+    registeredAt: 2026-12-12
+    engine: vllm
+    engineSpecifier: datalab-to/surya-ocr-2.5
+    # The LightOnOCR 3 0.8B geometry: 6 full attention + 18 linear layers, 2 kv heads,
+    # head_dim 256, mamba page 1,179,648 at block size 576.
+    # Bracketed: 3.24 aborts and 3.26 starts on 0.21.0. On nightly 0.35.0rc1.dev208 3.30
+    # starts, and LightOnOCR with the same geometry aborts at 3.28 there.
+    sizing:
+      kvBytesPerToken: 12288
+      attentionHeads: 8
+      kvHeads: 2
+      stateBytesPerSequence: 21233664
+      maxContextLength: 262144
+      minKvCacheGb: 3.30
+      weightGb: 1.53  # measured resident, 1.42 GiB on 0.21.0 and 1.32 GiB on nightly
+      layers: 24
+      attentionLayers: 6
+      stateLayers: 18
+      weightBits: 16
+    type: chat
+    family: Surya
+    tags: [vision]
+    requestParams:
+      skip_special_tokens: boolean
+    engineVersions:
+      min: "0.21.0"   # verified on 0.21.0
+      rules:
+        # transformers 5.18 and later load the character-level tokenizer as
+        # Qwen3_5Tokenizer (huggingface/transformers#50902, fix pending in #50971). Seen on
+        # nightly 0.35.0rc1.dev208 with transformers 5.25.1: every accented letter decodes as
+        # U+FFFD and a full page runs on past its end. vLLM 0.31.0 pins transformers below
+        # 5.18. From 0.32.0 the pin allows 5.18 or later.
+        - range: ">=0.32.0"
+          effect: blocked
+          reason: >-
+            Releases from 0.32.0 ship a transformers version that garbles every accented
+            letter in this model's output. Pin the engine at 0.31 or earlier to serve it.

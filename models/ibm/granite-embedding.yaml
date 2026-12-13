@@ -1,0 +1,81 @@
+# yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
+#
+# IBM's second-generation multilingual retrieval encoders. Both are ModernBERT encoders,
+# so neither generates text nor keeps a growing KV cache.
+
+models:
+  granite-embedding-311m-multilingual-r2-vllm: &granite-emb
+    name: Granite Embedding 311M Multilingual R2
+    description: |
+      IBM's multilingual embedding model for search and semantic similarity, covering
+      over 200 languages, 52 of them and programming code with extra training for
+      retrieval. It reads up to 32K tokens and needs no instruction or query prefix: embed
+      queries and documents exactly as they are.
+
+      Vectors have 768 numbers by default. IBM trained the model so they can be shortened
+      with `dimensions` set to 512, 384, 256 or 128, which shrinks the index in exchange
+      for some accuracy. In testing it matched each of 8 questions in English, German,
+      French and Japanese to the right one of 8 documents in five languages, at 768 numbers
+      and still at 128.
+
+      The 97M entry is about a third the size for bulk work on a tight budget.
+    url: https://huggingface.co/ibm-granite/granite-embedding-311m-multilingual-r2
+    license: apache-2.0
+    createdAt: 2026-04-20
+    registeredAt: 2026-12-12
+    engine: vllm
+    engineSpecifier: ibm-granite/granite-embedding-311m-multilingual-r2
+    sizing:
+      # 22 layers, 12 heads, head_dim 64 -> 2 * 22 * 12 * 64 * 2. An encoder-only pooling
+      # model reserves no paged KV cache, so this keeps the capacity estimate honest.
+      kvBytesPerToken: 67584
+      attentionHeads: 12
+      kvHeads: 12
+      layers: 22
+      attentionLayers: 22
+      maxContextLength: 32768
+      weightGb: 0.64  # measured resident, 0.60 GiB
+      weightBits: 16
+    type: embedding
+    family: Granite Embedding
+    tags: []
+    engineArgs:
+      # IBM trained the 768 dimensions to be cut down to 512, 384, 256 or 128 (Matryoshka),
+      # but config.json does not declare it, so vLLM would refuse `dimensions`.
+      - --hf-overrides
+      - '{"matryoshka_dimensions":[768,512,384,256,128]}'
+    engineVersions:
+      min: "0.21.0"   # verified on 0.21.0 and nightly 0.35.0rc1.dev208
+
+  granite-embedding-97m-multilingual-r2-vllm:
+    <<: *granite-emb
+    name: Granite Embedding 97M Multilingual R2
+    description: |
+      The small Granite multilingual embedding model: about a third the size of the 311M
+      entry, for bulk work where speed and memory matter more than the last bit of
+      accuracy. It covers the same languages and the same 32K window and also needs no
+      query prefix.
+
+      Vectors have 384 numbers and cannot be shortened. In testing it matched each of 8
+      questions in four languages to the right one of 8 documents in five languages. IBM
+      notes that languages outside its 52 best-supported ones lose more quality here than
+      with the 311M entry.
+    url: https://huggingface.co/ibm-granite/granite-embedding-97m-multilingual-r2
+    engineSpecifier: ibm-granite/granite-embedding-97m-multilingual-r2
+    sizing:
+      # 12 layers, 12 heads, head_dim 32 -> 2 * 12 * 12 * 32 * 2
+      kvBytesPerToken: 18432
+      attentionHeads: 12
+      kvHeads: 12
+      layers: 12
+      attentionLayers: 12
+      maxContextLength: 32768
+      weightGb: 0.20  # measured resident, 0.19 GiB
+      weightBits: 16
+    engineArgs: []
+    engineVersions:
+      # The MLP uses silu. Before 0.24.0 vLLM's ModernBERT always applied GELU: on 0.21.0 a
+      # short sentence embeds at cosine 0.83 to the nightly vector and retrieval drops to
+      # 6 of 8. 0.24.0 reads hidden_activation from the config. Verified on nightly
+      # 0.35.0rc1.dev208.
+      min: "0.24.0"

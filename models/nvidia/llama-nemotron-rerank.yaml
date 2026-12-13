@@ -1,0 +1,59 @@
+# yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
+
+models:
+  llama-nemotron-rerank-1b-v2-vllm:
+    name: Llama Nemotron Rerank 1B v2
+    description: |
+      NVIDIA's reranker for question answering over documents. It reads a question and a
+      candidate passage together and scores how well the passage answers it, which is more
+      accurate than comparing embeddings and too slow to run over a whole collection. Use
+      it on the top few dozen results of an embedding search.
+
+      It handles 26 languages, including across languages: a German question finds a
+      French passage. Each question and passage pair can be up to 8K tokens.
+
+      In testing it ranked the right one of 8 documents in five languages first for each
+      of 8 questions in four languages, with the right document near 1.0 and every other
+      near 0.
+    url: https://huggingface.co/nvidia/llama-nemotron-rerank-1b-v2
+    license:
+      name: OpenMDW 1.1 and Llama 3.2 Community License
+      url: https://openmdw.ai/license/1-1/
+      use: conditional
+      summary: >
+        NVIDIA's terms are permissive, but the model is built on Llama 3.2, so Meta's
+        license applies too: free to use commercially, products must state "Built with
+        Llama", use must follow Meta's acceptable use policy, and a company with over 700
+        million monthly active users needs a separate license from Meta.
+    createdAt: 2025-10-16
+    registeredAt: 2026-12-12
+    engine: vllm
+    engineSpecifier: nvidia/llama-nemotron-rerank-1b-v2
+    sizing:
+      # 16 layers, 8 kv heads, head_dim 64 -> 2 * 16 * 8 * 64 * 2. Bidirectional, so no
+      # paged cache is reserved and the figure keeps the capacity estimate honest.
+      kvBytesPerToken: 32768
+      attentionHeads: 32
+      kvHeads: 8
+      maxContextLength: 8192
+      weightGb: 2.49  # measured resident, 2.32 GiB
+      layers: 16
+      attentionLayers: 16
+      weightBits: 16
+    type: rerank
+    family: Llama Nemotron
+    tags: [custom_code]
+    # The config and model classes live in llama_bidirectional_model.py, which the default
+    # download filter drops.
+    downloadFilter:
+      - "!*.py"
+    # NVIDIA evaluated 8192 tokens, against 131072 in config.json. The score template is
+    # the one from the model card: without it pairs are not framed as question and
+    # passage.
+    engineArgs:
+      - --max-model-len
+      - "8192"
+      - --chat-template
+      - "question:{{ (messages | selectattr(\"role\", \"eq\", \"query\") | first).content }} \n \n passage:{{ (messages | selectattr(\"role\", \"eq\", \"document\") | first).content }}"
+    engineVersions:
+      min: "0.21.0"   # verified on 0.21.0 and nightly 0.35.0rc1.dev208
