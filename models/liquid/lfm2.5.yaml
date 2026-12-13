@@ -135,3 +135,47 @@ models:
       - "32768"
     engineVersions:
       min: "0.21.0"   # verified on 0.21.0, 0.31.0 and nightly 0.35.0rc1.dev208
+
+  lfm2.5-embedding-350m-vllm:
+    name: LFM2.5 Embedding 350M
+    description: |
+      Liquid's embedding model for search over short texts such as product listings, FAQ
+      answers and notes, in English, Spanish, German, French, Italian, Portuguese, Arabic,
+      Swedish, Norwegian, Japanese and Korean. Vectors have 1024 numbers.
+
+      Start every query with `query: ` and every document with `document: `, the prefixes
+      it was trained on. Liquid warns that leaving them out quietly lowers retrieval
+      quality. Texts are limited to 512 tokens, about 350 words, and longer ones are
+      rejected, so split documents into passages first.
+
+      In testing it matched each of 8 questions in English, German, French and Japanese to
+      the right one of 8 documents in five languages, with a wide gap to the next best
+      match.
+    url: https://huggingface.co/LiquidAI/LFM2.5-Embedding-350M
+    license: *lfm-license
+    createdAt: 2026-05-05
+    registeredAt: 2026-12-12
+    engine: vllm
+    engineSpecifier: LiquidAI/LFM2.5-Embedding-350M
+    sizing:
+      # 16 layers: 6 attention + 10 short convolution, 8 kv heads, head_dim 64
+      # -> 2 * 6 * 8 * 64 * 2. Bidirectional, so no paged cache is reserved.
+      kvBytesPerToken: 12288
+      attentionHeads: 16
+      kvHeads: 8
+      maxContextLength: 512
+      weightGb: 0.74  # measured resident, 0.69 GiB
+      layers: 16
+      attentionLayers: 6
+      weightBits: 16
+    type: embedding
+    family: LFM2.5
+    tags: []
+    # Liquid trained and evaluates it at 512 tokens, against 128000 in config.json. The
+    # sentence-transformers config has no Normalize module, so vLLM would
+    # return raw vectors of length about 70. Liquid normalizes on the client side.
+    engineArgs: [--max-model-len, "512", --pooler-config, '{"use_activation":true}']
+    engineVersions:
+      # Lfm2BidirectionalModel is registered from 0.33.0. Verified on nightly
+      # 0.35.0rc1.dev208.
+      min: "0.33.0"
