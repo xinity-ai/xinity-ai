@@ -1,0 +1,49 @@
+# yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
+
+models:
+  erank-4b-vllm:
+    name: ERank 4B
+    description: |
+      A reranker that thinks before it scores: it reads a query and one document, reasons
+      briefly about how well they match, then gives a score from 0 to 10. Alibaba built it
+      for hard cases where relevance takes reasoning, such as finding a math problem
+      solved with the same method. It runs as a chat model, so each query and document
+      pair is one chat request.
+
+      Send ERank's prompt as the user message: it starts `Given a query and a document,
+      please give a relevance score of 0~10.`, then `The goal or relevance definition is:`
+      with an instruction for the task, the query and the document under `Here is the
+      query:` and `Here is the document:`, the scoring scale, and the expected format
+      `<think>put your thinking here</think><answer>Only allows an integer here</answer>`.
+      The full prompt and example instructions are in the examples folder of the model
+      repository. Use `temperature` 0 and read the number between `<answer>` and
+      `</answer>` at the end of the reply, since the reasoning comes back in the same text.
+
+      In testing it scored the right document 7 to 9 and every other one 0 for each of 8
+      questions in four languages, using about 190 tokens per pair. 64 pairs took about a
+      minute.
+    url: https://huggingface.co/Alibaba-NLP/ERank-4B
+    license: apache-2.0
+    createdAt: 2025-08-21
+    registeredAt: 2026-12-12
+    engine: vllm
+    engineSpecifier: Alibaba-NLP/ERank-4B
+    sizing:
+      # 36 layers, 8 kv heads, head_dim 128 -> 2 * 36 * 8 * 128 * 2
+      # Bracketed on nightly 0.35.0rc1.dev208: 4.84 aborts, 4.85 starts at 1.00x.
+      kvBytesPerToken: 147456
+      attentionHeads: 32
+      kvHeads: 8
+      maxContextLength: 32768
+      minKvCacheGb: 4.85
+      weightGb: 8.11  # measured resident, 7.55 GiB
+      layers: 36
+      attentionLayers: 36
+      weightBits: 16
+    type: chat
+    family: ERank
+    tags: []
+    # No reasoning parser: the model writes an ordinary token (id 124316) where its
+    # <think> tag belongs, so a parser cannot split the reasoning off.
+    engineVersions:
+      min: "0.21.0"   # verified on 0.21.0 and nightly 0.35.0rc1.dev208
