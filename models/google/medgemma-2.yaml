@@ -1,0 +1,242 @@
+# yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
+
+models:
+  medgemma-2-e4b-it-vllm:
+    name: MedGemma 2 E4B
+    description: |
+      Google's medical model, built on Gemma 4 E4B and trained further on medical text,
+      health records, medical images and clinical dictation. It answers clinical
+      questions, reads health records and lab reports, looks at medical images such as
+      X-rays and skin photos, calls tools to query record systems, and transcribes
+      medical dictation sent as audio. It reads up to 128K tokens, enough for a long
+      patient history.
+
+      Google built it for developers making medical software. In testing it transcribed
+      a spoken radiology report word for word and gave a correct answer on metformin with
+      poor kidney function, but it described a chest X-ray with a large collapsed lung as
+      pneumonia and denied the collapse when asked directly. Every output needs review by
+      a qualified clinician.
+
+      Thinking is off by default and turns on per request with
+      `chat_template_kwargs.enable_thinking`. With it on the model reasons before
+      answering, so `max_tokens` has to cover both. Put images before the text in a
+      message and audio after it.
+
+      The 26B entries answer more accurately on images. This one is smaller and is the
+      only MedGemma 2 size that takes audio.
+    url: https://huggingface.co/google/medgemma-2-E4B-it
+    license: &hai-def-license
+      name: Health AI Developer Foundations Terms of Use
+      url: https://developers.google.com/health-ai-developer-foundations/terms
+      use: conditional
+      summary: >
+        Commercial use is allowed, but not for any use that could make Google count as
+        the maker of a medical device, and Google's prohibited use policy applies, which
+        among other things rules out automated decisions about people's health and the
+        unlicensed practice of medicine. Bringing it into patient diagnosis or treatment
+        may need approval from the relevant health regulator. Google may restrict use it
+        believes breaks the terms and can end the license, you answer for claims arising
+        from your use, and redistribution must pass on the restrictions with a copy of
+        the terms and a notice file.
+    createdAt: 2026-12-01
+    registeredAt: 2026-12-12
+    engine: vllm
+    engineSpecifier: google/medgemma-2-E4B-it
+    sizing:
+      # Gemma 4 E4B geometry: 7 of 42 layers attend to the full context
+      # (2 * 7 * 2 * 256 * 2), the other 35 are capped at a 512-token window.
+      # Bracketed on nightly 0.35.0rc1.dev208: 2.34 aborts, 2.35 starts at 1.00x.
+      kvBytesPerToken: 14336
+      attentionHeads: 8
+      kvHeads: 2
+      stateBytesPerSequence: 36700160
+      maxContextLength: 131072
+      minKvCacheGb: 2.35
+      weightGb: 16.30  # measured resident, 15.18 GiB on 0.21.0
+      layers: 42
+      attentionLayers: 7
+      weightBits: 16
+    type: chat
+    family: MedGemma
+    tags: [vision, tools]
+    requestParams:
+      chat_template_kwargs.enable_thinking: boolean
+    engineArgs:
+      - --reasoning-parser
+      - gemma4
+      - --tool-call-parser
+      - gemma4
+    engineVersions:
+      min: "0.21.0"   # verified on 0.21.0 and nightly 0.35.0rc1.dev208
+
+  medgemma-2-e4b-it-ollama: &medgemma2-e4b-ollama
+    name: MedGemma 2 E4B (Ollama)
+    description: |
+      The same MedGemma 2 E4B as the vLLM entry, served by Ollama in a 4-bit build. It
+      answers clinical questions, reads health records and medical images, calls tools
+      and transcribes medical dictation sent as audio, across a 128K window.
+
+      Under Ollama it thinks before every answer, a few hundred tokens even for a short
+      reply, so keep `max_tokens` generous or the answer comes back empty. Send
+      `reasoning_effort` `none` to skip the thinking. Ollama also gives each image less
+      detail than the vLLM entry.
+
+      Like the vLLM entry it missed a large collapsed lung on a chest X-ray in testing,
+      so every output needs review by a qualified clinician. The q8 entry costs more
+      memory for answers closer to full precision.
+    url: https://ollama.com/library/medgemma2
+    license: *hai-def-license
+    createdAt: 2026-12-01
+    registeredAt: 2026-12-12
+    engine: ollama
+    engineSpecifier: medgemma2:e4b
+    variantOf: medgemma-2-e4b-it-vllm
+    sizing: &medgemma2-e4b-ollama-kv
+      # Measured with nvidia-smi at num_ctx 2048 and 32768. llama.cpp keeps the
+      # per-layer embeddings in host memory, which on unified memory is the same pool,
+      # so weightGb adds the runner's resident memory to its GPU allocation.
+      kvBytesPerToken: 22270
+      maxContextLength: 131072
+      weightGb: 8.39
+      largestFileGb: 5.65
+      weightBits: 4
+    type: chat
+    family: MedGemma
+    tags: [vision, tools]
+    engineVersions:
+      min: "0.40.21"
+
+  medgemma-2-e4b-it-q8-ollama:
+    <<: *medgemma2-e4b-ollama
+    name: MedGemma 2 E4B Q8 (Ollama)
+    description: |
+      MedGemma 2 E4B in an 8-bit build under Ollama. Images, tools, audio dictation and
+      the 128K window behave as on the 4-bit entry, including the thinking it does
+      before every answer unless `reasoning_effort` is `none`.
+
+      Take this when the node has the memory to spare. Its answers sit closer to full
+      precision, though in testing it still missed a large collapsed lung on a chest
+      X-ray, so every output needs review by a qualified clinician.
+    engineSpecifier: medgemma2:e4b-q8_0
+    sizing:
+      <<: *medgemma2-e4b-ollama-kv
+      weightGb: 10.91
+      largestFileGb: 8.00
+      weightBits: 8
+
+  medgemma-2-26b-a4b-it-vllm:
+    name: MedGemma 2 26B A4B
+    description: |
+      The larger MedGemma 2, built on the Gemma 4 26B mixture of experts and trained
+      further on medical text, health records and medical images. Only about 4B
+      parameters are active per token, so it answers at close to the small model's
+      speed. It answers clinical questions, reads health records, lab reports and
+      medical images, and calls tools to query record systems, across a 128K window. It
+      does not take audio.
+
+      It reads images more reliably than the E4B. In testing it found a large collapsed
+      lung on a chest X-ray and named the correct side when asked about it, where the
+      E4B denied it. Asked only to describe the same X-ray, it called the collapse
+      pneumonia, so ask about the findings that matter and have every output reviewed by
+      a qualified clinician.
+
+      Thinking is off by default and turns on per request with
+      `chat_template_kwargs.enable_thinking`. With it on the model reasons before
+      answering, so `max_tokens` has to cover both. Put images before the text in a
+      message.
+    url: https://huggingface.co/google/medgemma-2-26B-A4B-it
+    license: *hai-def-license
+    createdAt: 2026-12-01
+    registeredAt: 2026-12-13
+    engine: vllm
+    engineSpecifier: google/medgemma-2-26B-A4B-it
+    sizing:
+      # Gemma 4 26B A4B geometry: 30 layers, 5 full attention and 25 sliding at 1024.
+      # Served at 131072, the context Google validated, against 262144 in config.json.
+      # Bracketed on nightly 0.35.0rc1.dev208: 3.93 aborts, 3.94 starts at 1.00x.
+      kvBytesPerToken: 40960
+      attentionHeads: 16
+      stateBytesPerSequence: 209715200
+      minKvCacheGb: 3.94
+      maxContextLength: 131072
+      weightGb: 52.12  # measured resident, 48.54 GiB
+      layers: 30
+      attentionLayers: 5
+      activeWeightGb: 8
+      weightBits: 16
+    type: chat
+    family: MedGemma
+    tags: [vision, tools]
+    requestParams:
+      chat_template_kwargs.enable_thinking: boolean
+    engineArgs:
+      - --reasoning-parser
+      - gemma4
+      - --tool-call-parser
+      - gemma4
+      - --max-model-len
+      - "131072"
+      # The largest single image or video input takes 2496 tokens. Newer vLLM raises
+      # the batch to that on its own, 0.21.0 keeps its 2048 default and refuses to start.
+      - --max-num-batched-tokens
+      - "2496"
+    engineVersions:
+      min: "0.21.0"   # verified on 0.21.0 and nightly 0.35.0rc1.dev208
+
+  medgemma-2-26b-a4b-it-ollama: &medgemma2-26b-ollama
+    name: MedGemma 2 26B A4B (Ollama)
+    description: |
+      The same MedGemma 2 26B as the vLLM entry, served by Ollama in a 4-bit build. It
+      answers clinical questions, reads health records and medical images and calls
+      tools to query record systems, across a 128K window. It does not take audio.
+
+      In testing it found a large collapsed lung on a chest X-ray, both when asked about
+      it and when only asked to describe the image, and named the correct side. Every
+      output still needs review by a qualified clinician.
+
+      Under Ollama it thinks before every answer, a few hundred tokens even for a short
+      reply, so keep `max_tokens` generous or the answer comes back empty. Send
+      `reasoning_effort` `none` to skip the thinking. The q8 entry costs more memory for
+      answers closer to full precision.
+    url: https://ollama.com/library/medgemma2
+    license: *hai-def-license
+    createdAt: 2026-12-01
+    registeredAt: 2026-12-12
+    engine: ollama
+    engineSpecifier: medgemma2:26b
+    variantOf: medgemma-2-26b-a4b-it-vllm
+    sizing: &medgemma2-26b-ollama-kv
+      # Measured with nvidia-smi at num_ctx 2048 and 32768, plus the runner's resident
+      # memory for the token embeddings llama.cpp keeps in host memory. Google validated
+      # 128K, against 262144 in the architecture.
+      kvBytesPerToken: 30960
+      maxContextLength: 131072
+      weightGb: 20.89
+      largestFileGb: 17.55
+      activeWeightGb: 3.1
+      weightBits: 4
+    type: chat
+    family: MedGemma
+    tags: [vision, tools]
+    engineVersions:
+      min: "0.40.21"
+
+  medgemma-2-26b-a4b-it-q8-ollama:
+    <<: *medgemma2-26b-ollama
+    name: MedGemma 2 26B A4B Q8 (Ollama)
+    description: |
+      MedGemma 2 26B in an 8-bit build under Ollama. Images, tools and the 128K window
+      behave as on the 4-bit entry, including the thinking it does before every answer
+      unless `reasoning_effort` is `none`.
+
+      Take this when the node has the memory to spare for answers closer to full
+      precision. In testing it found a large collapsed lung on a chest X-ray and named
+      the correct side. Every output still needs review by a qualified clinician.
+    engineSpecifier: medgemma2:26b-q8_0
+    registeredAt: 2026-12-13
+    sizing:
+      <<: *medgemma2-26b-ollama-kv
+      weightGb: 30.33
+      largestFileGb: 26.86
+      activeWeightGb: 4.8
+      weightBits: 8
