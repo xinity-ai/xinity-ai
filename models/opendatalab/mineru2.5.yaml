@@ -1,0 +1,49 @@
+# yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
+
+models:
+  mineru2.5-pro-2605-1.2b-vllm:
+    name: MinerU2.5 Pro
+    description: |
+      Send one page image with the text `Text Recognition:` and it returns the text of the
+      page in reading order. `Table Recognition:` returns a table as compact cell markup
+      (`<fcel>` starts a cell, `<lcel>` continues a merged cell, `<nl>` ends a row), and
+      `Formula Recognition:` returns LaTeX. Use `temperature` 0, and for tables add
+      `skip_special_tokens: false`, or the cell markers are stripped and the cells run
+      together.
+
+      OpenDataLab's small model for reading documents, built to pair with their MinerU
+      toolkit. In testing it read a full invoice page without a single error in about 1.4
+      seconds, and 16 pages at once came to about 12 pages per second. Tables came back
+      exactly, from a cropped table and from the whole page, where it also put the totals
+      under the right column.
+
+      `Layout Detection:` returns the position and kind of each region on the page (text,
+      table and so on) when the page is first scaled to 1036 by 1036 pixels and sent with
+      `skip_special_tokens: false`. MinerU uses it to crop regions before reading them. The
+      window is 8K, enough for one page at a time.
+    url: https://huggingface.co/opendatalab/MinerU2.5-Pro-2605-1.2B
+    license: apache-2.0
+    createdAt: 2026-05-20
+    registeredAt: 2026-12-12
+    engine: vllm
+    engineSpecifier: opendatalab/MinerU2.5-Pro-2605-1.2B
+    sizing:
+      # 24 layers, 2 kv heads, head_dim 64 -> 2 * 24 * 2 * 64 * 2. vLLM takes the 8192 window
+      # from text_config, not the 32768 at the top level of config.json.
+      # Bracketed on nightly 0.35.0rc1.dev208: 0.10 aborts, 0.11 starts at 1.09x.
+      kvBytesPerToken: 12288
+      attentionHeads: 14
+      kvHeads: 2
+      maxContextLength: 8192
+      minKvCacheGb: 0.11
+      weightGb: 2.32  # measured resident, 2.16 GiB
+      layers: 24
+      attentionLayers: 24
+      weightBits: 16
+    type: chat
+    family: MinerU
+    tags: [vision]
+    requestParams:
+      skip_special_tokens: boolean
+    engineVersions:
+      min: "0.21.0"   # verified on 0.21.0 and nightly 0.35.0rc1.dev208
