@@ -24,6 +24,7 @@ function makeNode(overrides: Partial<AiNode> & { id: string }): AiNode {
     interconnect: [],
     gpuCount: 1,
     machineName: null,
+    mesh: null,
     authToken: null,
     publicKey: null,
     tls: false,

@@ -10,7 +10,7 @@ Nothing has to be turned on. Once the machines are coupled and can run a part of
 - **Room in the coupling subnet.** Each machine serving a part of a model gets an extra address in each subnet of its coupling, taken from the top of the subnet. Assign the port addresses from the bottom, as in the examples, and leave a free address for every part a machine may serve. The `/24` subnets of the examples have plenty.
 - **RDMA devices**, which the card's driver provides. With the Docker backend, Docker must run as root, since rootless Docker cannot give a container its own address on the coupling.
 
-The Compute page shows each machine's couplings. A machine that cannot serve a part of a model is left out of placement and keeps serving models of its own.
+The Mesh view of the Compute page shows which machines are coupled. A machine that cannot serve a part of a model is left out of placement and keeps serving models of its own.
 
 ## How Placement Decides
 

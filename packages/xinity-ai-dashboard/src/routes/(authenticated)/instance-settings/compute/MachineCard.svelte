@@ -136,20 +136,12 @@
     </span>
   </div>
 
-  {#if interconnect.coupledWith.length > 0 || interconnect.issues.length > 0}
+  {#if (interconnect.coupled && !servesCoupled) || interconnect.issues.length > 0}
     <div class="flex flex-col gap-1 pt-1 border-t border-border text-xs">
-      {#if interconnect.coupledWith.length > 0}
-        <span
-          class="inline-flex items-center gap-1 text-muted-foreground"
-          title={servesCoupled ? "Can serve a model together with the machines it is coupled with" : undefined}
-        >
-          <Cable class="w-3 h-3 text-xinity-purple shrink-0" />Coupled with {interconnect.coupledWith.join(", ")}
+      {#if interconnect.coupled && !servesCoupled}
+        <span class="inline-flex items-start gap-1 text-warning">
+          <TriangleAlert class="w-3 h-3 mt-px shrink-0" />Can't serve a model with the machines it is coupled with: needs RDMA devices, and Docker as root when models run in Docker
         </span>
-        {#if !servesCoupled}
-          <span class="inline-flex items-start gap-1 text-warning">
-            <TriangleAlert class="w-3 h-3 mt-px shrink-0" />Can't serve a model with the machines it is coupled with: needs RDMA devices, and Docker as root when models run in Docker
-          </span>
-        {/if}
       {/if}
       {#each interconnect.issues as issue}
         <span class="inline-flex items-start gap-1 text-warning">

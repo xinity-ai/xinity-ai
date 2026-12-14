@@ -105,6 +105,21 @@ describe("probeDaemonHealth", () => {
     });
   });
 
+  test("passes a mesh member with an address on its network, and fails one without", async () => {
+    await withDaemon({ ok: true, mesh: { network: "tailscale0", address: "100.64.0.7" } }, async (baseUrl) => {
+      const { checks } = await probeDaemonHealth(new FakeHost(), baseUrl, METRICS_AUTH);
+      expect(checks[1]).toMatchObject({ label: "Mesh network", status: "pass", message: "100.64.0.7 on tailscale0" });
+    });
+    await withDaemon({ ok: true, mesh: { network: "100.64.0.0/10", address: null } }, async (baseUrl) => {
+      const { checks } = await probeDaemonHealth(new FakeHost(), baseUrl, METRICS_AUTH);
+      expect(checks[1]).toMatchObject({ label: "Mesh network", status: "fail" });
+    });
+    await withDaemon({ ok: true }, async (baseUrl) => {
+      const { checks } = await probeDaemonHealth(new FakeHost(), baseUrl, METRICS_AUTH);
+      expect(checks.map((c) => c.label)).toEqual(["Health endpoint"]);
+    });
+  });
+
   test("reports an unreachable daemon", async () => {
     const closed = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
     const port = closed.port;

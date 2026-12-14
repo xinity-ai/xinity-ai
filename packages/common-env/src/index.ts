@@ -32,6 +32,11 @@ export function clientPublic() {
   return { public: true as const };
 }
 
+/** Zod `.meta()` marker for a risk the operator must weigh. Config surfaces show the text next to the key. */
+export function warning(text: string) {
+  return { warning: text };
+}
+
 /** POSIX-safe single-quote shell escape. Strings made of only `[A-Za-z0-9@%+=:,./_-]` are returned as-is. */
 export function quoteShellArg(s: string): string {
   if (/^[A-Za-z0-9@%+=:,./_-]+$/.test(s)) {
@@ -78,3 +83,4 @@ export * from "./node-identity";
 export * from "./tensor-parallel";
 export * from "./deployment-footprint";
 export * from "./node-coupling";
+export * from "./node-mesh";

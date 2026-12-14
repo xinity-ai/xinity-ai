@@ -75,7 +75,7 @@ With a working coupling, a model too large for one machine can be served across 
 
 ## Where Couplings Show
 
-- **Dashboard:** the [Compute page](dashboard.md#compute-dashboard) lists, on each machine card, which machines it is coupled with and any problem with its link.
+- **Dashboard:** the **Mesh** view of the [Compute page](dashboard.md#compute-dashboard) draws which machines are coupled, and each machine card lists any problem with its link.
 - **CLI:** `xinity stack doctor` lists the couplings across the stack's hosts and sends real RDMA traffic over every link that looks usable. Link problems are warnings. A link that looks usable but fails the RDMA test is an error and makes the doctor exit with a failure.
 
 Ports without a cable are ignored everywhere.

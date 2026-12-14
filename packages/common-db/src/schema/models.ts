@@ -1,7 +1,7 @@
 import { type InferSelectModel, sql } from "drizzle-orm";
-import { pgEnum, pgTable, real, text, timestamp, uuid, boolean, integer, jsonb, index, uniqueIndex, check } from "drizzle-orm/pg-core";
+import { pgEnum, pgTable, real, text, timestamp, uuid, boolean, integer, jsonb, index, uniqueIndex, check, primaryKey } from "drizzle-orm/pg-core";
 import { organizationT } from "./orgSchema";
-import { DEPLOYMENT_TYPES, GROUP_STAGES, type CredentialBalancing, type CredentialFailure, type DeploymentSettings, type ExternalConnection, type ExternalModelMetadata, type RolloutAdvance, type GpuInfo, type InstallationGroup, type InterconnectPort } from "common-env";
+import { DEPLOYMENT_TYPES, GROUP_STAGES, type CredentialBalancing, type CredentialFailure, type DeploymentSettings, type ExternalConnection, type ExternalModelMetadata, type RolloutAdvance, type GpuInfo, type InstallationGroup, type InterconnectPort, type MeshEndpoint } from "common-env";
 import { MODEL_TYPES } from "common-env/model-catalog";
 
 export const lifecycleStateEnum = pgEnum("lifecycle_state", ["downloading", "installing", "ready", "failed"]);
@@ -183,6 +183,8 @@ export const aiNodeT = pgTable("ai_node", {
   tls: boolean().notNull().default(false),
   /** Operator-assigned display name for this node (from MACHINE_NAME env var, falls back to hostname). */
   machineName: text("machine_name"),
+  /** Where this node answers other mesh members. Null when it takes no part in the mesh or has no address on its declared network. */
+  mesh: jsonb().$type<MeshEndpoint>(),
 
   deletedAt,
   createdAt,
@@ -194,6 +196,16 @@ export const aiNodeT = pgTable("ai_node", {
     .where(sql`${table.deletedAt} IS NULL`),
 ]);
 export type AiNode = InferSelectModel<typeof aiNodeT>;
+
+/** A mesh peer the node currently reaches, as the node itself last reported. */
+export const nodeMeshLinkT = pgTable("node_mesh_link", {
+  nodeId: uuid("node_id").notNull().references(() => aiNodeT.id, { onDelete: "cascade" }),
+  peerId: uuid("peer_id").notNull().references(() => aiNodeT.id, { onDelete: "cascade" }),
+  reachableSince: timestamp("reachable_since", { withTimezone: true }).defaultNow().notNull(),
+}, table => [
+  primaryKey({ columns: [table.nodeId, table.peerId] }),
+  index("node_mesh_link_peer_id_idx").on(table.peerId),
+]);
 
 export const modelInstallationT = pgTable("model_installation", {
   id: uuid().primaryKey().defaultRandom(),

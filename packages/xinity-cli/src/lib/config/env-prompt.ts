@@ -1,5 +1,5 @@
 import { select, confirm, text, password, log, isCancel } from "../core/clack.ts";
-import { bold, cyan, dim, yellow, green } from "picocolors";
+import { bold, cyan, dim, red, yellow, green } from "picocolors";
 import { promptOrExit, cancelAndExit } from "../core/output.ts";
 import { parseEnvString } from "./env-file.ts";
 import { analyzeConfig, delegate, parseDelegation, type ConfigProblem, type EnvField, type EnvFieldGroup } from "common-env";
@@ -196,6 +196,9 @@ async function promptField(
   };
 
   const hint = field.description ? dim(` (${field.description})`) : "";
+  if (field.warning) {
+    log.warn(field.warning);
+  }
   const optTag = required ? "" : dim(" [optional]");
 
   if (inMenuEditor && field.isDynamic) {
@@ -354,6 +357,9 @@ function fieldMarker(field: EnvField, required: boolean, attentionKeys: Set<stri
   if (required) {
     return yellow("● required ");
   }
+  if (field.warning) {
+    return red("● warning ");
+  }
   return attentionKeys.has(field.key) ? cyan("● review ") : "";
 }
 
@@ -402,7 +408,7 @@ export async function menuEditEnv(
   const fieldOption = (field: EnvField) => ({
     value: field.key,
     label: `${fieldMarker(field, requiredUnset(field), attentionKeys)}${field.isExpert ? dim(field.key) : field.key}  ${displayValue(field, values[field.key], isRequired(field, values))}`,
-    hint: field.description,
+    hint: [field.description, field.warning].filter(Boolean).join(" ") || undefined,
   });
 
   const editField = async (field: EnvField): Promise<void> => {

@@ -2,11 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { generateNodeKeypair, readNodeKeypair, signAsNode, verifyNodeSignature } from "./node-identity";
 import {
   canonicalInterconnectReport,
+  canonicalMeshReport,
   canonicalRegistration,
   canonicalStateReport,
   installationStatePayloadSchema,
+  meshReportSchema,
   nodeRegistrationSchema,
   type InstallationStatePayload,
+  type UnsignedMeshReport,
   type UnsignedNodeRegistration,
 } from "./tether-protocol";
 
@@ -116,6 +119,30 @@ describe("canonical payloads", () => {
 
     const report = { nodeId: base.nodeId, interconnect: [port] };
     expect(canonicalInterconnectReport({ ...report, interconnect: [{ ...port, neighbours: ["b0:82:e2:50:a9:39"] }] }, AUTH)).not.toBe(canonicalInterconnectReport(report, AUTH));
+  });
+
+  const MESH_MUTATIONS: Record<string, Partial<UnsignedMeshReport>> = {
+    nodeId: { nodeId: "3f1a2b3c-0000-4000-8000-000000000002" },
+    endpoint: { endpoint: null },
+    reachable: { reachable: [] },
+  };
+
+  test("signs every field of a mesh report, down to the probe port", () => {
+    const report: UnsignedMeshReport = {
+      nodeId: base.nodeId,
+      endpoint: { address: "100.64.0.7", probePort: 29401 },
+      reachable: ["3f1a2b3c-0000-4000-8000-000000000003"],
+    };
+    const signed = canonicalMeshReport(report, AUTH);
+    for (const field of Object.keys(meshReportSchema.shape)) {
+      if (field === "signature") {
+        continue;
+      }
+      const mutation = MESH_MUTATIONS[field];
+      expect(mutation, `${field} is in the schema but not covered here`).toBeDefined();
+      expect(canonicalMeshReport({ ...report, ...mutation }, AUTH)).not.toBe(signed);
+    }
+    expect(canonicalMeshReport({ ...report, endpoint: { address: "100.64.0.7", probePort: 29402 } }, AUTH)).not.toBe(signed);
   });
 
   const STATE_MUTATIONS: Record<string, Partial<InstallationStatePayload>> = {

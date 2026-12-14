@@ -7,13 +7,14 @@ import {
   sql,
   count,
   stateOfInstallation,
+  nodeMeshLinkT,
 } from "common-db";
 import { getDB } from "$lib/server/db";
 import { BUCKET_SECONDS, mergeHistorySeries, pickBucketUnit } from "$lib/server/lib/compute/compute";
 import { config } from "$lib/server/config";
 import { rootLogger } from "$lib/server/logging";
 import z from "zod";
-import { deriveInterconnectOverview, gpuSchema, interconnectOverviewSchema } from "common-env";
+import { deriveInterconnectOverview, deriveMeshOverview, gpuSchema, interconnectOverviewSchema, meshOverviewSchema } from "common-env";
 
 const tags = ["Compute"];
 
@@ -87,6 +88,7 @@ const ComputeOverviewOutput = z.object({
   nodes: z.array(NodeSummarySchema),
   totals: ComputeTotalsSchema,
   interconnect: interconnectOverviewSchema,
+  mesh: meshOverviewSchema,
 });
 export type ComputeOverview = z.infer<typeof ComputeOverviewOutput>;
 export type NodeSummary = z.infer<typeof NodeSummarySchema>;
@@ -118,7 +120,7 @@ export async function buildComputeOverview(rangeHours: number): Promise<ComputeO
   const since = new Date(Date.now() - rangeHours * 60 * 60 * 1000).toISOString();
   const db = getDB();
 
-  const [nodes, installations, usageRows] = await Promise.all([
+  const [nodes, installations, usageRows, meshReaches] = await Promise.all([
     db.select({
       id: aiNodeT.id,
       host: aiNodeT.host,
@@ -127,6 +129,7 @@ export async function buildComputeOverview(rangeHours: number): Promise<ComputeO
       gpuCount: aiNodeT.gpuCount,
       gpus: aiNodeT.gpus,
       interconnect: aiNodeT.interconnect,
+      mesh: aiNodeT.mesh,
       estCapacity: aiNodeT.estCapacity,
       driverVersions: aiNodeT.driverVersions,
       driverFeatures: aiNodeT.driverFeatures,
@@ -164,6 +167,8 @@ export async function buildComputeOverview(rangeHours: number): Promise<ComputeO
         ${usageEventT.nodeId} IS NOT NULL
       `)
       .groupBy(usageEventT.nodeId),
+
+    db.select({ nodeId: nodeMeshLinkT.nodeId, peerId: nodeMeshLinkT.peerId }).from(nodeMeshLinkT),
   ]);
 
   const nameOf = (nodeId: string) => {
@@ -238,6 +243,10 @@ export async function buildComputeOverview(rangeHours: number): Promise<ComputeO
       ...totalUsage,
     },
     interconnect: deriveInterconnectOverview(nodes),
+    mesh: deriveMeshOverview(
+      nodes.flatMap((node) => (node.available && node.mesh ? [{ nodeId: node.id, address: node.mesh.address }] : [])),
+      meshReaches,
+    ),
   };
 }
 

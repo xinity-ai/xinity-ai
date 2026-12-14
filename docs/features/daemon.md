@@ -67,6 +67,20 @@ The daemon sends its registration (capacity, GPU details, supported drivers and 
 
 **Warning:** the dashboard's deployment sync service treats an offline node as unavailable and, within one sync cycle (on its 5-minute timer, or immediately if triggered by another deployment change), soft-deletes any `modelInstallation` row on it for which another available node exists that could take over (matching driver, capacity, version, platform, and features). Installations with no such reassignment target are left in place. Stopping a daemon for routine maintenance can therefore orphan installations whenever capacity exists elsewhere to reassign them; patch or restart the daemon in place rather than stopping it, unless you intend for its reassignable installations to move.
 
+## Mesh
+
+The mesh is optional and off by default. A daemon takes part only when `MESH_NETWORK` is set on its machine, and without it nothing in this section applies to that machine.
+
+Machines that share a private network, such as a VPN or a dedicated LAN, can join a mesh on it. Set `MESH_NETWORK` to the interface name or the IPv4 range of that network on each machine that should take part.
+
+Each member must accept TCP connections on `MESH_PROBE_PORT` (29401 unless changed) from the others over that network. Allow it in the host's firewall for the mesh network only. On NixOS, `meshOpenFirewall` does this for an interface name.
+
+Each member reports its address on the network. The tether tells every member which others to expect, and the members check that they reach each other directly, again and again while they run. Machines that all reach each other form a mesh, and one machine can be part of several meshes.
+
+The **Mesh** view of the [Compute page](dashboard.md#compute-dashboard) draws every member and the links between them, with a colored outline around each mesh. A link only one of its two machines reaches is drawn dashed, often a firewall that lets traffic through in one direction only. Machines [coupled](node-coupling.md) by cable show in the same view.
+
+**Warning:** once a machine joins the mesh, traffic between it and the other members is neither authenticated nor encrypted. Engines serving a model across nodes trust whatever arrives on their ports, so anyone who can reach them can run code on the machine. Only name a network nobody else can reach. The configuration menu shows this warning next to the setting, and the Mesh view repeats it once.
+
 ## Run-Model Script
 
 A standalone script for testing models locally without a full cluster. Supports `--plan` (dry run), `--start`, `--download`, and `--stop`. See the [daemon README](../../packages/xinity-ai-daemon/README.md#run-model-script) for usage.

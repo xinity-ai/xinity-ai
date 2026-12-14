@@ -62,6 +62,12 @@
           default = 4044;
         };
 
+        openFirewall = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = "Open the daemon's port in the firewall. Needed when the gateway runs on another machine, since it connects to this port directly.";
+        };
+
         host = lib.mkOption {
           type = lib.types.str;
           default = "0.0.0.0";
@@ -90,6 +96,25 @@
           type = lib.types.str;
           default = "";
           description = "Network CIDR prefix used to determine the daemon's advertised IP address when registering with the gateway. The daemon selects the first local address matching this prefix. Leave empty to use the default route address.";
+        };
+
+        meshNetwork = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          example = "tailscale0";
+          description = "Private network this node joins the mesh on, as an interface name (e.g. tailscale0) or an IPv4 CIDR (e.g. 100.64.0.0/10). Null keeps the node out of the mesh. Traffic between mesh members is neither authenticated nor encrypted, and engines serving a model across nodes trust whatever arrives on their ports, so anyone who can reach them can run code on this node. Only name a private network.";
+        };
+
+        meshProbePort = lib.mkOption {
+          type = lib.types.port;
+          default = 29401;
+          description = "Port this node answers other mesh members on, bound to its address on the mesh network. Only used when meshNetwork is set.";
+        };
+
+        meshOpenFirewall = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = "Open the ports other mesh members reach this node on, on the meshNetwork interface only. Needs meshNetwork to be an interface name.";
         };
 
         syncIntervalMs = lib.mkOption {
@@ -247,7 +272,20 @@
               XINITY_SECRET_KEY through `environmentFiles`.
             '';
           }
+          {
+            assertion = !cfg.meshOpenFirewall || (cfg.meshNetwork != null && !lib.hasInfix "/" cfg.meshNetwork);
+            message = ''
+              services.xinity-ai-daemon: meshOpenFirewall needs meshNetwork to be an interface
+              name (e.g. tailscale0). A CIDR cannot be scoped in the NixOS firewall options, so
+              allow the mesh ports in your own firewall rules instead.
+            '';
+          }
         ];
+
+        networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [ cfg.port ];
+        networking.firewall.interfaces = lib.mkIf (cfg.meshOpenFirewall && cfg.meshNetwork != null) {
+          ${cfg.meshNetwork}.allowedTCPPorts = [ cfg.meshProbePort ];
+        };
 
         services.ollama = lib.mkIf cfg.ollamaEnabled { enable = lib.mkDefault true; };
 
@@ -290,6 +328,10 @@
           }
           // lib.optionalAttrs (cfg.infoserverUrl != null) {
             INFOSERVER_URL = cfg.infoserverUrl;
+          }
+          // lib.optionalAttrs (cfg.meshNetwork != null) {
+            MESH_NETWORK = cfg.meshNetwork;
+            MESH_PROBE_PORT = toString cfg.meshProbePort;
           }
           // lib.optionalAttrs (cfg.vllmPath != null) {
             VLLM_PATH = cfg.vllmPath;
