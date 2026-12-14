@@ -390,12 +390,16 @@ export async function forwardBackendError(
   return errorResponse(text || "Bad Gateway", status);
 }
 
+const CONNECTION_REFUSED = "ECONNREFUSED";
+const CONNECTION_REFUSED_BEFORE_BUN_1_4_5 = "ConnectionRefused";
+
 /** Returns true when the error represents a refused/unreachable backend connection. */
 export function isConnectionRefused(error: unknown): boolean {
   if (!(error instanceof Error)) {
     return false;
   }
-  return (error as { code?: string }).code === "ConnectionRefused" || isConnectionRefused(error.cause);
+  const code = (error as { code?: string }).code;
+  return code === CONNECTION_REFUSED || code === CONNECTION_REFUSED_BEFORE_BUN_1_4_5 || isConnectionRefused(error.cause);
 }
 
 export function unwrapRetryError(error: unknown): unknown {
