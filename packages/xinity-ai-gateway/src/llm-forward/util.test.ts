@@ -12,7 +12,7 @@ function timeoutError() {
 
 function connectionRefused() {
   const error = new Error("connect ECONNREFUSED");
-  (error as { code?: string }).code = "ConnectionRefused";
+  (error as { code?: string }).code = "ECONNREFUSED";
   return error;
 }
 
