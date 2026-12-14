@@ -111,6 +111,12 @@
           description = "Port this node answers other mesh members on, bound to its address on the mesh network. Only used when meshNetwork is set.";
         };
 
+        meshOpenFirewall = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = "Open the ports other mesh members reach this node on, on the meshNetwork interface only. Needs meshNetwork to be an interface name.";
+        };
+
         syncIntervalMs = lib.mkOption {
           type = lib.types.int;
           default = 300000;
@@ -266,9 +272,20 @@
               XINITY_SECRET_KEY through `environmentFiles`.
             '';
           }
+          {
+            assertion = !cfg.meshOpenFirewall || (cfg.meshNetwork != null && !lib.hasInfix "/" cfg.meshNetwork);
+            message = ''
+              services.xinity-ai-daemon: meshOpenFirewall needs meshNetwork to be an interface
+              name (e.g. tailscale0). A CIDR cannot be scoped in the NixOS firewall options, so
+              allow the mesh ports in your own firewall rules instead.
+            '';
+          }
         ];
 
         networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [ cfg.port ];
+        networking.firewall.interfaces = lib.mkIf (cfg.meshOpenFirewall && cfg.meshNetwork != null) {
+          ${cfg.meshNetwork}.allowedTCPPorts = [ cfg.meshProbePort ];
+        };
 
         services.ollama = lib.mkIf cfg.ollamaEnabled { enable = lib.mkDefault true; };
 

@@ -73,6 +73,8 @@ The mesh is optional and off by default. A daemon takes part only when `MESH_NET
 
 Machines that share a private network, such as a VPN or a dedicated LAN, can join a mesh on it. Set `MESH_NETWORK` to the interface name or the IPv4 range of that network on each machine that should take part.
 
+Each member must accept TCP connections on `MESH_PROBE_PORT` (29401 unless changed) from the others over that network. Allow it in the host's firewall for the mesh network only. On NixOS, `meshOpenFirewall` does this for an interface name.
+
 Each member reports its address on the network. The tether tells every member which others to expect, and the members check that they reach each other directly, again and again while they run. Machines that all reach each other form a mesh, and one machine can be part of several meshes.
 
 The **Mesh** view of the [Compute page](dashboard.md#compute-dashboard) draws every member and the links between them, with a colored outline around each mesh. A link only one of its two machines reaches is drawn dashed, often a firewall that lets traffic through in one direction only. Machines [coupled](node-coupling.md) by cable show in the same view.
