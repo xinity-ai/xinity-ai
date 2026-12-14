@@ -62,6 +62,12 @@
           default = 4044;
         };
 
+        openFirewall = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = "Open the daemon's port in the firewall. Needed when the gateway runs on another machine, since it connects to this port directly.";
+        };
+
         host = lib.mkOption {
           type = lib.types.str;
           default = "0.0.0.0";
@@ -261,6 +267,8 @@
             '';
           }
         ];
+
+        networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [ cfg.port ];
 
         services.ollama = lib.mkIf cfg.ollamaEnabled { enable = lib.mkDefault true; };
 
