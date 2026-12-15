@@ -58,16 +58,14 @@ export async function downloadModel(
   model: string,
   onProgress: (progress: number) => Promise<void>,
   userPatterns: readonly string[] = [],
-  { stallMs = DEFAULT_STALL_MS, source }: { stallMs?: number; source?: FileSource } = {},
+  { stallMs = DEFAULT_STALL_MS, source, revision }: { stallMs?: number; source?: FileSource; revision?: string } = {},
 ): Promise<void> {
   const repoDir = cachedRepoDir(model);
   const blobsDir = path.join(repoDir, "blobs");
-  const refsDir = path.join(repoDir, "refs");
 
   await mkdir(blobsDir, { recursive: true });
-  await mkdir(refsDir, { recursive: true });
 
-  const { files: allFiles, commitHash } = await listRepoFiles(model, stallMs);
+  const { files: allFiles, commitHash } = await listRepoFiles(model, stallMs, revision);
   const { rules, mode } = buildRules(allFiles, userPatterns);
   const files = selectFiles(allFiles, rules);
   const totalBytes = sumFileSizes(files);
@@ -111,7 +109,11 @@ export async function downloadModel(
     await onProgress(completedBytes / totalBytes);
   }
 
-  await writeFile(path.join(refsDir, "main"), commitHash);
+  if (revision === undefined) {
+    const refsDir = path.join(repoDir, "refs");
+    await mkdir(refsDir, { recursive: true });
+    await writeFile(path.join(refsDir, "main"), commitHash);
+  }
   log.info({ model }, "Model download complete");
 }
 
@@ -121,13 +123,13 @@ export function cachedRepoDir(model: string): string {
 
 const WEIGHT_FILE = /\.(safetensors|bin|pth?)$/;
 
-export async function largestWeightFileBytes(model: string): Promise<number> {
-  const listed = await listRepoFiles(model, DEFAULT_STALL_MS).then(({ files }) => files, () => undefined);
+export async function largestWeightFileBytes(model: string, revision?: string): Promise<number> {
+  const listed = await listRepoFiles(model, DEFAULT_STALL_MS, revision).then(({ files }) => files, () => undefined);
   if (listed) {
     return Math.max(0, ...listed.filter((file) => WEIGHT_FILE.test(file.path)).map(fileSize));
   }
   const repoDir = cachedRepoDir(model);
-  const commitHash = await readFile(path.join(repoDir, "refs", "main"), "utf8").catch(() => "");
+  const commitHash = revision ?? await readFile(path.join(repoDir, "refs", "main"), "utf8").catch(() => "");
   const snapshotDir = path.join(repoDir, "snapshots", commitHash.trim());
   const files = commitHash ? await readdir(snapshotDir, { recursive: true }).catch(() => []) : [];
   const sizes = await Promise.all(files.filter((file) => WEIGHT_FILE.test(file)).map((file) => getFileSize(path.join(snapshotDir, file))));
@@ -142,16 +144,16 @@ async function linkSnapshot(snapshotDir: string, filePath: string, blobPath: str
   await symlink(path.relative(parentDir, blobPath), snapshotPath);
 }
 
-async function listRepoFiles(model: string, stallMs: number): Promise<{ files: HfFileEntry[]; commitHash: string }> {
-  const info = await hfFetchJson<{ sha: string }>(hfUrl(`/api/models/${model}`), stallMs);
+async function listRepoFiles(model: string, stallMs: number, revision?: string): Promise<{ files: HfFileEntry[]; commitHash: string }> {
+  const commitHash = revision ?? (await hfFetchJson<{ sha: string }>(hfUrl(`/api/models/${model}`), stallMs)).sha;
 
   const entries = await hfFetchJson<Array<{ type: string; path: string; size: number; lfs?: { size: number } }>>(
-    hfUrl(`/api/models/${model}/tree/${info.sha}?recursive=true`),
+    hfUrl(`/api/models/${model}/tree/${commitHash}?recursive=true`),
     stallMs,
   );
 
   return {
-    commitHash: info.sha,
+    commitHash,
     files: entries
       .filter((e) => e.type === "file")
       .map((e) => ({ path: e.path, size: e.size, lfs: e.lfs ?? null })),

@@ -40,6 +40,20 @@ const member = (rank: number) => ({
   ],
 });
 
+test("Docker and systemd pin weights, tokenizer and code to the same commit on every rank", () => {
+  const revision = "a".repeat(40);
+  for (const group of [SINGLE_NODE, member(0), member(1)]) {
+    const config = { ...baseConfig, group, revision };
+    for (const argv of [buildDockerRunArgs("inst-1", config), buildSystemdServeArgv(config)]) {
+      for (const flag of ["--revision", "--tokenizer-revision", "--code-revision"]) {
+        expect(argv.filter(arg => arg === flag)).toHaveLength(1);
+        expect(argv[argv.indexOf(flag) + 1]).toBe(revision);
+      }
+      expect(argv[argv.indexOf("--served-model-name") + 1]).toBe(baseConfig.model);
+    }
+  }
+});
+
 describe("a member of a node group", () => {
   test("stays on the egress-blocked network and joins the coupling on each path with its own address", () => {
     const argv = buildDockerRunArgs("inst-1", { ...baseConfig, port: 8123, group: member(1) });

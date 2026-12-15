@@ -8,6 +8,7 @@ import {
   EngineEnum,
   EngineVersionEffectEnum,
   GpuVendorEnum,
+  HuggingFaceRevision,
   ModelDate,
   ModelTypeEnum,
   RequestParamTypeEnum,
@@ -178,6 +179,7 @@ export const ModelFields = z.looseObject({
 
   engine: EngineEnum.describe("Inference engine this entry runs on"),
   engineSpecifier: z.string().describe("Identifier the engine itself uses. A HuggingFace model id for vLLM, a tag for Ollama"),
+  revision: HuggingFaceRevision.optional().describe("Full 40-character lowercase Hugging Face commit SHA for vLLM weights, tokenizer and code. Omit to follow main"),
 
   sizing: ModelSizing.describe("What this variant costs to run: how much VRAM it occupies, how much cache a token of context needs, and how far its context reaches"),
 
@@ -225,6 +227,10 @@ const IMAGE_ENDPOINT_TAGS: Tag[] = ["image_gen", "image_edit"];
 
 function withModelRules<T extends typeof ModelFields | typeof RelayedModelFields>(fields: T) {
   return fields
+    .refine(
+      model => model.revision === undefined || model.engine === "vllm",
+      { message: "revision applies only to vLLM models", path: ["revision"] },
+    )
     .refine(
       model => !model.requestParams || !hasBlockedRequestParam(Object.keys(model.requestParams)),
       { message: "requestParams must not contain blocked prefixes", path: ["requestParams"] },

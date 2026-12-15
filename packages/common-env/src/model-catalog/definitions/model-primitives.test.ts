@@ -2,6 +2,12 @@ import { describe, it, expect } from "bun:test";
 import { stripBlockedVllmArgs } from "./model-primitives";
 
 describe("stripBlockedVllmArgs", () => {
+  it("strips all catalog-managed revision flags with separate and inline values", () => {
+    for (const flag of ["--revision", "--tokenizer-revision", "--code-revision", "--tokenizer_revision", "--code_revision"]) {
+      expect(stripBlockedVllmArgs([flag, "main", `${flag}=other`, "--dtype", "auto"])).toEqual(["--dtype", "auto"]);
+    }
+  });
+
   it("drops a blocked flag together with its value, in long and short form", () => {
     expect(stripBlockedVllmArgs(["--tensor-parallel-size", "4", "--max-num-seqs", "8"])).toEqual(["--max-num-seqs", "8"]);
     expect(stripBlockedVllmArgs(["-tp", "2", "-pp", "2", "--enforce-eager"])).toEqual(["--enforce-eager"]);

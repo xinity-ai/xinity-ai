@@ -113,6 +113,11 @@
             "type": "string",
             "description": "Identifier the engine itself uses. A HuggingFace model id for vLLM, a tag for Ollama"
           },
+          "revision": {
+            "description": "Full 40-character lowercase Hugging Face commit SHA for vLLM weights, tokenizer and code. Omit to follow main",
+            "type": "string",
+            "pattern": "^[a-f0-9]{40}$"
+          },
           "sizing": {
             "description": "What this variant costs to run: how much VRAM it occupies, how much cache a token of context needs, and how far its context reaches",
             "type": "object",

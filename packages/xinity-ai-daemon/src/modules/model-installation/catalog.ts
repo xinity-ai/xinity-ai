@@ -29,6 +29,7 @@ function getLegacyClient() {
 export type InstallationEntry = {
   /** Name the engine itself knows the model by: a HuggingFace id for vLLM, a tag for Ollama. */
   engineSpecifier: string;
+  revision?: string;
   type: string | undefined;
   tags: string[];
   args: string[];
@@ -59,6 +60,7 @@ export async function resolveInstallationEntry(
     }
     return {
       engineSpecifier: model.engineSpecifier,
+      revision: model.revision,
       type: model.type,
       tags: model.tags,
       args: model.engineArgs ?? [],

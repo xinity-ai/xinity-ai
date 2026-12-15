@@ -324,6 +324,14 @@ describe("createCatalogClient", () => {
   const makeClient = (cacheTtlMs = 0) =>
     createCatalogClient({ baseUrl: `http://localhost:${server.port}`, cacheTtlMs });
 
+  it("keeps the pin on lookup and drops an entry with a mutable revision", async () => {
+    const revision = "a".repeat(40);
+    body = { models: { pinned: { ...v2Model, revision }, invalid: { ...v2Model, revision: "main" } } };
+    const client = makeClient();
+    expect(await client.lookup("pinned")).toMatchObject({ status: "found", model: { revision } });
+    expect(await client.lookup("invalid")).toEqual({ status: "not_found" });
+  });
+
   it("keeps the snapshot when the server answers 304", async () => {
     const client = makeClient();
 

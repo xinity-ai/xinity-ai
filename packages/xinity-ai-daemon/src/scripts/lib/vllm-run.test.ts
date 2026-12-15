@@ -46,6 +46,17 @@ describe("findVllmModel", () => {
 });
 
 describe("resolveVllmModel", () => {
+  test("preserves the chosen revision and requires a public name when revisions differ", () => {
+    const revision = "a".repeat(40);
+    const pinned = { ...baseModel, revision };
+    const parsed = file({ first: pinned, second: { ...baseModel, revision: "b".repeat(40) } });
+    expect(resolveVllmModel(parsed, "first").revision).toBe(revision);
+    expect(() => resolveVllmModel(parsed, baseModel.engineSpecifier)).toThrow("first, second");
+    expect(() => resolveVllmModel(file({ pinned, baseModel }), baseModel.engineSpecifier)).toThrow(RunModelError);
+    expect(resolveVllmModel(file({ pinned }), baseModel.engineSpecifier).revision).toBe(revision);
+    expect(resolveVllmModel(file({ baseModel }), baseModel.engineSpecifier).revision).toBeUndefined();
+  });
+
   test("derives tags, kvCache floor and estCapacity", () => {
     const tagged = { ...baseModel, tags: ["custom_code", "tools"] };
     const r = resolveVllmModel(file({ "test-model": tagged }), "test-model");

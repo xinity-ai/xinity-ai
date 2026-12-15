@@ -1,5 +1,48 @@
-import { describe, expect, test } from "bun:test";
-import { deriveSizing } from "./derive-sizing";
+import { describe, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkpointReader, deriveSizing } from "./derive-sizing";
+
+describe("checkpointReader", () => {
+  test("reads metadata and shard ranges from the requested commit, defaulting to main", async () => {
+    const sha = "a".repeat(40);
+    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+    try {
+      const read = checkpointReader(`org/model@${sha}`);
+      await read("model.safetensors.index.json");
+      await read("model.safetensors", [0, 8]);
+      await read("config.json");
+      await checkpointReader("org/model")("config.json");
+      const base = "https://huggingface.co/org/model/resolve";
+      expect(fetchSpy.mock.calls.map(([url]) => url)).toEqual([
+        `${base}/${sha}/model.safetensors.index.json`,
+        `${base}/${sha}/model.safetensors`,
+        `${base}/${sha}/config.json`,
+        `${base}/main/config.json`,
+      ]);
+      expect(fetchSpy.mock.calls[1]![1]?.headers).toMatchObject({ range: "bytes=0-7" });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  test("rejects malformed remote pins before fetching", () => {
+    for (const source of ["org/model@", "org/model@main", "org/model@abc1234", "org/model@v1", `@${"a".repeat(40)}`]) {
+      expect(() => checkpointReader(source)).toThrow("40-character");
+    }
+  });
+
+  test("a local directory containing @ still takes precedence", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "checkpoint@"));
+    try {
+      writeFileSync(join(dir, "config.json"), '{"test": true}');
+      expect(await (await checkpointReader(dir)("config.json"))?.json()).toEqual({ test: true });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 // Config values as published on Hugging Face.
 const qwen36 = {

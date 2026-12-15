@@ -1,6 +1,7 @@
-// Usage: bun run derive-sizing <model directory or Hugging Face repo id>, HF_TOKEN for gated repos
+// Usage: bun run derive-sizing <model directory | repo | repo@sha>, HF_TOKEN for gated repos
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { HuggingFaceRevision } from "common-env/model-catalog";
 
 type Config = Record<string, any>;
 type CheckpointTensor = { name: string; bytes: number };
@@ -119,8 +120,19 @@ const readLocal = (dir: string): Read => async (file, range) => {
   return range ? blob.slice(range[0], range[1]) : blob;
 };
 
-const readHuggingFace = (repo: string): Read => async (file, range) => {
-  const response = await fetch(`https://huggingface.co/${repo}/resolve/main/${file}`, {
+export function checkpointReader(source: string): Read {
+  if (existsSync(source)) return readLocal(source);
+  const separator = source.indexOf("@");
+  if (separator === -1) return readHuggingFace(source, "main");
+  const revision = HuggingFaceRevision.safeParse(source.slice(separator + 1));
+  if (!separator || !revision.success) {
+    throw new Error("Expected <repo>@<sha> with a full 40-character lowercase Hugging Face commit SHA");
+  }
+  return readHuggingFace(source.slice(0, separator), revision.data);
+}
+
+const readHuggingFace = (repo: string, revision: string): Read => async (file, range) => {
+  const response = await fetch(`https://huggingface.co/${repo}/resolve/${revision}/${file}`, {
     headers: {
       ...(process.env.HF_TOKEN ? { authorization: `Bearer ${process.env.HF_TOKEN}` } : {}),
       ...(range ? { range: `bytes=${range[0]}-${range[1] - 1}` } : {}),
@@ -163,10 +175,10 @@ async function readShard(read: Read, shard: string): Promise<{ tensors: Checkpoi
 if (import.meta.main) {
   const source = process.argv[2];
   if (!source) {
-    console.error("usage: bun run derive-sizing <model directory or Hugging Face repo id>");
+    console.error("usage: bun run derive-sizing <model directory | repo | repo@sha>");
     process.exit(1);
   }
-  const read = existsSync(source) ? readLocal(source) : readHuggingFace(source);
+  const read = checkpointReader(source);
   // One shard at a time: Hugging Face refuses connections when a repo of a hundred shards is read at once.
   const tensors: CheckpointTensor[] = [];
   let largestFileBytes = 0;

@@ -65,6 +65,7 @@ Dates are written `YYYY-MM-DD`.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
+| `revision` | string | `main` | For vLLM only. Quote the full 40-character lowercase Hugging Face commit SHA to pin the weights, tokenizer and code. Omit this field to follow the repository head. Branch names, tags and shortened SHAs are rejected. |
 | `family` | string | `"unknown"` | Model family, shown to the user as the group label in the picker. Write it as a human-readable name, capitalised the way the vendor writes it: `"Qwen3"`, `"Mistral Small"`, `"Granite 4"`, not `"qwen3"` or `"mistral-small"`. Entries sharing a label are grouped together, so it has to match exactly across a family |
 | `variantOf` | string | - | Specifier of the standard variant of this model. Set it on the derived variants and leave it off the one they derive from, so the group has exactly one leader. A variant may not itself have variants, and a pointer at a missing entry leaves the entry ungrouped rather than failing. Every variant keeps its own license, description and capacity, since a requant can carry different terms and needs its own operational notes |
 | `isCustom` | boolean | `false` | Marks fine-tuned/custom models |
@@ -195,7 +196,9 @@ local file it is a typo and fails the load.
 
 These arguments are system-managed and silently stripped from `engineArgs`:
 
-`--trust-remote-code`, `--enable-auto-tool-choice`, `--runner`, `--task`, `--host`, `--port`, `--served-model-name`, `--kv-cache-memory-bytes`, `--gpu-memory-utilization`, `--api-key`
+`--trust-remote-code`, `--enable-auto-tool-choice`, `--runner`, `--task`, `--host`, `--port`, `--served-model-name`, `--kv-cache-memory-bytes`, `--gpu-memory-utilization`, `--api-key`, `--revision`, `--tokenizer-revision`, `--code-revision`
+
+The underscore spellings `--tokenizer_revision` and `--code_revision` are also stripped.
 
 ### Blocked request parameters
 
