@@ -8,6 +8,8 @@ import { z } from "zod";
 export const EngineEnum = z.enum(["vllm", "ollama"]);
 export type Engine = z.infer<typeof EngineEnum>;
 
+export const HuggingFaceRevision = z.string().regex(/^[a-f0-9]{40}$/, "Expected a full 40-character lowercase Hugging Face commit SHA");
+
 export const TagEnum = z.enum(["tools", "custom_code", "vision", "diarization", "realtime", "image_gen", "image_edit", "inpaint"]);
 export type Tag = z.infer<typeof TagEnum>;
 
@@ -106,6 +108,11 @@ export const BLOCKED_VLLM_ARGS = new Map<string, "switch" | "takes-value">([
   ["--host", "takes-value"],                    // system-managed
   ["--port", "takes-value"],                    // system-managed
   ["--served-model-name", "takes-value"],       // system-managed
+  ["--revision", "takes-value"],                // controlled by the catalog revision
+  ["--tokenizer-revision", "takes-value"],
+  ["--tokenizer_revision", "takes-value"],      // vLLM accepts underscores as well as dashes
+  ["--code-revision", "takes-value"],
+  ["--code_revision", "takes-value"],
   ["--kv-cache-memory-bytes", "takes-value"],   // system-managed via kvCacheCapacity
   ["--gpu-memory-utilization", "takes-value"],  // system-managed, calculated from model needs and total VRAM
   ["--api-key", "takes-value"],                 // system-managed

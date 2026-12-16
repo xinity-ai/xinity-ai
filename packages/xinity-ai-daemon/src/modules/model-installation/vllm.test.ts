@@ -1,4 +1,4 @@
-import { describe, test, expect, mock, beforeEach, afterAll, spyOn } from "bun:test";
+import { describe, test, expect, mock, beforeAll, beforeEach, afterAll, spyOn } from "bun:test";
 import { mockDaemonConfig } from "../../mock-config";
 import { firstValueFrom } from "rxjs";
 import type { VllmOps } from "./vllm-ops";
@@ -807,7 +807,7 @@ describe("members of a group served across nodes", () => {
     const member = { ...makeInstallation("copying-member"), group: { ...group([null, null]), masterHost: { machineName: "asus-7", address: "192.168.100.1" } } };
     downloadModelSpy.mockClear();
     await syncSettled([member], createMockOps({ checkHealth: mock(() => Promise.resolve(true)) }));
-    expect(downloadModelSpy.mock.calls[0]![3]).toEqual({ source: expect.objectContaining({ name: "asus-7" }) });
+    expect(downloadModelSpy.mock.calls[0]![3]?.source).toMatchObject({ name: "asus-7" });
     expect(stateWrites.find(([id, state]) => id === member.id && state === "downloading")?.[2]?.statusMessage).toBe("Copying from asus-7");
   });
 
@@ -907,6 +907,15 @@ describe("enforcing the charge", () => {
   const startConfig = (ops: VllmOps) => (ops.start as ReturnType<typeof mock>).mock.calls[0]![1];
   const starting = () => createMockOps({ checkHealth: mock(() => Promise.resolve(true)) });
 
+  // Admission and retry tests need a predictable amount of free memory on any test host.
+  const file = Bun.file;
+  const mockMeminfo = () => spyOn(Bun, "file").mockImplementation(((path: string, options?: BlobPropertyBag) =>
+    path === "/proc/meminfo" ? { text: async () => "MemAvailable: 64000000 kB\n" } : file(path, options)
+  ) as typeof Bun.file);
+  let meminfo: ReturnType<typeof mockMeminfo>;
+  beforeAll(() => { meminfo = mockMeminfo(); });
+  afterAll(() => { meminfo.mockRestore(); });
+
   beforeEach(() => {
     stateWrites.length = 0;
     mockLocalStates.clear();
@@ -997,6 +1006,24 @@ describe("enforcing the charge", () => {
     await syncSettled([installation], ops);
     expect(ops.start).toHaveBeenCalled();
     expect(downloadModelSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test("downloads the new pin if it changes while queued and uses it for sizing and launch", async () => {
+    const revision = "b".repeat(40);
+    mockResolveEntry.mockImplementation((specifier) => Promise.resolve(catalogEntry(specifier, { sizing, revision })));
+    mockResolveEntry.mockImplementationOnce((specifier) => Promise.resolve(catalogEntry(specifier, {
+      sizing: { ...sizing, largestFileGb: 1000 }, revision: "a".repeat(40),
+    })));
+    const installation = { ...makeInstallation("queued-pin"), hostCapacity: 2 };
+    downloadModelSpy.mockClear();
+    const waiting = starting();
+    await syncSettled([installation], waiting);
+    expect(waiting.start).not.toHaveBeenCalled();
+    const ops = starting();
+    await syncSettled([installation], ops);
+    expect(downloadModelSpy.mock.calls.map(call => call[3]?.revision)).toEqual(["a".repeat(40), revision]);
+    expect(largestWeightFileSpy).toHaveBeenCalledWith(installation.specifier, revision);
+    expect(startConfig(ops).revision).toBe(revision);
   });
 
   test("fails a start that cannot fit next to the installations already running on the node", async () => {

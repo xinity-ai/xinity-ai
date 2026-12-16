@@ -29,6 +29,7 @@ export type MachineProfile = {
 export type ResolvedVllmModel = {
   /** The HuggingFace-style name vLLM and the downloader use. */
   vllmProviderName: string;
+  revision?: string;
   model: Model;
   trustRemoteCode: boolean;
   hasToolsTag: boolean;
@@ -78,10 +79,13 @@ export function findVllmModel(
     }
     return { vllmProviderName: direct.engineSpecifier, model: direct };
   }
-  for (const model of Object.values(parsed.models)) {
-    if (model.engine === "vllm" && model.engineSpecifier === name) {
-      return { vllmProviderName: name, model };
+  const matches = Object.entries(parsed.models).filter(([, model]) => model.engine === "vllm" && model.engineSpecifier === name);
+  const first = matches[0]?.[1];
+  if (first) {
+    if (matches.some(([, model]) => model.revision !== first.revision)) {
+      throw new RunModelError(`Multiple revisions of "${name}" found. Choose a public specifier: ${matches.map(([key]) => key).join(", ")}`);
     }
+    return { vllmProviderName: name, model: first };
   }
   const known = Object.keys(parsed.models).join(", ");
   throw new RunModelError(
@@ -105,6 +109,7 @@ export function resolveVllmModel(
 
   return {
     vllmProviderName,
+    revision: model.revision,
     model,
     trustRemoteCode: tags.includes("custom_code"),
     hasToolsTag: tags.includes("tools"),

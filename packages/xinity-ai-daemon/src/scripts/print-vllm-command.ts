@@ -132,7 +132,7 @@ try {
   if (err instanceof RunModelError) die(err.message);
   throw err;
 }
-const config = buildVllmInstanceConfig(resolved, state, await loadingAllowanceGb(resolved.vllmProviderName));
+const config = buildVllmInstanceConfig(resolved, state, await loadingAllowanceGb(resolved.vllmProviderName, undefined, resolved.revision));
 
 if (state.backend === "docker") {
   const argv = buildDockerRunArgs(state.id, config, "preview");

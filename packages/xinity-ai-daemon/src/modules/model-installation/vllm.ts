@@ -260,10 +260,11 @@ type StartOutcome =
   | { started: true; modelType: string | undefined; providerModel: string }
   | { started: false; waiting: string; groupStage?: GroupStage; groupGeneration?: number };
 
-const downloaded = new Set<string>();
+const downloaded = new Map<string, Pick<InstallationEntry, "engineSpecifier" | "revision">>();
 
 async function ensureDownloaded(installation: SyncInstallation, entry: InstallationEntry): Promise<void> {
-  if (downloaded.has(installation.id)) {
+  const previous = downloaded.get(installation.id);
+  if (previous?.engineSpecifier === entry.engineSpecifier && previous.revision === entry.revision) {
     return;
   }
   const source = peerSourceFor(installation.group);
@@ -272,8 +273,9 @@ async function ensureDownloaded(installation: SyncInstallation, entry: Installat
     progress: 0,
     ...groupReport(installation, "preparing"),
   });
-  await downloadModel(entry.engineSpecifier, throttledDownloadProgress(installation.id, 5000), entry.downloadFilter, { source });
-  downloaded.add(installation.id);
+  const { engineSpecifier, revision } = entry;
+  await downloadModel(engineSpecifier, throttledDownloadProgress(installation.id, 5000), entry.downloadFilter, { source, revision });
+  downloaded.set(installation.id, { engineSpecifier, revision });
 }
 
 async function admitOnNode(
@@ -331,6 +333,7 @@ async function downloadAndStart(installation: SyncInstallation, running: SyncIns
   await ops.start(installation.id, launchConfig({
     model: {
       vllmProviderName: providerModel,
+      revision: entry.revision,
       modelType: entry.type,
       trustRemoteCode: entry.tags.includes("custom_code"),
       hasToolsTag: entry.tags.includes("tools"),
@@ -342,7 +345,7 @@ async function downloadAndStart(installation: SyncInstallation, running: SyncIns
     maxNumSeqs: installation.hostCapacity === null
       ? entry.sizing && maxNumSeqs({ sizing: entry.sizing, engineArgs: entry.args }, profile.gpus, installation.kvCacheCapacity)
       : installation.maxNumSeqs ?? undefined,
-    loadingGb: await loadingAllowanceGb(providerModel),
+    loadingGb: await loadingAllowanceGb(providerModel, undefined, entry.revision),
     profile,
     devices,
     group: installation.group ? memberGroupFrom(installation.group, await coupledPaths()) : SINGLE_NODE,
@@ -370,8 +373,8 @@ function footprintCharge(
 const HOST_LIMIT_MARGIN = 1.1;
 const HOST_LIMIT_MIN_BYTES = 2 ** 30;
 
-export async function loadingAllowanceGb(providerModel: string, engineVersion?: string): Promise<number> {
-  return engineProfile(engineVersion).hostLoadingPerLargestFile * (await largestWeightFileBytes(providerModel)) / 1e9;
+export async function loadingAllowanceGb(providerModel: string, engineVersion?: string, revision?: string): Promise<number> {
+  return engineProfile(engineVersion).hostLoadingPerLargestFile * (await largestWeightFileBytes(providerModel, revision)) / 1e9;
 }
 
 // A running container keeps the limit it started with, so the loading allowance stays in it after loading.
@@ -382,7 +385,7 @@ export function hostMemoryLimitBytes(hostGb: number, loadingGb: number): number 
 export type CardShare = { weightGb: number; kvCacheGb: number };
 
 export type LaunchPlan = {
-  model: { vllmProviderName: string; modelType: string | undefined; trustRemoteCode: boolean; hasToolsTag: boolean; args: readonly string[] };
+  model: { vllmProviderName: string; revision?: string; modelType: string | undefined; trustRemoteCode: boolean; hasToolsTag: boolean; args: readonly string[] };
   port: number;
   share: CardShare;
   charge: NodeCharge | undefined;
@@ -400,6 +403,7 @@ export function launchConfig(plan: LaunchPlan): VllmInstanceConfig {
   const { model, share, charge } = plan;
   return {
     model: model.vllmProviderName,
+    revision: model.revision,
     port: plan.port,
     kvCacheBytes: `${share.kvCacheGb}g`,
     trustRemoteCode: model.trustRemoteCode,
@@ -432,7 +436,7 @@ function abandonStart(installationId: string): void {
 }
 
 function forgetUndesired(desiredIds: ReadonlySet<string>): void {
-  for (const id of new Set([...healthWatches.keys(), ...admittedGb.keys(), ...downloaded])) {
+  for (const id of new Set([...healthWatches.keys(), ...admittedGb.keys(), ...downloaded.keys()])) {
     if (!desiredIds.has(id)) {
       stopWatching(id);
       abandonStart(id);

@@ -266,7 +266,7 @@ async function ensureDownloaded(resolved: ResolvedVllmModel): Promise<void> {
       lastPct = pct;
       process.stderr.write(`\rDownloading ${resolved.vllmProviderName}: ${pct}%   `);
     }
-  }, resolved.model.downloadFilter ?? []);
+  }, resolved.model.downloadFilter ?? [], { revision: resolved.revision });
   process.stderr.write("\n");
   emit({ ok: true, event: "downloaded", model: resolved.vllmProviderName });
 }
@@ -415,7 +415,7 @@ function printPlan(resolved: ResolvedVllmModel, profile: HardwareProfile, driver
     emit({
       ok: true,
       verb: "plan",
-      model: { input: values.model, providerModel: resolved.vllmProviderName, type: resolved.modelType ?? "chat" },
+      model: { input: values.model, providerModel: resolved.vllmProviderName, revision: resolved.revision, type: resolved.modelType ?? "chat" },
       backend,
       image: backend === "docker" ? values.image : undefined,
       vllmBinary: backend === "bare" ? (bareVllmPath ?? null) : undefined,
@@ -461,6 +461,7 @@ function printPlan(resolved: ResolvedVllmModel, profile: HardwareProfile, driver
   const gpus = profile.gpus.map((g) => `${g.vendor} ${g.name}`).join(", ") || "none";
 
   console.log(`Model:    ${resolved.vllmProviderName}  (type=${resolved.modelType ?? "chat"})`);
+  if (resolved.revision) console.log(`Revision: ${resolved.revision}`);
   console.log(`Backend:  ${backend}${backend === "docker" ? ` (${values.image})  [${dockerNetworksOf(config.group).note}]` : ` (${bareVllmPath ?? "vllm not found on PATH"})`}`);
   console.log(`vLLM:     ${driver.available ? (driver.version ?? "version undetectable") : "not available"}${resolved.minVersion ? `  (model requires >= ${resolved.minVersion})` : ""}`);
   console.log(`Machine:  ${gpus}; ${profile.detectedCapacityGb}GB capacity`);
@@ -521,7 +522,7 @@ async function main(): Promise<void> {
     groupTensorParallelSize({ devices, group }),
   );
   const charge = chargeOnNode(resolved, profile.gpus, { cardsPerNode: devices.tensorParallelSize, nodes: nodeCount, node: nodeRank }, driver.version);
-  const loadingGb = await loadingAllowanceGb(resolved.vllmProviderName, driver.version);
+  const loadingGb = await loadingAllowanceGb(resolved.vllmProviderName, driver.version, resolved.revision);
   const config = launchConfig({
     model: resolved,
     port,

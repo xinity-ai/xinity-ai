@@ -1,7 +1,32 @@
 import { describe, it, expect } from "bun:test";
-import { EngineVersions, RelayedEngineVersions, ModelSchema, ModelSizing, Placement, RelayedPlacement } from "./model-definition";
+import { EngineVersions, RelayedEngineVersions, ModelSchema, RelayedModelSchema, ModelSizing, Placement, RelayedPlacement } from "./model-definition";
 
 const base = { weightGb: 14, maxContextLength: 32768, kvBytesPerToken: 131072 };
+
+describe("Hugging Face revision", () => {
+  const model = {
+    name: "test", description: "test", url: "https://example.com", license: "apache-2.0",
+    createdAt: "2026-01-01", registeredAt: "2026-01-01", engine: "vllm", engineSpecifier: "org/model", sizing: base,
+  };
+  const revision = "0123456789abcdef0123456789abcdef01234567";
+
+  it("preserves optional pins in authored and relayed entries and strips conflicting arguments", () => {
+    for (const schema of [ModelSchema, RelayedModelSchema]) {
+      expect(schema.parse(model).revision).toBeUndefined();
+      const parsed = schema.parse({ ...model, revision, engineArgs: [["--revision", "main"], "--dtype", "auto"] });
+      expect(parsed.revision).toBe(revision);
+      expect(parsed.engineArgs).toEqual(["--dtype", "auto"]);
+    }
+  });
+
+  it("requires a full lowercase commit SHA on vLLM entries with a revision", () => {
+    for (const invalid of ["main", "develop", "v1.0.0", "a1b2c3d", "", "a".repeat(39), "a".repeat(41), "z".repeat(40), revision.toUpperCase(), null]) {
+      expect(ModelSchema.safeParse({ ...model, revision: invalid }).success).toBe(false);
+      expect(RelayedModelSchema.safeParse({ ...model, revision: invalid }).success).toBe(false);
+    }
+    expect(ModelSchema.safeParse({ ...model, engine: "ollama", revision }).success).toBe(false);
+  });
+});
 
 function parse(overrides: Record<string, unknown> = {}) {
   return ModelSizing.parse({ ...base, ...overrides });

@@ -39,7 +39,8 @@ steps.)
 2. **Research the fields** (table below) from the HuggingFace model card and the repo's
    `config.json`. Where a value is genuinely unknowable, use the documented default and note it.
    The structural sizing facts are not researched by hand. Run
-   `bun run derive-sizing <repo id>` (in `packages/xinity-infoserver`) and paste the printed block
+   `bun run derive-sizing <repo>@<sha>` in `packages/xinity-infoserver` for a pinned entry or
+   `bun run derive-sizing <repo>` for the current head. Paste the printed block
    into `sizing`. Its comments say what to adjust for the entry. It reads only `config.json` and the
    safetensors headers, never the weights, and also takes a local model directory. A gated repo
    needs `HF_TOKEN`.
@@ -98,6 +99,12 @@ steps.)
 
 ## Verify it runs
 
+For a pinned vLLM entry, set `revision` beside `engineSpecifier` to the same quoted, full lowercase
+commit SHA used for sizing. The daemon downloads that snapshot and passes its SHA to vLLM for
+the weights, tokenizer and code. When several entries use different commits of one repository,
+select the public entry name with `--model`. Keep the pin for the life of the entry and create a
+new entry for a newer commit. Editing a pin takes effect on redeployment.
+
 From `packages/xinity-ai-daemon`, point `run-model` at your YAML. It detects the host's hardware,
 gates the model against the installed vLLM (version and GPU platform), downloads the weights (on the
 host, outside vLLM), and starts the server. No daemon, database or cluster is involved:
@@ -124,7 +131,7 @@ beforehand**, not just the weights. The downloader fetches the model's own repo;
 `downloadFilter` to re-include extra files within that repo that it needs (e.g. `*.py` for
 `trust_remote_code` / `custom_code` models, whose modeling code would otherwise be missing).
 **Known limitation:** an entry that points vLLM at a *second* repo will fail offline. That covers
-`--tokenizer <other-repo>` or `--tokenizer-revision` in `engineArgs`, and a `config.json` `auto_map`
+`--tokenizer <other-repo>` in `engineArgs` and a `config.json` `auto_map`
 pointing elsewhere, because only the model's own repo is pre-downloaded and `downloadFilter` only selects
 files within it. Such a model must have that second repo made available offline by other means; the
 daemon does not fetch it.

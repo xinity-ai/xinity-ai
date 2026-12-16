@@ -12,6 +12,7 @@ const log = rootLogger.child({ name: "vllm-ops" });
 
 export type VllmInstanceConfig = {
   model: string;
+  revision?: string;
   port: number;
   kvCacheBytes: string;
   trustRemoteCode?: boolean;
@@ -195,6 +196,9 @@ export function buildSystemdEnvFile(config: VllmInstanceConfig): string {
 
 /** Append CLI flags that are identical between the systemd and docker vLLM commands. */
 function appendVllmCommonArgs(args: string[], config: VllmInstanceConfig): void {
+  if (config.revision !== undefined) {
+    args.push("--revision", config.revision, "--tokenizer-revision", config.revision, "--code-revision", config.revision);
+  }
   if (config.gpuMemoryUtilization != null) {
     args.push("--gpu-memory-utilization", String(config.gpuMemoryUtilization));
   }

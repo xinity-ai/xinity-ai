@@ -158,6 +158,71 @@ describe.skip("downloadModel (integration, real HF API)", () => {
   }, 30_000);
 });
 
+describe("downloadModel revisions", () => {
+  const model = "test/pinned";
+  const repo = path.join(testCacheDir, "hub", "models--test--pinned");
+  const mainRef = path.join(repo, "refs", "main");
+  const head = "a".repeat(40);
+  const pin = "b".repeat(40);
+  const api = `https://huggingface.co/api/models/${model}`;
+  const snapshot = (sha: string) => path.join(repo, "snapshots", sha, "config.json");
+  const requests: string[] = [];
+
+  function fakeHub() {
+    requests.length = 0;
+    return spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
+      const url = String(input);
+      requests.push(`${init?.method ?? "GET"} ${url}`);
+      if (url === api) return Response.json({ sha: head });
+      for (const sha of [head, pin]) {
+        if (url === `${api}/tree/${sha}?recursive=true`) {
+          return Response.json([{ type: "file", path: "config.json", size: sha.length }]);
+        }
+        if (url === `https://huggingface.co/${model}/resolve/${sha}/config.json`) {
+          return new Response(init?.method === "HEAD" ? null : sha, { headers: { etag: sha } });
+        }
+      }
+      return new Response("unknown commit", { status: 404 });
+    }) as typeof fetch);
+  }
+
+  afterEach(() => {
+    fs.rmSync(testCacheDir, { recursive: true, force: true });
+  });
+
+  test("keeps a pinned snapshot separate from main and never resolves the head for a pin", async () => {
+    const hub = fakeHub();
+    try {
+      await downloadModel(model, async () => {});
+      expect(fs.readFileSync(mainRef, "utf8")).toBe(head);
+      requests.length = 0;
+      await downloadModel(model, async () => {}, [], { revision: pin });
+      const resolve = `https://huggingface.co/${model}/resolve/${pin}/config.json`;
+      expect(requests).toEqual([`GET ${api}/tree/${pin}?recursive=true`, `HEAD ${resolve}`, `GET ${resolve}`]);
+      expect(fs.readFileSync(snapshot(pin), "utf8")).toBe(pin);
+      expect(fs.readFileSync(snapshot(head), "utf8")).toBe(head);
+      expect(fs.readFileSync(mainRef, "utf8")).toBe(head);
+    } finally {
+      hub.mockRestore();
+    }
+  });
+
+  test("neither creates refs/main nor falls back to main for an unavailable commit", async () => {
+    const hub = fakeHub();
+    try {
+      await downloadModel(model, async () => {}, [], { revision: pin });
+      expect(fs.existsSync(mainRef)).toBe(false);
+      const missing = "c".repeat(40);
+      requests.length = 0;
+      await expect(downloadModel(model, async () => {}, [], { revision: missing })).rejects.toThrow("unknown commit");
+      expect(requests).toEqual([`GET ${api}/tree/${missing}?recursive=true`]);
+      expect(fs.existsSync(mainRef)).toBe(false);
+    } finally {
+      hub.mockRestore();
+    }
+  });
+});
+
 describe("downloadModel resume edge cases", () => {
   const model = "test/model";
   const commitHash = "a".repeat(40);
@@ -396,6 +461,25 @@ describe("largestWeightFileBytes", () => {
     const fetchSpy = spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
     try {
       expect(await largestWeightFileBytes(model)).toBe(30);
+      const pin = "c".repeat(40);
+      expect(await largestWeightFileBytes(model, pin)).toBe(0);
+      const pinnedDir = path.join(snapshotDir, "..", pin, "shards");
+      fs.mkdirSync(pinnedDir, { recursive: true });
+      fs.writeFileSync(path.join(pinnedDir, "model.safetensors"), new Uint8Array(42));
+      expect(await largestWeightFileBytes(model, pin)).toBe(42);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  test("lists weights at the pinned commit directly", async () => {
+    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(Response.json([
+      { type: "file", path: "model.safetensors", size: 50 },
+    ]));
+    try {
+      expect(await largestWeightFileBytes(model, commitHash)).toBe(50);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(fetchSpy.mock.calls[0]![0]).toBe(`https://huggingface.co/api/models/${model}/tree/${commitHash}?recursive=true`);
     } finally {
       fetchSpy.mockRestore();
     }
