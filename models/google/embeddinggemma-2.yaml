@@ -1,0 +1,86 @@
+# yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
+
+models:
+  embeddinggemma-2-vllm:
+    name: EmbeddingGemma 2
+    description: |
+      Google's second-generation search model. It turns text and images into a form that
+      can be compared, so a search can find the passages and pictures that match a
+      question, in many languages. It is for search and sorting documents, not for chat.
+
+      Each input can be up to about 8,000 tokens, roughly 6,000 words, so most documents
+      fit whole.
+
+      `dimensions` makes the stored results smaller: 768 (the default), 512, 256 or 128.
+      Smaller saves storage and quality holds up well down to 256. Everything in one
+      collection has to use the same value.
+
+      Results improve a little when a search query starts with
+      `task: search result | query: ` and a stored document with `title: none | text: `.
+
+      Pick "EmbeddingGemma 2 (Ollama)" when you only search text and want the smallest
+      footprint.
+    url: https://huggingface.co/google/embeddinggemma-2
+    license: apache-2.0
+    createdAt: 2026-09-14
+    registeredAt: 2026-12-16
+    engine: vllm
+    engineSpecifier: google/embeddinggemma-2
+    revision: "f9972ac22e696a105c482202646979e33e4b5a1e"
+    sizing:
+      <<: &eg2-kv
+        # 4 full-attention layers with 1 kv head of 512 (2 x 4 x 512 x 2 bytes). The 20
+        # sliding layers (2 kv heads of 256, 512-token window) are the per-sequence state.
+        # The pooling runner keeps no paged cache, so these only feed the capacity estimate.
+        kvBytesPerToken: 8192
+        stateBytesPerSequence: 20971520
+        attentionHeads: 4
+        kvHeads: 2
+        layers: 24
+        attentionLayers: 4
+      # config.json says 262144; vLLM resolves 8192 itself and rejects 8193 tokens.
+      maxContextLength: 8192
+      nonLayerWeightGb: 1.23
+      largestFileGb: 1.49
+      weightGb: 1.53  # measured resident, 1.42 GiB, vision and audio encoders included
+      weightBits: 16
+    type: embedding
+    family: EmbeddingGemma 2
+    tags: [vision]
+    engineVersions:
+      # 0.33.0 aborts at warmup with Triton OutOfResources on GPUs with 99 KiB of shared
+      # memory per block (GB10, RTX 30/40/50, L4). Fixed by vLLM #60942, first in 0.34.0.
+      min: "0.34.0"
+
+  embeddinggemma-2-q8-ollama:
+    name: EmbeddingGemma 2 (Ollama)
+    description: |
+      A smaller, text-only version of EmbeddingGemma 2 for Ollama. On our checks it
+      found the same matches as the vLLM entry, using a fifth of the memory. It does not
+      handle images.
+
+      Each input is cut off after about 2,000 tokens, roughly 1,500 words, without a
+      warning, so split longer documents. Pick the vLLM entry for longer inputs or for
+      images.
+
+      `dimensions` and the query and document prefixes work as on the vLLM entry.
+    url: https://ollama.com/library/embeddinggemma-2
+    license: apache-2.0
+    createdAt: 2026-09-14
+    registeredAt: 2026-12-16
+    engine: ollama
+    engineSpecifier: embeddinggemma-2:270m-q8_0-text
+    variantOf: embeddinggemma-2-vllm
+    sizing:
+      <<: *eg2-kv
+      # Ollama stops at 2048 tokens whatever num_ctx says, and refuses longer input
+      # when truncation is off.
+      maxContextLength: 2048
+      largestFileGb: 0.3
+      weightGb: 0.3
+      weightBits: 8
+    type: embedding
+    family: EmbeddingGemma 2
+    tags: []
+    engineVersions:
+      min: "0.40.21"   # the only Ollama version tested
