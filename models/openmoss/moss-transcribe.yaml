@@ -22,6 +22,7 @@ models:
     registeredAt: 2026-10-20
     engine: vllm
     engineSpecifier: OpenMOSS-Team/MOSS-Transcribe-Diarize
+    revision: 704aa4a9c304e8520be88901e0d1960158ef5b15
     sizing:
       # Qwen3 text decoder: 28 layers, 8 kv heads, head_dim 128 -> 2 * 28 * 8 * 128 * 2.
       # The derived floor holds 131,136 tokens, one request at the full window.

@@ -81,6 +81,7 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4
+    revision: 4f0cf9daaeb7a4d5e23f80a00e7ed15f0e03caf6
     platforms: [nvidia]
     sizing:
       # 88 blocks: 8 attention, 40 mamba, 40 MoE. That is the Puzzle layout, but with a wider

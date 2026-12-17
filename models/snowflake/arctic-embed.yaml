@@ -19,6 +19,7 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: Snowflake/snowflake-arctic-embed-l-v2.0
+    revision: ac6544c8a46e00af67e330e85a9028c66b8cfd9a
     sizing:
       # 24 layers, 16 heads, head_dim 64 -> 2 * 24 * 16 * 64 * 2. Encoder-only, so no
       # paged KV cache is reserved.

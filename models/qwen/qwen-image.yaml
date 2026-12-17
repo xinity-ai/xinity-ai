@@ -34,6 +34,7 @@ models:
     url: https://huggingface.co/Qwen/Qwen-Image-2512
     createdAt: 2025-12-30
     engineSpecifier: Qwen/Qwen-Image-2512
+    revision: 25468b98e3276ca6700de15c6628e51b7de54a26
     tags: [image_gen]
     defaultInferenceSteps: 50
     requestParams: *params
@@ -60,6 +61,7 @@ models:
     url: https://huggingface.co/Qwen/Qwen-Image-Edit-2511
     createdAt: 2025-12-17
     engineSpecifier: Qwen/Qwen-Image-Edit-2511
+    revision: 6f3ccc0b56e431dc6a0c2b2039706d7d26f22cb9
     tags: [image_edit]
     defaultInferenceSteps: 40
     requestParams: *params
@@ -86,6 +88,7 @@ models:
     url: https://huggingface.co/Qwen/Qwen-Image-Layered
     createdAt: 2025-12-17
     engineSpecifier: Qwen/Qwen-Image-Layered
+    revision: 8f0ca708dfff6ba1dd5f2d85d78f8c108a040bcf
     tags: [image_edit]
     defaultInferenceSteps: 50
     requestParams:

@@ -29,6 +29,7 @@ models:
     registeredAt: 2026-10-22
     engine: vllm
     engineSpecifier: XiaomiMiMo/MiMo-V2.6-Flash-MOPD
+    revision: b12f5573350bb1704513fcf119fca48e498b0423
     sizing: &mimo-kv
       # 9 of the 48 layers attend to the full context, 4 kv heads with keys at 192 and
       # values at 128: 9 * 4 * (192 + 128) * 2. The other 39 hold a 128-token window,

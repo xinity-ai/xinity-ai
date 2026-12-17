@@ -20,6 +20,7 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: Qwen/Qwen3-30B-A3B-Instruct-2507
+    revision: 0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe
     sizing: &qwen3-30b-kv
       # 48 layers, 4 kv heads, head_dim 128 -> 2 * 48 * 4 * 128 * 2. Dense attention on
       # every layer, so the 256K window costs about 26 GB of cache for one request.
@@ -48,6 +49,7 @@ models:
       that has to hold the 256K cache as well, this is the practical choice over the bf16
       entry.
     engineSpecifier: Qwen/Qwen3-30B-A3B-Instruct-2507-FP8
+    revision: 5a5a776300a41aaa681dd7ff0106608ef2bc90db
     variantOf: qwen3-30b-a3b-instruct-vllm
     sizing:
       <<: *qwen3-30b-kv
@@ -71,6 +73,7 @@ models:
       Every request carries that reasoning preamble, so `max_tokens` has to cover the
       thinking as well as the answer or the reply arrives truncated.
     engineSpecifier: Qwen/Qwen3-30B-A3B-Thinking-2507
+    revision: 144afc2f379b542fdd4e85a1fcd5e1f79112d95d
     engineArgs:
       - *qwen3-30b-args
       - --reasoning-parser
@@ -84,6 +87,7 @@ models:
       The reasoning build in FP8, at half the memory. Same chain-of-thought behaviour and
       the same need for a generous `max_tokens` as the bf16 entry.
     engineSpecifier: Qwen/Qwen3-30B-A3B-Thinking-2507-FP8
+    revision: 60d80c83c53c3b611c642dbb8c942b3f90c5948a
     variantOf: qwen3-30b-a3b-thinking-vllm
     engineArgs:
       - *qwen3-30b-args
@@ -112,6 +116,7 @@ models:
       entries in this file use.
     url: https://qwenlm.github.io/blog/qwen3-coder/
     engineSpecifier: Qwen/Qwen3-Coder-30B-A3B-Instruct
+    revision: b2cff646eb4bb1d68355c01b18ae02e7cf42d120
     engineArgs:
       - --tool-call-parser
       - qwen3_coder

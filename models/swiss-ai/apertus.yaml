@@ -407,6 +407,7 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: swiss-ai/Apertus-v1.1-0.5B-Instruct
+    revision: a140fd61fb57422c36a26301caea17edee799874
     sizing:
       # 20 layers, 4 kv heads, head_dim 64 -> 2 * 20 * 4 * 64 * 2
       kvBytesPerToken: 20480
@@ -437,6 +438,7 @@ models:
     url: https://huggingface.co/swiss-ai/Apertus-v1.1-1.5B-Instruct
     createdAt: 2026-05-03
     engineSpecifier: swiss-ai/Apertus-v1.1-1.5B-Instruct
+    revision: 9e9d01154446a645d30f04174cf1515a38058be7
     sizing: &apertus-15b-sizing
       # 16 layers, 8 kv heads, head_dim 64 -> 2 * 16 * 8 * 64 * 2
       kvBytesPerToken: 32768
@@ -462,6 +464,7 @@ models:
     url: https://huggingface.co/swiss-ai/Apertus-v1.1-1.5B-Instruct-vLLM-NVFP4A16
     createdAt: 2026-05-18
     engineSpecifier: swiss-ai/Apertus-v1.1-1.5B-Instruct-vLLM-NVFP4A16
+    revision: f9080902cdbb98784cadd15cc0182ceb90c75e61
     variantOf: apertus-v1.1-1.5b-vllm
     platforms: [nvidia]
     sizing:
@@ -483,6 +486,7 @@ models:
     url: https://huggingface.co/swiss-ai/Apertus-v1.1-4B-Instruct
     createdAt: 2026-05-01
     engineSpecifier: swiss-ai/Apertus-v1.1-4B-Instruct
+    revision: 0d004ae50a03fda815ff7a091a89ab0baec94f3d
     sizing:
       # 24 layers, 8 kv heads, head_dim 128 -> 2 * 24 * 8 * 128 * 2
       kvBytesPerToken: 98304

@@ -56,6 +56,7 @@ models:
     url: https://huggingface.co/microsoft/phi-4
     createdAt: 2024-12-11
     engineSpecifier: microsoft/phi-4
+    revision: 2db69c1c3e91a05d2c64a3185acfbaf36f744e25
     sizing:
       <<: *sizing-14b
       weightGb: 29.42  # measured resident, 27.39 GiB
@@ -80,6 +81,7 @@ models:
     url: https://huggingface.co/microsoft/Phi-4-mini-instruct
     createdAt: 2025-02-19
     engineSpecifier: microsoft/Phi-4-mini-instruct
+    revision: cfbefacb99257ffa30c83adab238a50856ac3083
     sizing:
       <<: *sizing-mini
       weightGb: 7.70  # measured resident, 7.17 GiB
@@ -131,6 +133,7 @@ models:
     url: https://huggingface.co/microsoft/Phi-4-reasoning
     createdAt: 2025-04-09
     engineSpecifier: microsoft/Phi-4-reasoning
+    revision: 1de18ec97600877ce63dbf60c73b998da99f0195
     sizing:
       <<: *sizing-14b
       maxContextLength: 32768
@@ -180,6 +183,7 @@ models:
     url: https://huggingface.co/microsoft/Phi-4-reasoning-plus
     createdAt: 2025-04-17
     engineSpecifier: microsoft/Phi-4-reasoning-plus
+    revision: 69baf8528e1bcf05f475034d9e5dd32875ed125f
     sizing:
       <<: *sizing-14b
       maxContextLength: 32768
@@ -203,6 +207,7 @@ models:
     url: https://huggingface.co/microsoft/Phi-4-multimodal-instruct
     createdAt: 2025-02-24
     engineSpecifier: microsoft/Phi-4-multimodal-instruct
+    revision: 93f923e1a7727d1c4f446756212d9d3e8fcc5d81
     sizing:
       <<: *sizing-mini
       weightGb: 9.48  # measured resident, 8.83 GiB

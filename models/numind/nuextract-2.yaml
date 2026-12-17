@@ -26,6 +26,7 @@ models:
     registeredAt: 2026-12-12
     engine: vllm
     engineSpecifier: numind/NuExtract-2.0-2B
+    revision: 5eb4a99746edc2ac44900f56a5c9431d3c03b16d
     sizing:
       # 28 layers, 2 kv heads, head_dim 128 -> 2 * 28 * 2 * 128 * 2
       # Bracketed on nightly 0.35.0rc1.dev208: 0.94 aborts, 0.95 starts at 1.01x.

@@ -27,6 +27,7 @@ models:
     registeredAt: 2026-12-12
     engine: vllm
     engineSpecifier: opendatalab/MinerU2.5-Pro-2605-1.2B
+    revision: 08aaea840498d49ce16247b6263196cf02814885
     sizing:
       # 24 layers, 2 kv heads, head_dim 64 -> 2 * 24 * 2 * 64 * 2. vLLM takes the 8192 window
       # from text_config, not the 32768 at the top level of config.json.

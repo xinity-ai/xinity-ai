@@ -39,6 +39,7 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: vrfai/gemma-4-E4B-it-fp8
+    revision: c973d5a2d22331a8a4e4503dad4ad557a64e89b1
     sizing: &sizing-e4b
       # Only 7 of the 42 layers attend to the full context; the other 35 are capped at a
       # 512-token window. So kvBytesPerToken counts the 7 unbounded layers alone
@@ -84,6 +85,7 @@ models:
     url: https://huggingface.co/prithivMLmods/gemma-4-E4B-it-FP8
     createdAt: 2026-04-03
     engineSpecifier: prithivMLmods/gemma-4-E4B-it-FP8
+    revision: e991fcb6c8b3871071c0ad7f7343dc5e0e7e5639
     variantOf: gemma-4-e4b-it-fp8-vllm
     sizing:
       <<: *sizing-e4b

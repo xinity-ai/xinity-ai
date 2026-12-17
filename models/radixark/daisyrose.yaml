@@ -68,6 +68,7 @@ models:
       FP8 entry. For one user at a time, the fast decode entry answers much faster.
     url: https://huggingface.co/RadixArk/DaisyRose-27B-NVFP4
     engineSpecifier: RadixArk/DaisyRose-27B-NVFP4
+    revision: d7a485994f1cc0c756efb9f157a9842b2df703fc
     variantOf: daisyrose-27b-fp8-vllm
     platforms: [nvidia]
     sizing:

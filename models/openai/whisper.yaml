@@ -27,6 +27,7 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: openai/whisper-large-v3
+    revision: 06f233fe06e710322aca913c1bc4249a0d71fce1
     sizing:
       # Decoder self-attention: 32 layers, 20 heads, head_dim 64 -> 2 * 32 * 20 * 64 * 2,
       # over at most 448 decoded tokens. The cross-attention cache is the larger cost and
@@ -70,6 +71,7 @@ models:
     url: https://huggingface.co/openai/whisper-large-v3-turbo
     createdAt: 2024-10-01
     engineSpecifier: openai/whisper-large-v3-turbo
+    revision: 41f01f3fe87f28c78e2fbf8b568835947dd65ed9
     sizing:
       # Only 4 decoder layers -> 2 * 4 * 20 * 64 * 2, and the cross-attention cache
       # shrinks with them: 1500 * 20480 bytes per request.
@@ -98,6 +100,7 @@ models:
     url: https://huggingface.co/openai/whisper-medium
     createdAt: 2022-09-21
     engineSpecifier: openai/whisper-medium
+    revision: abdf7c39ab9d0397620ccaea8974cc764cd0953e
     sizing:
       # 24 decoder layers, 16 heads, head_dim 64 -> 2 * 24 * 16 * 64 * 2, plus
       # 1500 * 98304 bytes of cross-attention per request.
@@ -125,6 +128,7 @@ models:
     url: https://huggingface.co/openai/whisper-small
     createdAt: 2022-09-21
     engineSpecifier: openai/whisper-small
+    revision: 973afd24965f72e36ca33b3055d56a652f456b4d
     sizing:
       # 12 decoder layers, 12 heads, head_dim 64 -> 2 * 12 * 12 * 64 * 2, plus
       # 1500 * 36864 bytes of cross-attention per request.

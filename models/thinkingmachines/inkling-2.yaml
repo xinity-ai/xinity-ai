@@ -24,6 +24,7 @@ models:
     registeredAt: 2026-12-01
     engine: vllm
     engineSpecifier: thinkingmachines/Inkling-2-Mini
+    revision: fcd43a4241eb71e9f56f5f4d4bb125438cc613d9
     platforms: [nvidia]
     sizing:
       <<: &inkling-2-mini-shape

@@ -111,6 +111,7 @@ models:
     createdAt: 2026-06-24
     registeredAt: 2026-12-11
     engineSpecifier: LiquidAI/LFM2.5-230M
+    revision: 40cb2ad3b3044d5a41eee083a6103c8b523afa45
     sizing:
       # 14 layers, only 6 full attention: 2 * 6 * 8 * 64 * 2.
       # 8 conv layers x (1024 x 3 x 2 bytes).

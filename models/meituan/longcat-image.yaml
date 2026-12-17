@@ -35,6 +35,7 @@ models:
     url: https://huggingface.co/meituan-longcat/LongCat-Image
     createdAt: 2025-12-04
     engineSpecifier: meituan-longcat/LongCat-Image
+    revision: d2ea50b79a930074c37b9b97ce45e3b2ea8cf4d8
     tags: [image_gen]
     defaultGuidanceScale: 4.0
 
@@ -53,5 +54,6 @@ models:
     url: https://huggingface.co/meituan-longcat/LongCat-Image-Edit
     createdAt: 2025-12-05
     engineSpecifier: meituan-longcat/LongCat-Image-Edit
+    revision: 7b54ef423aa7854be7861600024be5c56ab7875a
     tags: [image_edit]
     defaultGuidanceScale: 4.5

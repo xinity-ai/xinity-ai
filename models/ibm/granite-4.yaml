@@ -20,6 +20,7 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: ibm-granite/granite-4.0-350m
+    revision: bd8a1497065c0d6ba1ef19af6b0d2b14bacf71c2
     sizing:
       # 28 layers, 4 kv heads, head_dim 64 -> 2 * 28 * 4 * 64 * 2
       kvBytesPerToken: 28672
@@ -48,6 +49,7 @@ models:
       Clearly better than the 350M across the board, with a 128K window rather than 32K.
     url: https://huggingface.co/ibm-granite/granite-4.0-micro
     engineSpecifier: ibm-granite/granite-4.0-micro
+    revision: 56111ae135df9c53a78c99028e7bc24035a9e979
     sizing:
       # 40 layers, 8 kv heads, head_dim 64 -> 2 * 40 * 8 * 64 * 2
       kvBytesPerToken: 81920

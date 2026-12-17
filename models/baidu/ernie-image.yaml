@@ -40,6 +40,7 @@ models:
     url: https://huggingface.co/baidu/ERNIE-Image
     createdAt: 2026-04-07
     engineSpecifier: baidu/ERNIE-Image
+    revision: 5346b31d68c9c23758ba56ef8be5e9dc174c7f99
     defaultInferenceSteps: 50
     defaultGuidanceScale: 4.0
 
@@ -59,4 +60,5 @@ models:
     url: https://huggingface.co/baidu/ERNIE-Image-Turbo
     createdAt: 2026-04-02
     engineSpecifier: baidu/ERNIE-Image-Turbo
+    revision: bc68c81e2a1730a394d5fc9fae70713dee940140
     defaultInferenceSteps: 8

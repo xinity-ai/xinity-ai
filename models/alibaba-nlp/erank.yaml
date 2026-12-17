@@ -28,6 +28,7 @@ models:
     registeredAt: 2026-12-12
     engine: vllm
     engineSpecifier: Alibaba-NLP/ERank-4B
+    revision: 9f300fa613f9e8ca1a5525254e281af052182108
     sizing:
       # 36 layers, 8 kv heads, head_dim 128 -> 2 * 36 * 8 * 128 * 2
       # Bracketed on nightly 0.35.0rc1.dev208: 4.84 aborts, 4.85 starts at 1.00x.
