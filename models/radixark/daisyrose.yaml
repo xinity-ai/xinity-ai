@@ -1,7 +1,17 @@
 # yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
 
+x-shared:
+  identity: &daisyrose-identity
+    license: apache-2.0
+    createdAt: 2026-11-18
+    registeredAt: 2026-12-01
+    type: chat
+    family: DaisyRose
+    tags: [vision, tools]
+
 models:
   daisyrose-27b-fp8-vllm: &daisyrose
+    <<: *daisyrose-identity
     name: DaisyRose 27B FP8
     description: |
       Qwen3.8 27B retrained by RadixArk for long agent tasks: working through a terminal
@@ -19,11 +29,9 @@ models:
       This is RadixArk's own FP8 build. The NVFP4 entry needs about a third less memory,
       and its fast decode variant answers much faster for a single user.
     url: https://huggingface.co/RadixArk/DaisyRose-27B-FP8
-    license: apache-2.0
-    createdAt: 2026-11-18
-    registeredAt: 2026-12-01
     engine: vllm
     engineSpecifier: RadixArk/DaisyRose-27B-FP8
+    revision: f0aceacead8b612961402c0497c581e146b755ee
     # Qwen3.8 27B's architecture unchanged: 64 layers, 16 full attention + 48 linear,
     # 4 kv heads at head_dim 256, so the geometry is the one on models/qwen/qwen3.8.yaml.
     # minKvCacheGb is authored. vLLM 0.34 still starts at Qwen3.8's 17.58, nightly
@@ -41,9 +49,6 @@ models:
       stateLayers: 48
       nonLayerWeightGb: 6.01
       weightBits: 8
-    type: chat
-    family: DaisyRose
-    tags: [vision, tools]
     engineArgs: &daisyrose-parsers
       - --tool-call-parser
       - qwen3_coder
@@ -114,7 +119,7 @@ models:
       - '{"method":"mtp","num_speculative_tokens":3}'
 
   daisyrose-27b-q4-ollama: &daisyrose-ollama
-    <<: *daisyrose
+    <<: *daisyrose-identity
     name: DaisyRose 27B (Ollama)
     description: |
       DaisyRose 27B in RadixArk's own compact build for Ollama, the smallest way to run
