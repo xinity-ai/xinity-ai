@@ -677,6 +677,49 @@ describe("handleResponses", () => {
     });
   });
 
+  test("accepts a replayed assistant message whose only text is empty", async () => {
+    const res = await handleCreateResponseRequest(new Request("http://localhost:4000/v1/responses", {
+      method: "POST",
+      headers: { "Authorization": "Bearer test" },
+      body: JSON.stringify({
+        model: "test-model",
+        store: false,
+        input: [
+          { role: "user", content: "Weather in Berlin?" },
+          { type: "message", role: "assistant", content: [{ type: "output_text", text: "" }] },
+          { type: "function_call", call_id: "call_berlin", name: "get_weather", arguments: '{"city":"Berlin"}' },
+          { type: "function_call_output", call_id: "call_berlin", output: '{"temp":20}' },
+        ],
+      }),
+    }));
+
+    expect(res.status).toBe(200);
+    expect(lastChatMessages.map((m) => m.role)).toEqual(["user", "assistant", "tool"]);
+  });
+
+  test("streams a turn that only calls a tool without a message item", async () => {
+    const res = await handleCreateResponseRequest(new Request("http://localhost:4000/v1/responses", {
+      method: "POST",
+      headers: { "Authorization": "Bearer test" },
+      body: JSON.stringify({
+        model: "test-model",
+        input: "What is the weather?",
+        stream: true,
+        tools: [{
+          type: "function",
+          name: "get_weather",
+          parameters: { type: "object", properties: { city: { type: "string" } } },
+        }],
+      }),
+    }));
+
+    const text = await res.text();
+    expect(text).not.toContain('"type":"message"');
+    expect(text).not.toContain("response.output_text");
+    const responseId = saveResponse.mock.calls[0]?.[1] as string;
+    expect(responseStore.get(responseId)?.output.map((item: { type: string }) => item.type)).toEqual(["function_call"]);
+  });
+
   test("should forward reasoning.effort upstream as reasoning_effort", async () => {
     const req = new Request("http://localhost:4000/v1/responses", {
       method: "POST",

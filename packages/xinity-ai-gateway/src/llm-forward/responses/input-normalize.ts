@@ -140,7 +140,7 @@ export function normalizeMessages(input: unknown): { messages: ApiCallInputMessa
 
       const role = normalizeRole(obj.role);
       const content = extractContent(obj.content ?? obj.input ?? obj.text, role, `input[${index}]`);
-      if (!content) return null;
+      if (content === null) return null;
       if (isRefusal(content)) return content;
       messages.push({ role, content } as ApiCallInputMessage);
     }
@@ -150,7 +150,7 @@ export function normalizeMessages(input: unknown): { messages: ApiCallInputMessa
     const obj = input as Record<string, unknown>;
     const role = normalizeRole(obj.role);
     const content = extractContent(obj.content ?? obj.input ?? obj.text, role, "input");
-    if (!content) return null;
+    if (content === null) return null;
     if (isRefusal(content)) return content;
     return { messages: [{ role, content } as ApiCallInputMessage] };
   }

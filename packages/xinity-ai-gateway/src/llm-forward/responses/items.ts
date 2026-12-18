@@ -183,6 +183,10 @@ export function buildReasoningItem(responseId: string, reasoningText: string, in
   };
 }
 
+export function hasMessageItem(text: string, toolCalls: ToolCallItem[]): boolean {
+  return text !== "" || toolCalls.length === 0;
+}
+
 export function buildOutputItems(
   responseId: string,
   text: string,
@@ -205,6 +209,10 @@ export function buildOutputItems(
     } else if (toolCall.type === "function_call") {
       output.push(buildFunctionCallItem(toolCall));
     }
+  }
+
+  if (!hasMessageItem(text, toolCalls)) {
+    return output;
   }
 
   const annotations = extractSearchAnnotations(toolResults);
