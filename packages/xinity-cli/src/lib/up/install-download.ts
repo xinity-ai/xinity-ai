@@ -2,6 +2,7 @@ import { fetchChecksums, verifySha256, resolveDirectUrl, downloadAsset, type Rel
 import { type Component, BIN_DIR, DASHBOARD_DIR, binaryBaseName } from "../core/component-meta.ts";
 import type { Host } from "../core/host.ts";
 import type { StepEvent } from "../term/step-event.ts";
+import { basename } from "node:path";
 
 function findReleaseAsset(release: Release, assetName: string): Release["assets"][number] | null {
   return release.assets.find((a) => a.name === assetName) ?? null;
@@ -32,7 +33,7 @@ async function* verifyReleaseChecksum(
   assetName: string,
   filePath: string,
   verify: (path: string, expected: string) => Promise<boolean>,
-): AsyncGenerator<StepEvent, boolean> {
+): AsyncGenerator<StepEvent, { sha256: string | null } | null> {
   yield { type: "spinner", id: "checksum", message: "Verifying checksum…" };
   let checksums: ReleaseChecksums | null;
   try {
@@ -40,31 +41,42 @@ async function* verifyReleaseChecksum(
   } catch (err) {
     yield { type: "spinner", id: "checksum", message: "Verification failed", done: true };
     yield { type: "fail", label: "Checksum", detail: (err as Error).message };
-    return false;
+    return null;
   }
   if (!checksums) {
     yield { type: "spinner", id: "checksum", message: "No checksums available", done: true };
     yield { type: "warn", label: "Checksum", detail: "No SHASUMS256.txt found in release, skipping verification" };
-    return true;
+    return { sha256: null };
   }
   const expected = checksums.hashes.get(assetName);
   if (!expected) {
     yield { type: "spinner", id: "checksum", message: "Verification failed", done: true };
     yield { type: "fail", label: "Checksum", detail: `No checksum entry for ${assetName} in SHASUMS256.txt` };
-    return false;
+    return null;
   }
   const valid = await verify(filePath, expected);
   if (!valid) {
     yield { type: "spinner", id: "checksum", message: "Verification failed", done: true };
     yield { type: "fail", label: "Checksum", detail: "SHA256 mismatch, the download may be corrupted" };
-    return false;
+    return null;
   }
   const note = SIGNATURE_NOTES[checksums.signature];
   yield { type: "spinner", id: "checksum", message: note.success, done: true };
   if (note.warning) {
     yield { type: "warn", label: "Signature", detail: note.warning };
   }
-  return true;
+  return { sha256: expected };
+}
+
+export type StagedArchive = { dir: string; path: string; sha256: string | null };
+
+export async function createStagingDir(host: Host): Promise<string> {
+  const result = await host.run(["mktemp", "-d"]);
+  const dir = result.output.trim();
+  if (!result.ok || !dir) {
+    throw new Error(`Could not create a staging directory: ${result.output}`);
+  }
+  return dir;
 }
 
 /**
@@ -103,7 +115,7 @@ export async function* downloadAndVerifyOnHost(
   release: Release,
   assetName: string,
   host: Host,
-): AsyncGenerator<StepEvent, string | null> {
+): AsyncGenerator<StepEvent, StagedArchive | null> {
   const asset = findReleaseAsset(release, assetName);
   if (!asset) {
     yield { type: "fail", label: "Download", detail: `Asset ${assetName} not found in release ${release.tagName}` };
@@ -121,17 +133,19 @@ export async function* downloadAndVerifyOnHost(
   }
   yield { type: "spinner", id: "url-resolve", message: "URL resolved", done: true };
 
-  const tmpDir = `/tmp/xinity-download-${Date.now()}`;
-  const destPath = `${tmpDir}/${assetName}`;
-
   yield { type: "spinner", id: "download", message: `Downloading ${assetName} (${assetSizeMb(asset)} MB)…` };
+  let dir: string | null = null;
+  let destPath: string;
   try {
-    await host.run(["mkdir", "-p", tmpDir]);
+    dir = await createStagingDir(host);
+    destPath = `${dir}/${assetName}`;
     await host.downloadFile(directUrl, destPath);
   } catch (err) {
     yield { type: "spinner", id: "download", message: "Download failed", done: true };
     yield { type: "fail", label: "Download", detail: (err as Error).message };
-    await host.run(["rm", "-rf", tmpDir]);
+    if (dir) {
+      await host.run(["rm", "-rf", dir]);
+    }
     return null;
   }
   yield { type: "spinner", id: "download", message: "Downloaded", done: true };
@@ -141,10 +155,10 @@ export async function* downloadAndVerifyOnHost(
     (path, expected) => host.verifySha256(path, expected),
   );
   if (!verified) {
-    await host.run(["rm", "-rf", tmpDir]);
+    await host.run(["rm", "-rf", dir]);
     return null;
   }
-  return destPath;
+  return { dir, path: destPath, sha256: verified.sha256 };
 }
 
 export function extractCommandArgv(archivePath: string, destDir: string): string[] {
@@ -161,36 +175,50 @@ function extractCommand(archivePath: string, destDir: string): string {
   return extractCommandArgv(archivePath, destDir).join(" ");
 }
 
-function stripArchiveSuffix(path: string): string {
-  return path.replace(/\.tar\.gz$|\.zip$/, "");
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+function sha256CheckCommand(filePath: string, expected: string): string {
+  if (!SHA256_HEX.test(expected)) {
+    throw new Error(`Not a SHA-256 hex digest: ${expected}`);
+  }
+  const actual = `$({ sha256sum ${filePath} 2>/dev/null || shasum -a 256 ${filePath}; } | cut -d' ' -f1)`;
+  return `{ [ "${actual}" = ${expected} ] || { echo "SHA256 mismatch for ${basename(filePath)}" >&2; false; }; }`;
 }
 
 /**
  * The exact root shell command that extracts an archive and installs the
- * component binary. Shared with the review phase's script dump.
+ * component binary. Shared with the review phase's script dump. Root checks
+ * and extracts its own copy, so whoever owns the staged archive cannot swap
+ * it after the check.
  */
-export function buildInstallBinaryCommand(component: Component, archivePath: string): string {
+export function buildInstallBinaryCommand(component: Component, archivePath: string, sha256: string | null): string {
   const binName = binaryBaseName(component);
-  const tmpExtract = stripArchiveSuffix(archivePath);
-  return (
-    `mkdir -p ${tmpExtract} && ${extractCommand(archivePath, tmpExtract)}` +
-    ` && mkdir -p ${BIN_DIR}` +
-    ` && cp ${tmpExtract}/${binName} ${BIN_DIR}/${binName}.new` +
-    ` && chmod +x ${BIN_DIR}/${binName}.new` +
-    ` && mv -f ${BIN_DIR}/${binName}.new ${BIN_DIR}/${binName}` +
-    ` && rm -rf ${tmpExtract} ${archivePath}`
-  );
+  const workDir = `"$xinity_install_dir"`;
+  const archive = `${workDir}/${basename(archivePath)}`;
+  const extractDir = `${workDir}/extract`;
+  return [
+    "xinity_install_dir=$(mktemp -d)",
+    `cp ${archivePath} ${archive}`,
+    ...(sha256 ? [sha256CheckCommand(archive, sha256)] : []),
+    `mkdir -p ${extractDir}`,
+    extractCommand(archive, extractDir),
+    `mkdir -p ${BIN_DIR}`,
+    `cp ${extractDir}/${binName} ${BIN_DIR}/${binName}.new`,
+    `chmod +x ${BIN_DIR}/${binName}.new`,
+    `mv -f ${BIN_DIR}/${binName}.new ${BIN_DIR}/${binName}`,
+    `rm -rf ${workDir}`,
+  ].join(" && ");
 }
 
 export async function* installBinary(
   component: Component,
-  archivePath: string,
+  archive: StagedArchive,
   host: Host,
 ): AsyncGenerator<StepEvent, boolean> {
   const binName = binaryBaseName(component);
 
   const result = await host.withElevation(
-    buildInstallBinaryCommand(component, archivePath),
+    buildInstallBinaryCommand(component, archive.path, archive.sha256),
     `Install ${binName} binary`,
   );
   if (!result.success) {

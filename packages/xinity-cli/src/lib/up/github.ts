@@ -231,20 +231,20 @@ export async function fetchChecksums(release: Release): Promise<ReleaseChecksums
   return { hashes, signature: source };
 }
 
+export async function fileSha256(filePath: string): Promise<string> {
+  const hasher = new Bun.CryptoHasher("sha256");
+  for await (const chunk of Bun.file(filePath).stream()) {
+    hasher.update(chunk);
+  }
+  return hasher.digest("hex");
+}
+
 /** Verify a file's SHA256 hash. Returns true if it matches. */
 export async function verifySha256(
   filePath: string,
   expectedHash: string,
 ): Promise<boolean> {
-  const file = Bun.file(filePath);
-  const hasher = new Bun.CryptoHasher("sha256");
-  const stream = file.stream();
-
-  for await (const chunk of stream) {
-    hasher.update(chunk);
-  }
-
-  return hasher.digest("hex") === expectedHash;
+  return (await fileSha256(filePath)) === expectedHash;
 }
 
 /**
