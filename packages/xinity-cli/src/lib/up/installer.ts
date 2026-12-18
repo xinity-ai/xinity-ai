@@ -17,7 +17,7 @@ import { runSteps, createProgress, type Progress } from "../term/step-runner.ts"
 import {
   type Component, type InstallResult,
   ENV_DIR, SECRETS_DIR, BIN_DIR, UNIT_DIR, DEFAULT_OLLAMA_URL,
-  binaryBaseName,
+  binaryBaseName, configuredVllmBackend, type VllmBackend,
 } from "../core/component-meta.ts";
 import type { ComponentAction, ComponentActionKind } from "./up-plan.ts";
 // @ts-expect-error Bun text import
@@ -74,13 +74,11 @@ async function checkLinuxDriverTools(
 ): Promise<void> {
   const all = { ...config, ...secrets };
   const ollamaInstalled = await commandExistsOn(host, "ollama");
-  const vllmDockerEnabled = !!all.VLLM_DOCKER_IMAGE;
-  const vllmSystemdEnabled = !!all.VLLM_PATH;
-  const vllmEnabled = vllmDockerEnabled || vllmSystemdEnabled;
+  const vllmBackend = configuredVllmBackend(all);
 
   const drivers: string[] = [];
   if (ollamaInstalled) drivers.push("ollama");
-  if (vllmEnabled) drivers.push("vllm");
+  if (vllmBackend) drivers.push("vllm");
 
   if (drivers.length === 0) {
     progress.warn(
@@ -103,53 +101,58 @@ async function checkLinuxDriverTools(
     }
   }
 
-  // ── vLLM (Docker) ──
-  if (vllmDockerEnabled) {
-    const hasDocker = await commandExistsOn(host, "docker");
-    if (hasDocker) {
-      progress.update("docker found (vllm-docker mode)");
+  if (vllmBackend) {
+    await VLLM_BACKEND_SETUP[vllmBackend](all, host, progress);
+  }
+}
 
-      // Check for GPU container runtime matching the detected GPU vendor
-      const hasNvidiaSmi = await commandExistsOn(host, "nvidia-smi");
-      if (hasNvidiaSmi) {
-        const rtResult = await host.run(["nvidia-container-runtime", "--version"]);
-        if (rtResult.ok) {
-          progress.update("NVIDIA container runtime detected");
-        } else {
-          progress.warn(
-            "vLLM",
-            "NVIDIA container runtime not found, GPU passthrough may not work",
-            "  Install nvidia-container-toolkit: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html",
-          );
-        }
-      } else if (await commandExistsOn(host, "rocm-smi")) {
-        progress.update("AMD GPU detected (ROCm)");
-      } else {
-        progress.warn("vLLM", "No GPU tools detected (nvidia-smi / rocm-smi), GPU passthrough may not work");
-      }
+async function checkVllmDockerTools(_values: Record<string, string>, host: Host, progress: Progress): Promise<void> {
+  if (!await commandExistsOn(host, "docker")) {
+    progress.warn(
+      "vLLM",
+      "docker not found, required for the vLLM Docker backend",
+      "  Install Docker: https://docs.docker.com/engine/install/",
+    );
+    return;
+  }
+  progress.update("docker found (vllm-docker mode)");
+
+  // Check for GPU container runtime matching the detected GPU vendor
+  if (await commandExistsOn(host, "nvidia-smi")) {
+    const rtResult = await host.run(["nvidia-container-runtime", "--version"]);
+    if (rtResult.ok) {
+      progress.update("NVIDIA container runtime detected");
     } else {
       progress.warn(
         "vLLM",
-        "docker not found but VLLM_DOCKER_IMAGE is set",
-        "  Install Docker: https://docs.docker.com/engine/install/",
+        "NVIDIA container runtime not found, GPU passthrough may not work",
+        "  Install nvidia-container-toolkit: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html",
       );
     }
-  }
-
-  // ── vLLM (Systemd) ──
-  if (vllmSystemdEnabled) {
-    const vllmPath = all.VLLM_PATH!;
-    const exists = await host.fileExists(vllmPath);
-    if (exists) {
-      progress.update(`vllm binary found at ${vllmPath}`);
-    } else {
-      progress.warn("vLLM", `vllm binary not found at ${vllmPath}`, "  Ensure vLLM is installed: pip install vllm");
-    }
-
-    const templatePath = all.VLLM_TEMPLATE_UNIT_PATH ?? `${UNIT_DIR}/vllm-driver@.service`;
-    await installVllmTemplate(host, templatePath, progress);
+  } else if (await commandExistsOn(host, "rocm-smi")) {
+    progress.update("AMD GPU detected (ROCm)");
+  } else {
+    progress.warn("vLLM", "No GPU tools detected (nvidia-smi / rocm-smi), GPU passthrough may not work");
   }
 }
+
+async function setUpVllmSystemd(values: Record<string, string>, host: Host, progress: Progress): Promise<void> {
+  if (values.VLLM_PATH) {
+    if (await host.fileExists(values.VLLM_PATH)) {
+      progress.update(`vllm binary found at ${values.VLLM_PATH}`);
+    } else {
+      progress.warn("vLLM", `vllm binary not found at ${values.VLLM_PATH}`, "  Ensure vLLM is installed: pip install vllm");
+    }
+  }
+
+  const templatePath = values.VLLM_TEMPLATE_UNIT_PATH ?? `${UNIT_DIR}/vllm-driver@.service`;
+  await installVllmTemplate(host, templatePath, progress);
+}
+
+const VLLM_BACKEND_SETUP: Record<VllmBackend, (values: Record<string, string>, host: Host, progress: Progress) => Promise<void>> = {
+  docker: checkVllmDockerTools,
+  systemd: setUpVllmSystemd,
+};
 
 // On macOS Ollama is an app the user installs and runs, and vLLM is not available.
 async function checkMacDriverTools(

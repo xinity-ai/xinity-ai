@@ -63,3 +63,22 @@ describe("applyComponentAction on an update", () => {
     expect(backup).not.toContain("/Library/LaunchDaemons/ai.xinity.gateway.plist.bak");
   });
 });
+
+describe("applyComponentAction vLLM driver setup", () => {
+  async function installsVllmTemplate(config: Record<string, string>) {
+    const host = new FakeHost({ run: (args) => (args[1] === "is-active" ? RUN_OK : undefined) });
+    const action: ComponentAction = { ...updateAction(), component: "daemon", kind: "reconfigure", env: { config, secrets: {} } };
+
+    await applyComponentAction(action, host, createSilentProgress());
+
+    return host.calls.some((c) => c.includes("vllm-driver@.service"));
+  }
+
+  test("leaves the systemd template alone when VLLM_BACKEND is left at its docker default", async () => {
+    expect(await installsVllmTemplate({ VLLM_DOCKER_IMAGE: "vllm/vllm-openai:latest", VLLM_PATH: "/usr/bin/vllm" })).toBe(false);
+  });
+
+  test("installs the systemd template with VLLM_BACKEND=systemd", async () => {
+    expect(await installsVllmTemplate({ VLLM_BACKEND: "systemd", VLLM_PATH: "/usr/bin/vllm" })).toBe(true);
+  });
+});
