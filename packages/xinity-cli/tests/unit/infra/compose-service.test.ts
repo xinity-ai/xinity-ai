@@ -49,9 +49,9 @@ describe("buildWriteFileCommand", () => {
     expect(cmd).not.toContain("chmod");
   });
 
-  test("appends a chmod when a mode is given", () => {
+  test("restricts the mode before the content is written when a mode is given", () => {
     expect(buildWriteFileCommand(PUBLISHED, "/tmp/x.env", "K=v", "600"))
-      .toEndWith("\nchmod 600 /tmp/x.env");
+      .toStartWith("touch /tmp/x.env && chmod 600 /tmp/x.env && cat > /tmp/x.env << ");
   });
 });
 

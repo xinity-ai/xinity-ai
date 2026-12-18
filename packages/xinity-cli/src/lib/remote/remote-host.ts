@@ -173,10 +173,6 @@ export function socketPath(hostname: string): string {
   return sshSocketPath(sanitizeHost(hostname));
 }
 
-function b64Cmd(command: string): string {
-  return Buffer.from(command).toString("base64");
-}
-
 const LOCALHOST_NAMES = new Set(["localhost", "127.0.0.1", "::1"]);
 
 function detectLocalhost(hostname: string): boolean {
@@ -273,8 +269,8 @@ export class RemoteHost implements Host {
 
   async withElevation(command: string, description: string): Promise<ElevationResult> {
     if (await this.isRoot()) {
-      const b64 = b64Cmd(command);
-      const result = await this.runShell(`echo '${b64}' | base64 -d | sh`);
+      // Over stdin, so secrets in the command never show up in either machine's process list.
+      const result = await localRun(["ssh", ...this.ctrlArgs, this.hostname, "sh"], command);
       return { success: result.ok, output: result.output };
     }
 

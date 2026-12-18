@@ -80,6 +80,11 @@ describe("buildRedisProvisionCommands", () => {
     expect(cmds.at(-1)).toContain("up -d");
   });
 
+  test("keeps the compose file, which holds the password, readable by root only", () => {
+    const cmds = buildRedisProvisionCommands(provisionedRedis.provision!);
+    expect(cmds.some((c) => c.includes("chmod 600") && c.includes("docker-compose.yml"))).toBe(true);
+  });
+
   test("existing stack: only ensures the stack is running", () => {
     const cmds = buildRedisProvisionCommands({ compose: COMPOSE, port: 6380, url: "redis://localhost:6380" });
     expect(cmds).toHaveLength(1);

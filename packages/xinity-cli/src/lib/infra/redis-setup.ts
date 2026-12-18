@@ -138,7 +138,7 @@ export function buildRedisProvisionCommands(prov: RedisProvision): string[] {
   if (!prov.composeFile) return [up];
   return [
     `mkdir -p ${STACK_DIR}`,
-    buildWriteFileCommand(REDIS, COMPOSE_PATH, prov.composeFile),
+    buildWriteFileCommand(REDIS, COMPOSE_PATH, prov.composeFile, "600"),
     up,
   ];
 }
@@ -156,7 +156,7 @@ function reportSuccess(compose: ComposeCmd): void {
 export async function applyRedisProvision(prov: RedisProvision, host: Host): Promise<boolean> {
   if (prov.composeFile) {
     await host.withElevation(`mkdir -p ${STACK_DIR}`, "Create stack directory");
-    if (!(await writeStackFile(host, REDIS, COMPOSE_PATH, prov.composeFile, "compose file"))) return false;
+    if (!(await writeStackFile(host, REDIS, COMPOSE_PATH, prov.composeFile, "compose file", "600"))) return false;
     pass("Config", `Wrote ${COMPOSE_PATH}`);
   }
 

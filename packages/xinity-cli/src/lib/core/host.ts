@@ -16,8 +16,9 @@ export type RunResult = {
 }
 
 /** Run a command quietly, returning structured result instead of throwing. */
-export async function localRun(args: string[]): Promise<RunResult> {
+export async function localRun(args: string[], stdin?: string): Promise<RunResult> {
   const proc = Bun.spawn(args, {
+    stdin: stdin === undefined ? undefined : Buffer.from(stdin),
     stdout: "pipe",
     stderr: "pipe",
   });
