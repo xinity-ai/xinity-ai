@@ -144,6 +144,8 @@ export type GatewayConfig = {
   inference: Inference;
   deepResearch: DeepResearch;
   maxMediaMb: number;
+  maxMediaParts: () => number;
+  maxMediaTotalMb: () => number;
   secretKey: string;
   previousSecretKey?: string;
   egress: EgressConfig;
@@ -163,6 +165,12 @@ export const gatewayConfig = defineConfig<GatewayConfig>({
   deepResearch,
   maxMediaMb: env("MAX_MEDIA_SIZE_MB", configInt(z.int().positive()).default(40)
     .describe("Largest image or audio file a request may carry, in MB")
+    .meta(expert())),
+  maxMediaParts: dynamic("MAX_MEDIA_PARTS", configInt(z.int().positive()).default(500)
+    .describe("Most images and audio clips one request may carry")
+    .meta(expert())),
+  maxMediaTotalMb: dynamic("MAX_MEDIA_TOTAL_MB", configInt(z.int().positive()).default(200)
+    .describe("Largest combined size of all images and audio in one request, in MB, counting fetched image URLs")
     .meta(expert())),
   secretKey: secretKeyField(),
   previousSecretKey: previousSecretKeyField(),

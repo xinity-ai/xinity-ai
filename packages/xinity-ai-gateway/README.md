@@ -159,6 +159,8 @@ Which destinations outside the instance requests may be sent to.
 | Variable | Default | Description |
 |---|---|---|
 | `MAX_MEDIA_SIZE_MB` | `40` | Largest image or audio file a request may carry, in MB. |
+| `MAX_MEDIA_PARTS` | `500` | Most images and audio clips one request may carry. Can be set to `@dynamic` to take its value from the dashboard. |
+| `MAX_MEDIA_TOTAL_MB` | `200` | Largest combined size of all images and audio in one request, in MB, counting fetched image URLs. Can be set to `@dynamic` to take its value from the dashboard. |
 | `XINITY_SECRET_KEY` | (required) | 32 bytes of base64 (openssl rand -base64 32) encrypting dashboard-managed secrets at rest. The same value on every host that sets or reads one. Secret. |
 | `XINITY_SECRET_KEY_PREVIOUS` | (unset) | The key XINITY_SECRET_KEY replaced, accepted for decryption only. Set during a rotation, removed once every value has been re-sealed. Secret. |
 

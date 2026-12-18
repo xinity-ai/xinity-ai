@@ -28,15 +28,18 @@ mock.module("../auth", () => ({
 }));
 
 let mockPort = 0;
-const getModelInfo = jest.fn<typeof getModelInfoT>(async () => modelFound({
-  target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
-  specifier: "test-model",
-  model: "test-model",
-  tags: ["tools"],
-  requestParams: {},
-  maxContextLength: 131072,
-  release: () => {},
-}));
+function modelTagged(tags: string[]) {
+  return modelFound({
+    target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
+    specifier: "test-model",
+    model: "test-model",
+    tags,
+    requestParams: {},
+    maxContextLength: 131072,
+    release: () => {},
+  });
+}
+const getModelInfo = jest.fn<typeof getModelInfoT>(async () => modelTagged(["tools"]));
 mock.module("../model-data", () => ({
   getModelInfo,
 }));
@@ -1253,6 +1256,7 @@ describe("handleChatCompletion, malformed image input", () => {
     ["an image_url without a url", { type: "image_url", image_url: {} }],
     ["a url that is not a string", { type: "image_url", image_url: { url: 42 } }],
   ])("answers %s with a 400, without reaching the backend", async (_label, part) => {
+    getModelInfo.mockImplementationOnce(async () => modelTagged(["vision"]));
     const res = await handleChatCompletion(new Request("http://localhost:4000/v1/chat/completions", {
       method: "POST",
       headers: { "Authorization": "Bearer test" },
@@ -1260,6 +1264,23 @@ describe("handleChatCompletion, malformed image input", () => {
     }));
 
     expect(res.status).toBe(400);
+    expect(((await res.json()) as any).error.message).not.toBe("Model does not accept images");
+    expect(lastUpstreamBody).toBeNull();
+  });
+
+  test("refuses an image for a model the catalog lists without vision, before fetching it", async () => {
+    const res = await handleChatCompletion(new Request("http://localhost:4000/v1/chat/completions", {
+      method: "POST",
+      headers: { "Authorization": "Bearer test" },
+      body: JSON.stringify({
+        model: "test-model",
+        store: false,
+        messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: "https://example.com/cat.png" } }] }],
+      }),
+    }));
+
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as any).error.message).toBe("Model does not accept images");
     expect(lastUpstreamBody).toBeNull();
   });
 });

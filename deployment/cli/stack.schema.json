@@ -237,6 +237,16 @@
               "description": "Largest image or audio file a request may carry, in MB.",
               "default": "40"
             },
+            "MAX_MEDIA_PARTS": {
+              "type": "string",
+              "description": "Most images and audio clips one request may carry. Can be set to `@dynamic` to take its value from the dashboard.",
+              "default": "500"
+            },
+            "MAX_MEDIA_TOTAL_MB": {
+              "type": "string",
+              "description": "Largest combined size of all images and audio in one request, in MB, counting fetched image URLs. Can be set to `@dynamic` to take its value from the dashboard.",
+              "default": "200"
+            },
             "EGRESS_POLICY": {
               "type": "string",
               "description": "Where requests may leave the instance for: off (nowhere), allowlist (only the origins in EGRESS_ALLOWED_ORIGINS) or any (anywhere). One of `off`, `allowlist`, `any`. Can be set to `@dynamic` to take its value from the dashboard.",
@@ -962,6 +972,16 @@
                 "type": "string",
                 "description": "Largest image or audio file a request may carry, in MB.",
                 "default": "40"
+              },
+              "MAX_MEDIA_PARTS": {
+                "type": "string",
+                "description": "Most images and audio clips one request may carry. Can be set to `@dynamic` to take its value from the dashboard.",
+                "default": "500"
+              },
+              "MAX_MEDIA_TOTAL_MB": {
+                "type": "string",
+                "description": "Largest combined size of all images and audio in one request, in MB, counting fetched image URLs. Can be set to `@dynamic` to take its value from the dashboard.",
+                "default": "200"
               },
               "EGRESS_POLICY": {
                 "type": "string",

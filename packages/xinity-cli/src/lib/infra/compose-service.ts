@@ -108,9 +108,9 @@ export function buildWriteFileCommand(
   content: string,
   mode?: string,
 ): string {
-  const chmod = mode ? `\nchmod ${mode} ${path}` : "";
+  const restrict = mode ? `touch ${path} && chmod ${mode} ${path} && ` : "";
   const tag = `XINITY_${stack.name.toUpperCase()}_EOF`;
-  return `cat > ${path} ${heredoc(tag, content)}${chmod}`;
+  return `${restrict}cat > ${path} ${heredoc(tag, content)}`;
 }
 
 export async function writeStackFile(

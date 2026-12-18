@@ -17,13 +17,14 @@ import { runSteps, createProgress, type Progress } from "../term/step-runner.ts"
 import {
   type Component, type InstallResult,
   ENV_DIR, SECRETS_DIR, BIN_DIR, UNIT_DIR, DEFAULT_OLLAMA_URL,
-  binaryBaseName,
+  binaryBaseName, configuredVllmBackend, type VllmBackend,
 } from "../core/component-meta.ts";
 import type { ComponentAction, ComponentActionKind } from "./up-plan.ts";
 // @ts-expect-error Bun text import
 import vllmTemplateUnit from "xinity-ai-daemon/src/assets/vllm-driver@.service" with { type: "text" };
 
-import { installBinary, downloadAndVerifyOnHost } from "./install-download.ts";
+import { installBinary, downloadAndVerifyOnHost, createStagingDir, type StagedArchive } from "./install-download.ts";
+import { fileSha256 } from "./github.ts";
 import type { EnvBundle } from "../config/env-prompt.ts";
 
 // ─── vLLM systemd template install ─────────────────────────────────────────
@@ -74,13 +75,11 @@ async function checkLinuxDriverTools(
 ): Promise<void> {
   const all = { ...config, ...secrets };
   const ollamaInstalled = await commandExistsOn(host, "ollama");
-  const vllmDockerEnabled = !!all.VLLM_DOCKER_IMAGE;
-  const vllmSystemdEnabled = !!all.VLLM_PATH;
-  const vllmEnabled = vllmDockerEnabled || vllmSystemdEnabled;
+  const vllmBackend = configuredVllmBackend(all);
 
   const drivers: string[] = [];
   if (ollamaInstalled) drivers.push("ollama");
-  if (vllmEnabled) drivers.push("vllm");
+  if (vllmBackend) drivers.push("vllm");
 
   if (drivers.length === 0) {
     progress.warn(
@@ -103,53 +102,58 @@ async function checkLinuxDriverTools(
     }
   }
 
-  // ── vLLM (Docker) ──
-  if (vllmDockerEnabled) {
-    const hasDocker = await commandExistsOn(host, "docker");
-    if (hasDocker) {
-      progress.update("docker found (vllm-docker mode)");
+  if (vllmBackend) {
+    await VLLM_BACKEND_SETUP[vllmBackend](all, host, progress);
+  }
+}
 
-      // Check for GPU container runtime matching the detected GPU vendor
-      const hasNvidiaSmi = await commandExistsOn(host, "nvidia-smi");
-      if (hasNvidiaSmi) {
-        const rtResult = await host.run(["nvidia-container-runtime", "--version"]);
-        if (rtResult.ok) {
-          progress.update("NVIDIA container runtime detected");
-        } else {
-          progress.warn(
-            "vLLM",
-            "NVIDIA container runtime not found, GPU passthrough may not work",
-            "  Install nvidia-container-toolkit: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html",
-          );
-        }
-      } else if (await commandExistsOn(host, "rocm-smi")) {
-        progress.update("AMD GPU detected (ROCm)");
-      } else {
-        progress.warn("vLLM", "No GPU tools detected (nvidia-smi / rocm-smi), GPU passthrough may not work");
-      }
+async function checkVllmDockerTools(_values: Record<string, string>, host: Host, progress: Progress): Promise<void> {
+  if (!await commandExistsOn(host, "docker")) {
+    progress.warn(
+      "vLLM",
+      "docker not found, required for the vLLM Docker backend",
+      "  Install Docker: https://docs.docker.com/engine/install/",
+    );
+    return;
+  }
+  progress.update("docker found (vllm-docker mode)");
+
+  // Check for GPU container runtime matching the detected GPU vendor
+  if (await commandExistsOn(host, "nvidia-smi")) {
+    const rtResult = await host.run(["nvidia-container-runtime", "--version"]);
+    if (rtResult.ok) {
+      progress.update("NVIDIA container runtime detected");
     } else {
       progress.warn(
         "vLLM",
-        "docker not found but VLLM_DOCKER_IMAGE is set",
-        "  Install Docker: https://docs.docker.com/engine/install/",
+        "NVIDIA container runtime not found, GPU passthrough may not work",
+        "  Install nvidia-container-toolkit: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html",
       );
     }
-  }
-
-  // ── vLLM (Systemd) ──
-  if (vllmSystemdEnabled) {
-    const vllmPath = all.VLLM_PATH!;
-    const exists = await host.fileExists(vllmPath);
-    if (exists) {
-      progress.update(`vllm binary found at ${vllmPath}`);
-    } else {
-      progress.warn("vLLM", `vllm binary not found at ${vllmPath}`, "  Ensure vLLM is installed: pip install vllm");
-    }
-
-    const templatePath = all.VLLM_TEMPLATE_UNIT_PATH ?? `${UNIT_DIR}/vllm-driver@.service`;
-    await installVllmTemplate(host, templatePath, progress);
+  } else if (await commandExistsOn(host, "rocm-smi")) {
+    progress.update("AMD GPU detected (ROCm)");
+  } else {
+    progress.warn("vLLM", "No GPU tools detected (nvidia-smi / rocm-smi), GPU passthrough may not work");
   }
 }
+
+async function setUpVllmSystemd(values: Record<string, string>, host: Host, progress: Progress): Promise<void> {
+  if (values.VLLM_PATH) {
+    if (await host.fileExists(values.VLLM_PATH)) {
+      progress.update(`vllm binary found at ${values.VLLM_PATH}`);
+    } else {
+      progress.warn("vLLM", `vllm binary not found at ${values.VLLM_PATH}`, "  Ensure vLLM is installed: pip install vllm");
+    }
+  }
+
+  const templatePath = values.VLLM_TEMPLATE_UNIT_PATH ?? `${UNIT_DIR}/vllm-driver@.service`;
+  await installVllmTemplate(host, templatePath, progress);
+}
+
+const VLLM_BACKEND_SETUP: Record<VllmBackend, (values: Record<string, string>, host: Host, progress: Progress) => Promise<void>> = {
+  docker: checkVllmDockerTools,
+  systemd: setUpVllmSystemd,
+};
 
 // On macOS Ollama is an app the user installs and runs, and vLLM is not available.
 async function checkMacDriverTools(
@@ -205,14 +209,21 @@ function binaryPath(component: Component): string {
   return `${BIN_DIR}/${binaryBaseName(component)}`;
 }
 
-type Artifact = { archivePath: string; version: string };
+type Artifact = StagedArchive & { version: string };
 
-async function uploadArtifact(localPath: string, host: Host, progress: Progress): Promise<string | null> {
+async function uploadArtifact(localPath: string, host: Host, progress: Progress): Promise<StagedArchive | null> {
   progress.update("Uploading artifact…");
+  let dir: string | null = null;
   try {
-    return await host.uploadFile(localPath, `/tmp/xinity-local-${Date.now()}.tar.gz`);
+    const sha256 = await fileSha256(localPath);
+    dir = await createStagingDir(host);
+    const path = await host.uploadFile(localPath, `${dir}/${basename(localPath)}`);
+    return { dir, path, sha256 };
   } catch (err) {
     progress.fail("Upload", (err as Error).message);
+    if (dir) {
+      await host.run(["rm", "-rf", dir]);
+    }
     return null;
   }
 }
@@ -227,29 +238,30 @@ async function buildAndUploadLocalArtifact(
   const buildResult = await runSteps(buildLocalArtifact(component, repoPath, host.os, hostArch), progress);
   if (!buildResult) return null;
 
-  const archivePath = await uploadArtifact(buildResult.archivePath, host, progress);
-  if (!archivePath) return null;
+  const staged = await uploadArtifact(buildResult.archivePath, host, progress);
+  if (!staged) return null;
 
-  const hostHash = await host.computeSha256(archivePath);
+  const hostHash = await host.computeSha256(staged.path);
   if (hostHash && hostHash !== buildResult.sha256) {
     progress.fail("Verify", `Checksum mismatch after upload (local: ${buildResult.sha256}, host: ${hostHash})`);
+    await host.run(["rm", "-rf", staged.dir]);
     return null;
   }
   progress.update("Upload checksum matched");
-  return { archivePath, version: buildResult.version };
+  return { ...staged, version: buildResult.version };
 }
 
 async function obtainArtifact(action: ComponentAction, host: Host, progress: Progress): Promise<Artifact | { error: string }> {
   if (action.localArchivePath) {
-    const archivePath = await uploadArtifact(action.localArchivePath, host, progress);
-    return archivePath ? { archivePath, version: action.toVersion } : { error: "Upload failed" };
+    const staged = await uploadArtifact(action.localArchivePath, host, progress);
+    return staged ? { ...staged, version: action.toVersion } : { error: "Upload failed" };
   }
   if (action.localRepoPath) {
     const built = await buildAndUploadLocalArtifact(action.component, action.localRepoPath, host, progress);
     return built ?? { error: "Local build failed" };
   }
-  const archivePath = await runSteps(downloadAndVerifyOnHost(action.release!, action.assetName!, host), progress);
-  return archivePath ? { archivePath, version: action.toVersion } : { error: "Download failed" };
+  const staged = await runSteps(downloadAndVerifyOnHost(action.release!, action.assetName!, host), progress);
+  return staged ? { ...staged, version: action.toVersion } : { error: "Download failed" };
 }
 
 type Backup = { includesBinary: boolean; restore(): Promise<boolean> };
@@ -404,8 +416,8 @@ export async function applyComponentAction(
   const behaviour = KIND_BEHAVIOUR[action.kind];
   const progress = externalProgress ?? createProgress(`${component}: preparing…`);
 
+  let artifact: Artifact | null = null;
   try {
-    let artifact: Artifact | null = null;
     if (behaviour.replacesBinary) {
       const obtained = await obtainArtifact(action, host, progress);
       if ("error" in obtained) return { success: false, version: action.toVersion, errors: [obtained.error] };
@@ -421,7 +433,7 @@ export async function applyComponentAction(
         await hardResetService(component, host, progress);
       }
 
-      if (!(await runSteps(installBinary(component, artifact.archivePath, host), progress))) {
+      if (!(await runSteps(installBinary(component, artifact, host), progress))) {
         const errors = ["Installation failed or skipped"];
         if (backup && !(await backup.restore())) {
           const previous = backup.includesBinary ? "previous version" : "previous configuration";
@@ -458,6 +470,9 @@ export async function applyComponentAction(
     }
     return { success, version, errors };
   } finally {
+    if (artifact) {
+      await host.run(["rm", "-rf", artifact.dir]);
+    }
     progress.ensureSettled();
   }
 }

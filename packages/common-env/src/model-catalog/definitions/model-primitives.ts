@@ -110,9 +110,7 @@ export const BLOCKED_VLLM_ARGS = new Map<string, "switch" | "takes-value">([
   ["--served-model-name", "takes-value"],       // system-managed
   ["--revision", "takes-value"],                // controlled by the catalog revision
   ["--tokenizer-revision", "takes-value"],
-  ["--tokenizer_revision", "takes-value"],      // vLLM accepts underscores as well as dashes
   ["--code-revision", "takes-value"],
-  ["--code_revision", "takes-value"],
   ["--kv-cache-memory-bytes", "takes-value"],   // system-managed via kvCacheCapacity
   ["--gpu-memory-utilization", "takes-value"],  // system-managed, calculated from model needs and total VRAM
   ["--api-key", "takes-value"],                 // system-managed
@@ -152,7 +150,8 @@ export function stripBlockedVllmArgs(args: string[]): string[] {
       continue;
     }
     const [name = arg] = arg.split("=", 1);
-    const blocked = BLOCKED_VLLM_ARGS.get(name);
+    // vLLM reads underscores in a flag name as dashes.
+    const blocked = BLOCKED_VLLM_ARGS.get(name.replaceAll("_", "-"));
     if (!blocked) {
       result.push(arg);
       continue;

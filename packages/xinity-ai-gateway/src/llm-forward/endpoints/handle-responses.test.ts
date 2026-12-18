@@ -72,15 +72,19 @@ afterAll(() => {
   server.stop();
 });
 
-function modelReleasingTo(release: () => void) {
+function modelTagged(tags: string[], release: () => void = () => {}) {
   return modelFound({
     target: { type: "daemon", nodeId: "node-1", host: `localhost:${server.port}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
     specifier: "test-model",
     model: "test-model",
-    tags: [],
+    tags,
     maxContextLength: 131072,
     release,
   });
+}
+
+function modelReleasingTo(release: () => void) {
+  return modelTagged([], release);
 }
 
 describe("handleResponses", () => {
@@ -677,6 +681,49 @@ describe("handleResponses", () => {
     });
   });
 
+  test("accepts a replayed assistant message whose only text is empty", async () => {
+    const res = await handleCreateResponseRequest(new Request("http://localhost:4000/v1/responses", {
+      method: "POST",
+      headers: { "Authorization": "Bearer test" },
+      body: JSON.stringify({
+        model: "test-model",
+        store: false,
+        input: [
+          { role: "user", content: "Weather in Berlin?" },
+          { type: "message", role: "assistant", content: [{ type: "output_text", text: "" }] },
+          { type: "function_call", call_id: "call_berlin", name: "get_weather", arguments: '{"city":"Berlin"}' },
+          { type: "function_call_output", call_id: "call_berlin", output: '{"temp":20}' },
+        ],
+      }),
+    }));
+
+    expect(res.status).toBe(200);
+    expect(lastChatMessages.map((m) => m.role)).toEqual(["user", "assistant", "tool"]);
+  });
+
+  test("streams a turn that only calls a tool without a message item", async () => {
+    const res = await handleCreateResponseRequest(new Request("http://localhost:4000/v1/responses", {
+      method: "POST",
+      headers: { "Authorization": "Bearer test" },
+      body: JSON.stringify({
+        model: "test-model",
+        input: "What is the weather?",
+        stream: true,
+        tools: [{
+          type: "function",
+          name: "get_weather",
+          parameters: { type: "object", properties: { city: { type: "string" } } },
+        }],
+      }),
+    }));
+
+    const text = await res.text();
+    expect(text).not.toContain('"type":"message"');
+    expect(text).not.toContain("response.output_text");
+    const responseId = saveResponse.mock.calls[0]?.[1] as string;
+    expect(responseStore.get(responseId)?.output.map((item: { type: string }) => item.type)).toEqual(["function_call"]);
+  });
+
   test("should forward reasoning.effort upstream as reasoning_effort", async () => {
     const req = new Request("http://localhost:4000/v1/responses", {
       method: "POST",
@@ -929,6 +976,7 @@ describe("handleResponses, image input", () => {
   const PNG_DATA_URI = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwADhQGAWjR9awAAAABJRU5ErkJggg==";
 
   test("forwards an input_image part in OpenAI's shape to the model", async () => {
+    getModelInfo.mockImplementationOnce(async () => modelTagged(["vision"]));
     const res = await handleCreateResponseRequest(new Request("http://localhost:4000/v1/responses", {
       method: "POST",
       headers: { "Authorization": "Bearer test" },
@@ -945,6 +993,21 @@ describe("handleResponses, image input", () => {
       { type: "text", text: "what is this" },
       { type: "image_url", image_url: { url: PNG_DATA_URI } },
     ]);
+  });
+
+  test("refuses an input_image for a model the catalog lists without vision", async () => {
+    const res = await handleCreateResponseRequest(new Request("http://localhost:4000/v1/responses", {
+      method: "POST",
+      headers: { "Authorization": "Bearer test" },
+      body: JSON.stringify({
+        model: "test-model",
+        store: false,
+        input: [{ role: "user", content: [{ type: "input_image", image_url: "https://example.com/cat.png" }] }],
+      }),
+    }));
+
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as any).error.message).toBe("Model does not accept images");
   });
 
   test("refuses an input_image that names an uploaded file, since there is no file store to read it from", async () => {

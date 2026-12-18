@@ -22,6 +22,11 @@ describe("stripBlockedVllmArgs", () => {
     expect(stripBlockedVllmArgs(["--enable-auto-tool-choice", "-q", "fp8"])).toEqual(["-q", "fp8"]);
   });
 
+  it("drops a blocked flag written with underscores, as vLLM reads those as dashes", () => {
+    expect(stripBlockedVllmArgs(["--served_model_name", "x", "--gpu_memory_utilization=0.9", "--max_num_seqs", "8"]))
+      .toEqual(["--max_num_seqs", "8"]);
+  });
+
   it("keeps flags that only share a prefix with a blocked one", () => {
     expect(stripBlockedVllmArgs(["--port-range", "5"])).toEqual(["--port-range", "5"]);
   });

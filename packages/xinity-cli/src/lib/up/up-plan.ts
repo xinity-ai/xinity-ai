@@ -16,7 +16,7 @@ import type { HostOs } from "../core/platform.ts";
 import { pass, fail, warn, info, heading } from "../core/output.ts";
 import { parseEnvString } from "../config/env-file.ts";
 import { SERVICE_MANAGERS, isServiceActiveOn, serviceManagerOf, type ServiceManager } from "./service-manager.ts";
-import { fetchRelease, pickReleaseAsset, resolveDirectUrl, getProjectUrl, type Release } from "./github.ts";
+import { fetchChecksums, fetchRelease, pickReleaseAsset, resolveDirectUrl, getProjectUrl, type Release } from "./github.ts";
 import { assetSizeMb, buildInstallBinaryCommand } from "./install-download.ts";
 import { buildEnvWriteCommand, buildSecretsWriteCommand, buildSecretsRemoveCommand, buildServiceDefinitionCommand, writeEnvConfig, writeServiceDefinition, restartService } from "./service.ts";
 import { runSteps, createProgress } from "../term/step-runner.ts";
@@ -479,12 +479,15 @@ export async function scriptComponentSection(action: ComponentAction): Promise<s
 
   const asset = action.release!.assets.find((a) => a.name === action.assetName);
   const url = asset ? await resolveDirectUrl(asset) : "";
-  const archivePath = `/tmp/xinity-script-install/${action.assetName}`;
+  const sha256 = (await fetchChecksums(action.release!))?.hashes.get(action.assetName!) ?? null;
+  const archivePath = `"$xinity_stage_dir"/${action.assetName}`;
   return [
     header,
-    `mkdir -p /tmp/xinity-script-install`,
-    `curl -fsSL -o '${archivePath}' '${url}'`,
-    buildInstallBinaryCommand(component, archivePath),
+    "xinity_stage_dir=$(mktemp -d)",
+    `curl -fsSL -o ${archivePath} '${url}'`,
+    ...(sha256 ? [] : [`# the release publishes no checksum for ${action.assetName}, so it is installed unverified`]),
+    `${buildInstallBinaryCommand(component, archivePath, sha256)} || exit 1`,
+    `rm -rf "$xinity_stage_dir"`,
     ...scriptConfigSection(SERVICE_MANAGERS[action.hostOs], component, action.env, action.serviceRunning, action.secretFiles),
   ];
 }

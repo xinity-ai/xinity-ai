@@ -199,11 +199,16 @@ async function fetchFirstReachable(
       if (init.signal.aborted) {
         throw new Error(`Fetch timed out after ${timeoutMs}ms`, { cause: err });
       }
-      log.debug({ err, url: url.toString(), address: address.address }, "Pinned address unreachable, trying the next one");
+      log.debug({ err, url: urlWithoutSecrets(url.toString()), address: address.address }, "Pinned address unreachable, trying the next one");
       lastError = err;
     }
   }
   throw lastError;
+}
+
+export function urlWithoutSecrets(url: string): string {
+  const parsed = URL.parse(url);
+  return parsed ? `${parsed.origin}${parsed.pathname}` : "unparseable URL";
 }
 
 /**
@@ -221,14 +226,14 @@ export async function safeFetch(
   for (let redirects = 0; ; redirects++) {
     const error = validateUrl(currentUrl);
     if (error) {
-      log.warn({ url: currentUrl, reason: error }, "Blocked outbound request");
+      log.warn({ url: urlWithoutSecrets(currentUrl), reason: error }, "Blocked outbound request");
       throw new Error(`URL blocked: ${error}`);
     }
 
     const url = new URL(currentUrl);
     const resolved = await resolvePublicAddresses(url.hostname);
     if ("blocked" in resolved) {
-      log.warn({ url: currentUrl, reason: resolved.blocked }, "Blocked outbound request (resolved address)");
+      log.warn({ url: urlWithoutSecrets(currentUrl), reason: resolved.blocked }, "Blocked outbound request (resolved address)");
       throw new Error(`URL blocked: ${resolved.blocked}`);
     }
 

@@ -35,10 +35,10 @@ async function listCallsForKey(keyId: string): Promise<CallRecord[]> {
   const [legacy, inference] = await Promise.all([
     db.select().from(apiCallT)
       .where(sql`${apiCallT.apiKeyId} = ${keyId}`)
-      .orderBy(apiCallT.createdAt).limit(CALL_LIST_LIMIT),
+      .orderBy(sql`${apiCallT.createdAt} DESC`).limit(CALL_LIST_LIMIT),
     db.select().from(inferenceCallT)
       .where(sql`${inferenceCallT.apiKeyId} = ${keyId}`)
-      .orderBy(inferenceCallT.createdAt).limit(CALL_LIST_LIMIT),
+      .orderBy(sql`${inferenceCallT.createdAt} DESC`).limit(CALL_LIST_LIMIT),
   ]);
 
   const inferenceIds = inference.map((call) => call.id);
@@ -48,7 +48,7 @@ async function listCallsForKey(keyId: string): Promise<CallRecord[]> {
     ...legacy.map(legacyToCallRecord),
     ...inference.map((call) => inferenceToCallRecord(call, messages.get(call.id), images.get(call.id))),
   ]
-    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
     .slice(0, CALL_LIST_LIMIT);
 }
 

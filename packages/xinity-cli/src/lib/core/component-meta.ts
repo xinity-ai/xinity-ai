@@ -49,6 +49,16 @@ export const DAEMON_DEFAULT_PORT = String(declaredDefault(daemonConfig, "PORT"))
 /** Where the daemon probes for ollama when OLLAMA_URL is left unset. */
 export const DEFAULT_OLLAMA_URL = String(declaredDefault(daemonConfig, "OLLAMA_URL"));
 
+export type VllmBackend = "systemd" | "docker";
+const DEFAULT_VLLM_BACKEND = declaredDefault(daemonConfig, "VLLM_BACKEND") as VllmBackend;
+
+export function configuredVllmBackend(values: Record<string, string>): VllmBackend | undefined {
+  if (!values.VLLM_DOCKER_IMAGE && !values.VLLM_PATH) {
+    return undefined;
+  }
+  return values.VLLM_BACKEND === "systemd" || values.VLLM_BACKEND === "docker" ? values.VLLM_BACKEND : DEFAULT_VLLM_BACKEND;
+}
+
 export const ENV_DIR = "/etc/xinity-ai";
 export const SECRETS_DIR = "/etc/xinity-ai/secrets";
 export const BIN_DIR = "/opt/xinity/bin";

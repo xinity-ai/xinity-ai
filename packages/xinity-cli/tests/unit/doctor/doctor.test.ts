@@ -191,3 +191,36 @@ describe("runDoctor dashboard gateway check", () => {
     }
   });
 });
+
+describe("runDoctor vLLM driver checks", () => {
+  const DAEMON_MANIFEST = JSON.stringify({
+    components: {
+      daemon: {
+        version: "0.27.2",
+        installedAt: "2026-12-01T00:00:00.000Z",
+        binaryPath: "/opt/xinity/bin/xinity-ai-daemon",
+        unitName: "xinity-ai-daemon.service",
+      },
+    },
+  });
+
+  async function vllmCheckLabels(daemonEnv: string) {
+    const host = new FakeHost({
+      files: {
+        "/opt/xinity/manifest.json": DAEMON_MANIFEST,
+        "/etc/xinity-ai/daemon.env": daemonEnv,
+      },
+    });
+    const report = await runDoctor({ host, interactive: false });
+    const daemon = report.components.find((c) => c.component === "daemon");
+    return daemon?.checks.map((c) => c.label).filter((label) => label === "vLLM binary" || label === "Docker");
+  }
+
+  test("checks Docker, not a host binary, when VLLM_BACKEND is left at its docker default", async () => {
+    expect(await vllmCheckLabels("VLLM_DOCKER_IMAGE=vllm/vllm-openai:latest\nVLLM_PATH=/usr/bin/vllm\n")).toEqual(["Docker"]);
+  });
+
+  test("checks the host binary, not Docker, with VLLM_BACKEND=systemd", async () => {
+    expect(await vllmCheckLabels("VLLM_BACKEND=systemd\nVLLM_DOCKER_IMAGE=vllm/vllm-openai:latest\nVLLM_PATH=/usr/bin/vllm\n")).toEqual(["vLLM binary"]);
+  });
+});

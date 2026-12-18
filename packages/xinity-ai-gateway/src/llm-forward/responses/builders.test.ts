@@ -483,8 +483,7 @@ describe("buildOutputItems", () => {
       },
     ];
     const items = buildOutputItems("resp_1", "", toolCalls, []);
-    expect(items).toHaveLength(2); // function_call + message
-    expect(items[0]!.type).toBe("function_call");
+    expect(items.map((item) => item.type)).toEqual(["function_call"]);
     const fc = items[0] as any;
     expect(fc.name).toBe("get_weather");
     expect(fc.call_id).toBe("tc_1");

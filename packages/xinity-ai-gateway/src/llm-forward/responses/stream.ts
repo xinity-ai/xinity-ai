@@ -9,7 +9,7 @@ import type {
   CreateResponseBody,
 } from "./schemas";
 import { generateCallId, type ToolCallItem, type ToolResultData } from "./tools";
-import { buildOutputItems, extractSearchAnnotations, readWebSearchQuery, type IncludeValue } from "./items";
+import { buildOutputItems, extractSearchAnnotations, hasMessageItem, readWebSearchQuery, type IncludeValue } from "./items";
 import { createResponseObject, markResponseFailed } from "./response-object";
 import { saveResponse } from "../response-store";
 import { rootLogger } from "../../logger";
@@ -139,6 +139,9 @@ export function createResponseStream(params: StreamResponseParams): ReadableStre
           } else if (part.type === "reasoning-end") {
             closeReasoningBlock();
           } else if (part.type === "text-delta") {
+            if (!part.text) {
+              continue;
+            }
             if (!messageItemEmitted) {
               messageOutputIndex = nextOutputIndex++;
               messageItemEmitted = true;
@@ -208,14 +211,16 @@ export function createResponseStream(params: StreamResponseParams): ReadableStre
 
         closeReasoningBlock();
 
-        if (!messageItemEmitted) {
-          messageOutputIndex = nextOutputIndex++;
-          emitMessageItemAdded(controller, messageItemId, messageOutputIndex, seq);
-          emitContentPartAdded(controller, messageItemId, messageOutputIndex, seq);
-        }
+        if (hasMessageItem(finalText, toolCalls)) {
+          if (!messageItemEmitted) {
+            messageOutputIndex = nextOutputIndex++;
+            emitMessageItemAdded(controller, messageItemId, messageOutputIndex, seq);
+            emitContentPartAdded(controller, messageItemId, messageOutputIndex, seq);
+          }
 
-        const annotations = extractSearchAnnotations(toolResults);
-        emitMessageFinished(controller, messageItemId, messageOutputIndex, finalText, annotations, seq);
+          const annotations = extractSearchAnnotations(toolResults);
+          emitMessageFinished(controller, messageItemId, messageOutputIndex, finalText, annotations, seq);
+        }
 
         const completedResponse = createResponseObject({
           responseId, createdAt, model: originalModel, status: "completed",

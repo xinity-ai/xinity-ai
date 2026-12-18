@@ -19,7 +19,7 @@ import { rootLogger } from "./logger";
 import { getDB } from "./db";
 import { config } from "./config";
 import type { GatewayConfig } from "./config-schema";
-import { safeFetch } from "./llm-forward/tools/url-safety";
+import { safeFetch, urlWithoutSecrets } from "./llm-forward/tools/url-safety";
 
 const log = rootLogger.child({ name: "media-store" });
 
@@ -50,6 +50,31 @@ function mediaTooLargeError(kind: "Image" | "Audio", size: number): Error {
     new Error(`${kind} is ${size} bytes, over the ${limitMb}MB limit`),
     { code: MEDIA_TOO_LARGE },
   );
+}
+
+function mediaTotalTooLargeError(limitBytes: number): Error {
+  return Object.assign(
+    new Error(`The images and audio in this request exceed the ${Math.floor(limitBytes / (1024 * 1024))}MB total limit`),
+    { code: MEDIA_TOO_LARGE },
+  );
+}
+
+type MediaBudget = { ensureFits(bytes: number): void; take(bytes: number): void };
+
+function createMediaBudget(limitBytes: number): MediaBudget {
+  let used = 0;
+  const ensureFits = (bytes: number) => {
+    if (used + bytes > limitBytes) {
+      throw mediaTotalTooLargeError(limitBytes);
+    }
+  };
+  return {
+    ensureFits,
+    take: (bytes) => {
+      ensureFits(bytes);
+      used += bytes;
+    },
+  };
 }
 
 export function isMediaTooLarge(error: unknown): boolean {
@@ -171,23 +196,24 @@ export function sniffAudioFormat(bytes: Uint8Array): AudioFormat | null {
   return AUDIO_MAGIC.find((entry) => entry.matches(bytes))?.format ?? null;
 }
 
-function parseDataUri(url: string): ResolvedImage | null {
+function parseDataUri(url: string, budget: MediaBudget): ResolvedImage | null {
   // data:[<mediatype>][;base64],<data>
   const [, mimeType, data] = url.match(/^data:([^;,]+)(?:;base64)?,(.+)$/s) ?? [];
   if (!mimeType || !data) return null;
-  return { mimeType, bytes: decodeBase64Media("Image", data) };
+  return { mimeType, bytes: decodeBase64Media("Image", data, budget) };
 }
 
-function decodeBase64Media(kind: "Image" | "Audio", data: string): Uint8Array<ArrayBuffer> {
+function decodeBase64Media(kind: "Image" | "Audio", data: string, budget: MediaBudget): Uint8Array<ArrayBuffer> {
   const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
   const decodedSize = Math.floor((data.length * 3) / 4) - padding;
   if (decodedSize > MAX_MEDIA_BYTES) {
     throw mediaTooLargeError(kind, decodedSize);
   }
+  budget.take(decodedSize);
   return new Uint8Array(Buffer.from(data, "base64"));
 }
 
-async function readImageBody(res: Response): Promise<Uint8Array<ArrayBuffer>> {
+async function readImageBody(res: Response, budget: MediaBudget): Promise<Uint8Array<ArrayBuffer>> {
   if (!res.body) {
     return new Uint8Array();
   }
@@ -198,13 +224,14 @@ async function readImageBody(res: Response): Promise<Uint8Array<ArrayBuffer>> {
     if (size > MAX_MEDIA_BYTES) {
       throw mediaTooLargeError("Image", size);
     }
+    budget.take(chunk.byteLength);
     chunks.push(chunk);
   }
   return new Uint8Array(Buffer.concat(chunks, size));
 }
 
 /** Fetch an external URL and return its bytes and mime type. */
-async function fetchExternalImage(url: string): Promise<ResolvedImage | null> {
+async function fetchExternalImage(url: string, budget: MediaBudget): Promise<ResolvedImage | null> {
   try {
     const res = await safeFetch(url, { timeoutMs: FETCH_TIMEOUT_MS });
     if (!res.ok) return null;
@@ -216,8 +243,11 @@ async function fetchExternalImage(url: string): Promise<ResolvedImage | null> {
     if (Number.isFinite(declaredSize) && declaredSize > MAX_MEDIA_BYTES) {
       throw mediaTooLargeError("Image", declaredSize);
     }
+    if (Number.isFinite(declaredSize)) {
+      budget.ensureFits(declaredSize);
+    }
 
-    return { mimeType, bytes: await readImageBody(res) };
+    return { mimeType, bytes: await readImageBody(res, budget) };
   } catch (err) {
     if (isMediaTooLarge(err)) {
       throw err;
@@ -231,12 +261,13 @@ async function processImage(
   orgId: string,
   mediaStore: MediaStore | null,
   store: boolean,
+  budget: MediaBudget,
 ): Promise<{ dataUri: string; dbUrl: string | null }> {
   const isDataUri = imageUrl.startsWith("data:");
-  const resolved = isDataUri ? parseDataUri(imageUrl) : await fetchExternalImage(imageUrl);
+  const resolved = isDataUri ? parseDataUri(imageUrl, budget) : await fetchExternalImage(imageUrl, budget);
 
   if (!resolved) {
-    log.warn({ imageUrl: imageUrl.slice(0, 100) }, "Failed to resolve image");
+    log.warn({ imageUrl: isDataUri ? "data URI" : urlWithoutSecrets(imageUrl) }, "Failed to resolve image");
     throw mediaPartInvalidError(isDataUri ? "image_url is not a valid data URI" : "image_url could not be fetched");
   }
 
@@ -265,13 +296,14 @@ async function processAudio(
   orgId: string,
   mediaStore: MediaStore | null,
   store: boolean,
+  budget: MediaBudget,
 ): Promise<string | null> {
   if (!isAudioFormat(declaredFormat)) {
     throw mediaPartInvalidError(
       `Audio format ${declaredFormat || "unknown"} is not supported. Supported: ${Object.keys(STORABLE_AUDIO_TYPES).join(", ")}`,
     );
   }
-  const bytes = decodeBase64Media("Audio", data);
+  const bytes = decodeBase64Media("Audio", data, budget);
   if (sniffAudioFormat(bytes) !== declaredFormat) {
     throw mediaPartInvalidError(`Audio data is not valid ${declaredFormat}`);
   }
@@ -353,13 +385,14 @@ async function processPart(
   orgId: string,
   mediaStore: MediaStore | null,
   store: boolean,
+  budget: MediaBudget,
 ): Promise<ProcessedPart> {
   if (part.type === "image_url") {
     const url = part.image_url?.url;
     if (typeof url !== "string") {
       throw mediaPartInvalidError("image_url requires a url string");
     }
-    const { dataUri, dbUrl } = await processImage(url, orgId, mediaStore, store);
+    const { dataUri, dbUrl } = await processImage(url, orgId, mediaStore, store, budget);
     return {
       llmPart: { type: "image_url", image_url: { url: dataUri } },
       dbPart: dbUrl !== null ? { type: "image_url", image_url: { url: dbUrl } } : null,
@@ -370,13 +403,21 @@ async function processPart(
     if (typeof data !== "string" || typeof format !== "string") {
       throw mediaPartInvalidError("input_audio requires a base64 data string and a format");
     }
-    const dbRef = await processAudio(data, format, orgId, mediaStore, store);
+    const dbRef = await processAudio(data, format, orgId, mediaStore, store, budget);
     return {
       llmPart: part,
       dbPart: dbRef !== null ? { type: "input_audio", input_audio: { data: dbRef, format } } : null,
     };
   }
   return { llmPart: part, dbPart: part };
+}
+
+function contentParts(messages: ApiCallInputMessage[]): ApiCallInputMessageContent[] {
+  return messages.flatMap((message) => (Array.isArray(message.content) ? message.content : []));
+}
+
+export function hasImageParts(messages: ApiCallInputMessage[]): boolean {
+  return contentParts(messages).some((part) => part.type === "image_url");
 }
 
 /**
@@ -397,6 +438,12 @@ export async function processMessageMedia(
     return { messagesForLLM: messages, messagesForDB: messages };
   }
 
+  const mediaParts = contentParts(messages).filter((part) => part.type === "image_url" || part.type === "input_audio").length;
+  if (mediaParts > config.maxMediaParts()) {
+    throw mediaPartInvalidError(`The request carries ${mediaParts} images and audio clips, over the limit of ${config.maxMediaParts()}`);
+  }
+  const budget = createMediaBudget(config.maxMediaTotalMb() * 1024 * 1024);
+
   const messagesForLLM: ApiCallInputMessage[] = [];
   const messagesForDB: ApiCallInputMessage[] = [];
 
@@ -410,7 +457,7 @@ export async function processMessageMedia(
     const processedParts = await mapConcurrent(
       message.content,
       MAX_MEDIA_CONCURRENCY,
-      (part) => processPart(part, orgId, mediaStore, store),
+      (part) => processPart(part, orgId, mediaStore, store, budget),
     );
 
     const llmParts: ApiCallInputMessageContent[] = processedParts.map((p) => p.llmPart);

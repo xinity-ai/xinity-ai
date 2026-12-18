@@ -2,7 +2,9 @@ import { describe, test, expect, mock, jest, beforeEach } from "bun:test";
 import { drizzle, mediaObjectT } from "common-db";
 
 const _noop = () => {};
-const _mockChild = (): Record<string, unknown> => ({ trace: _noop, debug: _noop, info: _noop, warn: _noop, error: _noop, fatal: _noop, child: _mockChild });
+const loggedWarnings: unknown[] = [];
+const _warn = (fields: unknown) => { loggedWarnings.push(fields); };
+const _mockChild = (): Record<string, unknown> => ({ trace: _noop, debug: _noop, info: _noop, warn: _warn, error: _noop, fatal: _noop, child: _mockChild });
 mock.module("./logger", () => ({ rootLogger: { child: _mockChild } }));
 
 const db = drizzle.mock();
@@ -31,6 +33,7 @@ mock.module("./llm-forward/tools/url-safety", () => ({
 // ─── Imports (after mocks) ────────────────────────────────────────────────────
 
 const { processMessageMedia, resolveMediaRef, restoreMessageMedia, sniffAudioFormat, sniffImageType } = await import("./media-store");
+const { config } = await import("./config");
 import type { StorableImageType } from "common-env/media-types";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -181,6 +184,17 @@ describe("processMessageMedia, S3 enabled", () => {
     expect(capturedQueries).toHaveLength(0);
   });
 
+  test("logs a failed image URL without its query, where presigned URLs carry their signature", async () => {
+    loggedWarnings.length = 0;
+    const messages = [
+      { role: "user", content: [{ type: "image_url", image_url: { url: "http://127.0.0.1:9999/image.png?X-Amz-Signature=secret" } }] },
+    ] as any;
+
+    await expect(processMessageMedia(messages, "org-1", store, true)).rejects.toThrow("image_url could not be fetched");
+    expect(loggedWarnings).toContainEqual({ imageUrl: "http://127.0.0.1:9999/image.png" });
+    expect(JSON.stringify(loggedWarnings)).not.toContain("secret");
+  });
+
   test("refuses a data URI it cannot decode", async () => {
     const messages = [
       { role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64" } }] },
@@ -299,6 +313,82 @@ describe("processMessageMedia, S3 disabled (mediaStore = null)", () => {
 });
 
 // ─── reading stored media back ────────────────────────────────────────────────
+
+describe("processMessageMedia, request limits", () => {
+  async function withTotalLimitMb(limitMb: number, run: () => Promise<void>) {
+    const original = config.maxMediaTotalMb;
+    config.maxMediaTotalMb = () => limitMb;
+    try {
+      await run();
+    } finally {
+      config.maxMediaTotalMb = original;
+    }
+  }
+
+  function imageMessages(urls: string[]) {
+    return [{ role: "user", content: urls.map((url) => ({ type: "image_url", image_url: { url } })) }] as any;
+  }
+
+  test("refuses more media parts than the limit before fetching any of them", async () => {
+    let fetches = 0;
+    safeFetchOverride = async () => {
+      fetches++;
+      return new Response(Buffer.from(TINY_PNG_BASE64, "base64"));
+    };
+    const urls = Array.from({ length: 501 }, (_, i) => `https://example.com/${i}.png`);
+
+    try {
+      await expect(processMessageMedia(imageMessages(urls), "org-1", null, false))
+        .rejects.toThrow("The request carries 501 images and audio clips, over the limit of 500");
+    } finally {
+      safeFetchOverride = null;
+    }
+    expect(fetches).toBe(0);
+  });
+
+  test("refuses an image whose declared size would pass the total, without reading it", async () => {
+    let chunksServed = 0;
+    safeFetchOverride = async () => new Response(
+      new ReadableStream({
+        pull(controller) {
+          chunksServed++;
+          controller.enqueue(new Uint8Array(1024 * 1024));
+        },
+      }),
+      { headers: { "content-length": String(2 * 1024 * 1024) } },
+    );
+
+    await withTotalLimitMb(1, async () => {
+      try {
+        await expect(processMessageMedia(imageMessages(["https://example.com/big.png"]), "org-1", null, false))
+          .rejects.toThrow("The images and audio in this request exceed the 1MB total limit");
+      } finally {
+        safeFetchOverride = null;
+      }
+    });
+    expect(chunksServed).toBeLessThanOrEqual(1);
+  });
+
+  test("counts every image of the request against one total", async () => {
+    const pngOf600Kb = new Uint8Array(600 * 1024);
+    pngOf600Kb.set(Buffer.from(TINY_PNG_BASE64, "base64"));
+    safeFetchOverride = async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(pngOf600Kb);
+        controller.close();
+      },
+    }));
+
+    await withTotalLimitMb(1, async () => {
+      try {
+        await expect(processMessageMedia(imageMessages(["https://example.com/a.png", "https://example.com/b.png"]), "org-1", null, false))
+          .rejects.toThrow("The images and audio in this request exceed the 1MB total limit");
+      } finally {
+        safeFetchOverride = null;
+      }
+    });
+  });
+});
 
 describe("restoring logged images", () => {
   const DIGEST = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
