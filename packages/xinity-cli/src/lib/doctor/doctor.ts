@@ -1,4 +1,4 @@
-import { GATEWAY_DEFAULT_PORT, type Component, ENV_DIR, SECRETS_DIR, INFOSERVER_DEFAULT_PORT, DASHBOARD_DEFAULT_PORT, DEFAULT_OLLAMA_URL } from "../core/component-meta.ts";
+import { GATEWAY_DEFAULT_PORT, type Component, ENV_DIR, SECRETS_DIR, INFOSERVER_DEFAULT_PORT, DASHBOARD_DEFAULT_PORT, DEFAULT_OLLAMA_URL, configuredVllmBackend, type VllmBackend } from "../core/component-meta.ts";
 import { green, yellow, red, dim } from "picocolors";
 import { readManifest, type ComponentEntry } from "../up/manifest.ts";
 import { commandExistsOn, readSecrets, type Host } from "../core/host.ts";
@@ -428,6 +428,44 @@ async function checkInfoserverConnectivity(
   return checks;
 }
 
+async function checkVllmBinary(values: Record<string, string>, host: Host): Promise<CheckResult[]> {
+  if (!values.VLLM_PATH) {
+    return [];
+  }
+  return await host.fileExists(values.VLLM_PATH)
+    ? [{ label: "vLLM binary", status: "pass", message: values.VLLM_PATH }]
+    : [{ label: "vLLM binary", status: "warn", message: `Not found at ${values.VLLM_PATH}` }];
+}
+
+async function checkVllmDocker(_values: Record<string, string>, host: Host): Promise<CheckResult[]> {
+  if (!await commandExistsOn(host, "docker")) {
+    return [{ label: "Docker", status: "warn", message: "Not found, required for vLLM Docker backend" }];
+  }
+  const checks: CheckResult[] = [{ label: "Docker", status: "pass", message: "Found" }];
+
+  // GPU container runtime (only check for the vendor actually present)
+  if (await commandExistsOn(host, "nvidia-smi")) {
+    const rtResult = await host.run(["nvidia-container-runtime", "--version"]);
+    if (rtResult.ok) {
+      const ver = rtResult.output.split("\n")[0]?.trim() ?? "";
+      checks.push({ label: "NVIDIA container runtime", status: "pass", message: ver || "Available" });
+    } else {
+      checks.push({
+        label: "NVIDIA container runtime",
+        status: "warn",
+        message: "nvidia-container-runtime not found",
+        detail: "Install nvidia-container-toolkit: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html",
+      });
+    }
+  }
+  return checks;
+}
+
+const VLLM_BACKEND_CHECKS: Record<VllmBackend, (values: Record<string, string>, host: Host) => Promise<CheckResult[]>> = {
+  systemd: checkVllmBinary,
+  docker: checkVllmDocker,
+};
+
 async function checkDaemonDrivers(
   values: Record<string, string>,
   host: Host,
@@ -458,59 +496,13 @@ async function checkDaemonDrivers(
     );
   }
 
-  // vLLM (systemd backend)
-  if (values.VLLM_PATH) {
-    if (await host.fileExists(values.VLLM_PATH)) {
-      checks.push({
-        label: "vLLM binary",
-        status: "pass",
-        message: values.VLLM_PATH,
-      });
-    } else {
-      checks.push({
-        label: "vLLM binary",
-        status: "warn",
-        message: `Not found at ${values.VLLM_PATH}`,
-      });
-    }
-  }
-
-  // vLLM (docker backend)
-  if (values.VLLM_DOCKER_IMAGE) {
-    if (await commandExistsOn(host, "docker")) {
-      checks.push({
-        label: "Docker",
-        status: "pass",
-        message: "Found",
-      });
-
-      // GPU container runtime (only check for the vendor actually present)
-      const hasNvidiaSmi = await commandExistsOn(host, "nvidia-smi");
-      if (hasNvidiaSmi) {
-        const rtResult = await host.run(["nvidia-container-runtime", "--version"]);
-        if (rtResult.ok) {
-          const ver = rtResult.output.split("\n")[0]?.trim() ?? "";
-          checks.push({ label: "NVIDIA container runtime", status: "pass", message: ver || "Available" });
-        } else {
-          checks.push({
-            label: "NVIDIA container runtime",
-            status: "warn",
-            message: "nvidia-container-runtime not found",
-            detail: "Install nvidia-container-toolkit: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html",
-          });
-        }
-      }
-    } else {
-      checks.push({
-        label: "Docker",
-        status: "warn",
-        message: "Not found, required for vLLM Docker backend",
-      });
-    }
+  const vllmBackend = configuredVllmBackend(values);
+  if (vllmBackend) {
+    checks.push(...await VLLM_BACKEND_CHECKS[vllmBackend](values, host));
   }
 
   // GPU detection (check if any driver that may need a GPU is present)
-  if (values.VLLM_PATH || values.VLLM_DOCKER_IMAGE || ollamaInstalled) {
+  if (vllmBackend || ollamaInstalled) {
     const hasNvidiaSmi = await commandExistsOn(host, "nvidia-smi");
     const hasRocmSmi = await commandExistsOn(host, "rocm-smi");
 
