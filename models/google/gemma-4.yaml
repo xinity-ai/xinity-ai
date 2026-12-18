@@ -123,7 +123,7 @@ models:
       # full-attention layers 2 (num_global_key_value_heads), so no one figure is true.
       attentionHeads: 16
       stateBytesPerSequence: 209715200
-      minKvCacheGb: 3.93  # 1.00x at 131072
+      minKvCacheGb: 3.94  # bracketed on 0.35.0: 3.93 aborts, 3.94 starts at 1.00x at 131072
       maxContextLength: 131072
       weightGb: 17.05  # measured resident, 15.88 GiB
       layers: 30
