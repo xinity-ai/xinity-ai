@@ -28,6 +28,7 @@ models:
     registeredAt: 2026-11-02
     engine: vllm
     engineSpecifier: mistralai/Voxtral-Mini-4B-Realtime-2602
+    revision: 2769294da9567371363522aac9bbcfdd19447add
     sizing:
       # Decoder: 26 layers, 8 kv heads, head_dim 128 -> 2 * 26 * 8 * 128 * 2, over its
       # 8192-token sliding window, so a stream stops growing after about 11 minutes.

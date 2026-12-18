@@ -40,14 +40,15 @@ models:
     registeredAt: 2026-08-21
     engine: vllm
     engineSpecifier: ornith-ai/Ornith-1.5-9B
+    revision: 489cb97981b8654bcfcf30ce1f94ed1b62e07b53
     sizing: &ornith15-9b-kv
       # The 1.0 9B geometry unchanged, and the same authored floor.
-      # Bracketed: 8.71 aborts, 8.72 starts at 1.00x.
+      # Bracketed on 0.35.0: 8.79 aborts, 8.80 starts at 1.00x.
       kvBytesPerToken: 32768
       attentionHeads: 16
       kvHeads: 4
       stateBytesPerSequence: 51904512
-      minKvCacheGb: 8.72
+      minKvCacheGb: 8.80
       maxContextLength: 262144
       weightGb: 18.04  # measured resident, 16.80 GiB
       layers: 32
@@ -117,15 +118,16 @@ models:
     registeredAt: 2026-08-21
     engine: vllm
     engineSpecifier: ornith-ai/Ornith-1.5-35B-A3B
+    revision: 10fbf86fed7ecee4a061f8b499a618f46001cac1
     sizing: &ornith15-35b-kv
       # 40 layers, 10 full attention and 30 linear, 2 kv heads at head_dim 256; same
       # linear state per layer as the 9B. minKvCacheGb is authored, not derived.
-      # Bracketed: 5.53 aborts, 5.54 starts at 1.00x.
+      # Bracketed on 0.35.0: 5.59 aborts, 5.60 starts at 1.00x.
       kvBytesPerToken: 20480
       attentionHeads: 16
       kvHeads: 2
       stateBytesPerSequence: 64880640
-      minKvCacheGb: 5.54
+      minKvCacheGb: 5.60
       maxContextLength: 262144
       weightGb: 69.48  # measured resident, 64.69 GiB
       layers: 40
@@ -199,8 +201,8 @@ models:
       weightGb: 71.16  # measured resident with the MTP head, 66.26 GiB
       attentionLayers: 11
       # The MTP head is an extra decoder layer with its own KV, so only the floor
-      # moves. Bracketed: 6.16 aborts, 6.17 starts at 1.00x.
-      minKvCacheGb: 6.17
+      # moves. Bracketed on 0.35.0: 6.22 aborts, 6.23 starts at 1.00x.
+      minKvCacheGb: 6.23
       # A step emits about 1.41 tokens here, so the per-token read is the plain entry's
       # 5.89 amortized over them. Derived from the measured 43.4 tok/s, not from bytes.
       activeWeightGb: 4.18
@@ -230,6 +232,7 @@ models:
       decode and your GPUs are NVIDIA.
     url: https://huggingface.co/ornith-ai/Ornith-1.5-35B-A3B-FP8
     engineSpecifier: ornith-ai/Ornith-1.5-35B-A3B-FP8
+    revision: b93dbd8128d3d2e6655b8570c992de97fc8ece6e
     variantOf: ornith-1.5-35b-a3b-vllm
     sizing: &ornith15-35b-fp8-kv
       <<: *ornith15-35b-kv
@@ -277,6 +280,7 @@ models:
       21 GB rather than the ~17 GB the label suggests.
     url: https://huggingface.co/ornith-ai/Ornith-1.5-35B-A3B-NVFP4
     engineSpecifier: ornith-ai/Ornith-1.5-35B-A3B-NVFP4
+    revision: 94e431d9cc47fa1986a7a1a4e9a80f7f118b03aa
     variantOf: ornith-1.5-35b-a3b-vllm
     platforms: [nvidia]
     engineVersions:
@@ -288,10 +292,10 @@ models:
       <<: *ornith15-35b-kv
       # The checkpoint carries a kv_cache_scheme and vLLM honours it, so the cache runs
       # fp8_e4m3 and a token costs half the bf16 build's 20480 bytes.
-      # Bracketed: 2.85 aborts, 2.86 starts at 1.00x.
+      # Bracketed on 0.35.0: 2.91 aborts, 2.92 starts at 1.01x.
       kvBytesPerToken: 10240
       stateBytesPerSequence: 64389120
-      minKvCacheGb: 2.86
+      minKvCacheGb: 2.92
       weightGb: 20.99  # measured resident, 19.55 GiB
       nonLayerWeightGb: 1.31
       # Single-stream decode measured 79.7 tok/s, which this figure predicts to within 2%.
@@ -339,6 +343,7 @@ models:
     registeredAt: 2026-10-22
     engine: vllm
     engineSpecifier: ornith-ai/Ornith-1.5-122B-NVFP4
+    revision: f049036f794622db10bb69855bf9819207334626
     platforms: [nvidia]
     sizing: &ornith15-122b-nvfp4-kv
       # 48 layers, 12 full attention and 36 linear, 2 kv heads at head_dim 256. The

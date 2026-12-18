@@ -44,6 +44,7 @@ models:
     url: https://huggingface.co/Qwen/Qwen-Image-2.1
     createdAt: 2026-09-14
     engineSpecifier: Qwen/Qwen-Image-2.1
+    revision: d26bb61231c349cf6b7896fa83353113880e1ba3
     defaultInferenceSteps: 40
 
   qwen-image-2.1-turbo-vllm:
@@ -62,6 +63,7 @@ models:
     url: https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo
     createdAt: 2026-10-09
     engineSpecifier: Qwen/Qwen-Image-2.1-Turbo
+    revision: fc13ba1986fcb905854dc8de2f52eee395f49b5b
     defaultInferenceSteps: 8
     requestParams:
       seed: number

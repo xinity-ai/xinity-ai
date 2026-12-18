@@ -1,7 +1,23 @@
 # yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
 
+x-shared:
+  identity: &sqlforge-identity
+    license: &sqlforge-license
+      name: Qwen Research License Agreement
+      url: https://huggingface.co/Qwen/Qwen2.5-Coder-3B-Instruct/blob/main/LICENSE
+      use: non-commercial
+      summary: >
+        Built on a Qwen model under Qwen's research license. Research and evaluation only.
+        Any commercial use needs a separate license from Alibaba, and copies passed on must
+        carry Qwen's attribution notice.
+    createdAt: 2026-11-23
+    registeredAt: 2026-12-12
+    type: chat
+    family: SQLForge
+
 models:
   sqlforge-3b-vllm: &sqlforge
+    <<: *sqlforge-identity
     name: SQLForge 3B
     description: |
       Turns a question about a SQLite database into a single SQLite `SELECT` query. Send
@@ -23,18 +39,9 @@ models:
       `DROP TABLE` when a question was crafted to trick it. A read-only connection is the
       safe choice. The FP8 entry gives the same results at twice the speed.
     url: https://huggingface.co/ay2r/sqlforge-3b
-    license: &sqlforge-license
-      name: Qwen Research License Agreement
-      url: https://huggingface.co/Qwen/Qwen2.5-Coder-3B-Instruct/blob/main/LICENSE
-      use: non-commercial
-      summary: >
-        Built on a Qwen model under Qwen's research license. Research and evaluation only.
-        Any commercial use needs a separate license from Alibaba, and copies passed on must
-        carry Qwen's attribution notice.
-    createdAt: 2026-11-23
-    registeredAt: 2026-12-12
     engine: vllm
     engineSpecifier: ay2r/sqlforge-3b
+    revision: c50d928df42c19d3d3d991503645177e2f3ab7ea
     sizing: &sqlforge-sizing
       # 36 layers, 2 kv heads, head_dim 128 -> 2 * 36 * 2 * 128 * 2
       # Bracketed on nightly 0.35.0rc1.dev208: 1.21 aborts, 1.22 starts at 1.01x, for both entries.
@@ -47,8 +54,6 @@ models:
       layers: 36
       attentionLayers: 36
       weightBits: 16
-    type: chat
-    family: SQLForge
     engineVersions:
       min: "0.21.0"   # verified on 0.21.0 and nightly 0.35.0rc1.dev208, for both entries
 
@@ -69,7 +74,7 @@ models:
     engineArgs: [--quantization, fp8_per_tensor]
 
   sqlforge-3b-q8-ollama: &sqlforge-ollama
-    <<: *sqlforge
+    <<: *sqlforge-identity
     name: SQLForge 3B (Ollama)
     description: |
       SQLForge 3B in the author's own build for Ollama. It got 10 of 12 test questions

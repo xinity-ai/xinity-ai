@@ -25,6 +25,7 @@ models:
     registeredAt: 2026-09-25
     engine: vllm
     engineSpecifier: InternScience/Agents-A1
+    revision: e4a30b76e439b5093ac4c14efa6017718781d48f
     sizing: &a1-35b-kv
       # 40 layers, 10 full attention and 30 linear, 2 kv heads at head_dim 256. The linear
       # layers hold a fixed state per request instead of growing with context, and they force
@@ -77,6 +78,7 @@ models:
     url: https://huggingface.co/InternScience/Agents-A1-FP8
     variantOf: agents-a1-35b-a3b-vllm
     engineSpecifier: InternScience/Agents-A1-FP8
+    revision: 4d7d59380f327b76e73bc71f40e0c589ad0ca1d5
     sizing:
       <<: *a1-35b-kv
       weightGb: 37.89  # measured resident, 35.28 GiB
@@ -105,6 +107,7 @@ models:
     url: https://huggingface.co/cyankiwi/Agents-A1-AWQ-INT4
     variantOf: agents-a1-35b-a3b-vllm
     engineSpecifier: cyankiwi/Agents-A1-AWQ-INT4
+    revision: 49b827f906769cec2f5fa0aaf6544c8aa8fc9feb
     engineVersions:
       # The checkpoint is asymmetric (zero points), which 0.19.2, 0.20.2 and 0.21.1 route
       # to a Marlin MoE method that refuses it: `AssertionError: Only symmetric quantization
@@ -145,6 +148,7 @@ models:
     registeredAt: 2026-09-25
     engine: vllm
     engineSpecifier: InternScience/Agents-A1-4B
+    revision: 945c40a4aa6f534d434a353207b8d42ecf7a5293
     sizing:
       kvBytesPerToken: 32768
       attentionHeads: 16

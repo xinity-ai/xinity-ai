@@ -20,6 +20,7 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: mistralai/Mistral-Small-4-119B-2603-NVFP4
+    revision: 084d6258f872f17ebb2e0cd77bed0f1d5c1c1a73
     sizing:
       # Multi-head latent attention: a token costs the compressed latent plus the rope
       # part, not a full per-head cache, so (256 kv_lora_rank + 64 qk_rope_head_dim)

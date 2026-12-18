@@ -1,0 +1,194 @@
+# yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
+
+x-shared:
+  # 22 decoder layers run twice (num_loops 2), and each pass keeps its own cache, so 44
+  # layers' worth of KV: 2 x 44 x 8 x 128 x 2 bytes. vLLM asks for 88.0 GiB at 524288.
+  kv: &nanbeige43-3b-kv
+    kvBytesPerToken: 180224
+    attentionHeads: 48
+    kvHeads: 8
+    layers: 22
+    attentionLayers: 44
+  shape: &nanbeige43-3b-shape
+    <<: *nanbeige43-3b-kv
+    maxContextLength: 131072
+    nonLayerWeightGb: 2.04
+    # Bracketed on 0.35.0: 23.63 aborts one block short, 23.64 starts at 1.00x.
+    minKvCacheGb: 23.64
+  parsers: &nanbeige43-parsers
+    - --tool-call-parser
+    - qwen3_coder
+    - --reasoning-parser
+    - qwen3
+  args: &nanbeige43-args
+    - *nanbeige43-parsers
+    - --max-model-len
+    - "131072"
+  params: &nanbeige43-params
+    top_k: number
+    chat_template_kwargs.enable_thinking: boolean
+    chat_template_kwargs.preserve_thinking: boolean
+
+models:
+  nanbeige4.3-3b-vllm: &nanbeige43-3b
+    name: Nanbeige4.3 3B
+    description: |
+      A small model built for agents: coding, tool use, office tasks and research over
+      long conversations. Nanbeige report it ahead of every other open model its size at
+      these tasks. On our checks it answered correctly and made clean tool calls.
+
+      It is stronger than its size suggests, but also slower and needs more memory for
+      long input than its size suggests: this full-size version writes about 13 tokens
+      per second for one user on a GB10. It reads up to 128K tokens. "Nanbeige4.3 3B
+      (512K context)" reads four times as much and needs most of a 128 GB node.
+
+      It thinks before it answers, and the thinking comes back separately. Set
+      `chat_template_kwargs: {"enable_thinking": false}` for quick, direct answers,
+      which Nanbeige say still beat other small models. By default it keeps its earlier
+      thinking in the conversation, which suits agents that use tools over many steps;
+      for plain chat, `chat_template_kwargs: {"preserve_thinking": false}` drops it and
+      leaves more room. Nanbeige recommend temperature 0.6 for chat and 1.0 for agents.
+
+      The FP8 entry is about twice as fast with the same answers and is the better
+      default.
+    url: https://huggingface.co/Nanbeige/Nanbeige4.3-3B
+    license: apache-2.0
+    createdAt: 2026-12-08
+    registeredAt: 2026-12-16
+    engine: vllm
+    engineSpecifier: Nanbeige/Nanbeige4.3-3B
+    revision: "2840e39d4ab71e0b7fc34c9ee2b3acfcae134a12"
+    sizing:
+      <<: *nanbeige43-3b-shape
+      largestFileGb: 5
+      weightGb: 8.43  # measured resident, 7.85 GiB
+      weightBits: 16
+    type: chat
+    family: Nanbeige4.3
+    tags: [tools, custom_code]
+    downloadFilter: ["!*.py"]
+    requestParams: *nanbeige43-params
+    engineArgs: *nanbeige43-args
+    engineVersions:
+      # Served through vLLM's Transformers backend with the repo's own code. Verified on
+      # 0.21.0, 0.34.0 and 0.35.0; 0.21.0 is the oldest image tested.
+      min: "0.21.0"
+
+  nanbeige4.3-3b-fp8-vllm:
+    <<: *nanbeige43-3b
+    name: Nanbeige4.3 3B FP8
+    description: |
+      A compressed version of Nanbeige4.3 3B from Nanbeige, and the one to pick by
+      default. It is about twice as fast as the full-size version, around 26 tokens per
+      second for one user on a GB10, and answered our checks just as well.
+
+      Everything else works as on "Nanbeige4.3 3B".
+    url: https://huggingface.co/Nanbeige/Nanbeige4.3-3B-FP8
+    engineSpecifier: Nanbeige/Nanbeige4.3-3B-FP8
+    revision: "e50f616464e7c45b0062ecc9810ed7fa111c8b19"
+    variantOf: nanbeige4.3-3b-vllm
+    sizing:
+      <<: *nanbeige43-3b-shape
+      largestFileGb: 5.19
+      weightGb: 5.26  # measured resident, 4.9 GiB
+      weightBits: 8
+
+  nanbeige4.3-3b-int4-vllm:
+    <<: *nanbeige43-3b
+    name: Nanbeige4.3 3B INT4
+    description: |
+      The most compressed version of Nanbeige4.3 3B from Nanbeige, and the fastest:
+      around 40 tokens per second for one user on a GB10, against 26 for FP8. It saves
+      little memory over FP8.
+
+      On a letter-counting question asked sixteen times it was right 5 times, where the
+      FP8 and full-size versions were right 12 times. Pick FP8 unless speed matters most.
+
+      Everything else works as on "Nanbeige4.3 3B".
+    url: https://huggingface.co/Nanbeige/Nanbeige4.3-3B-INT4
+    engineSpecifier: Nanbeige/Nanbeige4.3-3B-INT4
+    revision: "d2c7a54be718722cdf961401321c10e4df7423c7"
+    variantOf: nanbeige4.3-3b-vllm
+    sizing:
+      <<: *nanbeige43-3b-shape
+      largestFileGb: 4
+      weightGb: 4.04  # measured resident, 3.76 GiB
+      weightBits: 4
+
+  nanbeige4.3-3b-512k-vllm:
+    <<: *nanbeige43-3b
+    name: Nanbeige4.3 3B (512K context)
+    description: |
+      Nanbeige4.3 3B able to read up to 512K tokens, for agent sessions and documents too
+      long for the other entries. On our check it found a code hidden in a 190,000-token
+      document, which took about five minutes to read on a GB10.
+
+      It needs most of a 128 GB node by itself. Pick "Nanbeige4.3 3B FP8" unless you need
+      more than 128K tokens.
+
+      Everything else works as on "Nanbeige4.3 3B".
+    variantOf: nanbeige4.3-3b-vllm
+    sizing:
+      <<: *nanbeige43-3b-kv
+      maxContextLength: 524288
+      nonLayerWeightGb: 2.04
+      # Bracketed on 0.35.0: 94.50 aborts one block short, 94.51 starts at 1.00x.
+      minKvCacheGb: 94.51
+      largestFileGb: 5
+      weightGb: 8.43  # measured resident, 7.85 GiB
+      weightBits: 16
+    engineArgs: *nanbeige43-parsers
+    engineVersions:
+      min: "0.35.0"   # the 512K window was only run on 0.35.0
+
+  nanbeige4.3-3b-q8-ollama: &nanbeige43-3b-ollama
+    name: Nanbeige4.3 3B (Ollama)
+    description: |
+      Nanbeige4.3 3B for Ollama, in Nanbeige's own build. It answered our checks
+      correctly and made clean tool calls, at about 30 tokens per second for one user on
+      a GB10.
+
+      Ollama lets it read up to 262K tokens, which costs about 52 GB in total. Pick the
+      vLLM FP8 entry when memory is tight: it reads up to 128K and needs about 29 GB.
+
+      It thinks before it answers; `reasoning_effort: "none"` makes it answer straight
+      away. The Q4 entry is faster.
+    url: https://huggingface.co/Nanbeige/Nanbeige4.3-3B-GGUF
+    license: apache-2.0
+    createdAt: 2026-12-08
+    registeredAt: 2026-12-16
+    engine: ollama
+    engineSpecifier: hf.co/Nanbeige/Nanbeige4.3-3B-GGUF:Q8_0
+    variantOf: nanbeige4.3-3b-vllm
+    # Ollama opens 262144 of the 524288 the GGUF declares: 52 GB in total on 0.40.21.
+    sizing:
+      <<: *nanbeige43-3b-kv
+      maxContextLength: 262144
+      weightGb: 4.43
+      largestFileGb: 4.43
+      weightBits: 8
+    type: chat
+    family: Nanbeige4.3
+    tags: [tools]
+    requestParams: {}
+    engineArgs: []
+    engineVersions:
+      min: "0.40.21"   # the only Ollama version tested
+
+  nanbeige4.3-3b-q4-ollama:
+    <<: *nanbeige43-3b-ollama
+    name: Nanbeige4.3 3B Q4 (Ollama)
+    description: |
+      A more compressed Ollama version of Nanbeige4.3 3B, and the fastest there: about 43
+      tokens per second for one user on a GB10. It answered our checks correctly and made
+      clean tool calls. It still needs about 51 GB in total, like the Q8 entry.
+
+      `reasoning_effort: "none"` turns the thinking off. Pick the Q8 entry for more
+      precise answers.
+    engineSpecifier: hf.co/Nanbeige/Nanbeige4.3-3B-GGUF:Q4_K_M
+    sizing:
+      <<: *nanbeige43-3b-kv
+      maxContextLength: 262144
+      weightGb: 2.79
+      largestFileGb: 2.79
+      weightBits: 4

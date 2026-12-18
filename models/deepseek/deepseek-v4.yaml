@@ -22,6 +22,7 @@ models:
     registeredAt: 2026-10-20
     engine: vllm
     engineSpecifier: deepseek-ai/DeepSeek-V4-Flash-0731
+    revision: 7872f01b1d1fe23eabc4c98b48bffcef5a386062
     sizing:
       weightGb: 158.5   # measured resident across two nodes, 2 x 73.81 GiB
       hostWeightGb: 0

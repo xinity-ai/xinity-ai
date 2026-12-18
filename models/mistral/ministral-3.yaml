@@ -21,6 +21,7 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: mistralai/Ministral-3-3B-Instruct-2512
+    revision: d07744a1b69c36ce86636d90ac03c7ca710d40d4
     sizing:
       # 26 layers, 8 kv heads, head_dim 128 -> 2 * 26 * 8 * 128 * 2
       kvBytesPerToken: 106496
@@ -58,6 +59,7 @@ models:
 
       Same vision support, same tool calling and the same 256K window.
     engineSpecifier: mistralai/Ministral-3-8B-Instruct-2512
+    revision: d2ff65a33fc5f72d77a65a2bc366feefd44ca320
     sizing:
       # 34 layers, 8 kv heads, head_dim 128 -> 2 * 34 * 8 * 128 * 2
       kvBytesPerToken: 139264
@@ -81,6 +83,7 @@ models:
       Same vision support, same tool calling and the same 256K window.
     url: https://huggingface.co/mistralai/Ministral-3-14B-Instruct-2512
     engineSpecifier: mistralai/Ministral-3-14B-Instruct-2512
+    revision: d5c22c88d8d86ab6a1eb7a0a804720a111810dee
     sizing:
       # 40 layers, 8 kv heads, head_dim 128 -> 2 * 40 * 8 * 128 * 2
       kvBytesPerToken: 163840

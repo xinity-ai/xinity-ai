@@ -1,0 +1,111 @@
+# yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
+
+x-shared:
+  # Every one of the 40 layers pairs attention (2 kv heads of 128: 2 x 40 x 2 x 128 x 2
+  # bytes per token) with a convolutional state of (2 x 1280 + 128) x 2 bytes per layer.
+  # Bracketed on nightly 0.36.0rc1.dev97: 5.37 aborts, 5.38 (the derived floor) starts
+  # at 1.00x.
+  shape: &zaya15-8b-shape
+    kvBytesPerToken: 40960
+    stateBytesPerSequence: 215040
+    attentionLayers: 40
+    stateLayers: 40
+    attentionHeads: 8
+    kvHeads: 2
+    maxContextLength: 131072
+    layers: 40
+  parsers: &zaya15-parsers
+    - --tool-call-parser
+    - zaya
+    - --reasoning-parser
+    - zaya
+
+models:
+  zaya1.5-8b-diffusion-vllm:
+    name: ZAYA1.5 8B Diffusion
+    description: |
+      Zyphra's small, fast model for coding and agent work. Zyphra report it solving 61%
+      of the tasks in SWE-bench Verified, a standard test of fixing real software bugs,
+      on par with much larger models. On our checks it answered correctly, made clean
+      tool calls and wrote about 71 tokens per second for one user on a GB10.
+
+      It thinks before it answers when it judges that useful. Set
+      `chat_template_kwargs: {"enable_thinking": false}` to turn that off, or `true` to
+      make it always think, as Zyphra did for their results. Zyphra recommend
+      temperature 0.6.
+
+      It reads up to 128K tokens and needs about 15 GB in total. The Ollama entries are
+      faster on a single GB10.
+    url: https://huggingface.co/Zyphra/ZAYA1.5-8B-Diffusion
+    license: apache-2.0
+    createdAt: 2026-12-09
+    registeredAt: 2026-12-16
+    engine: vllm
+    engineSpecifier: Zyphra/ZAYA1.5-8B-Diffusion
+    revision: "78515d407392a24f39c3791254ec3e149de85153"
+    sizing:
+      <<: *zaya15-8b-shape
+      nonLayerWeightGb: 2.42
+      activeWeightGb: 2.85
+      largestFileGb: 1.34
+      # vLLM quantizes the routed experts to FP8 while loading (its default for this
+      # model) and leaves the diffusion draft heads unloaded: 9.07 GiB resident.
+      weightGb: 9.74
+      weightBits: 16
+    type: chat
+    family: ZAYA1.5
+    tags: [tools]
+    requestParams:
+      chat_template_kwargs.enable_thinking: boolean
+    engineArgs: *zaya15-parsers
+    engineVersions:
+      # 0.35.0 registers ZayaForCausalLM but fails loading this checkpoint
+      # (KeyError: 'diffusion_markov_head.w1'). Verified on nightly 0.36.0rc1.dev97.
+      min: "0.36.0"
+
+  zaya1.5-8b-diffusion-q8-ollama: &zaya15-8b-ollama
+    name: ZAYA1.5 8B Diffusion (Ollama)
+    description: |
+      ZAYA1.5 8B for Ollama, in Zyphra's own build. It answered our checks correctly and
+      made clean tool calls at about 95 tokens per second for one user on a GB10, faster
+      than the vLLM entry, using about 15 GB in total.
+
+      `reasoning_effort: "none"` makes it answer straight away without thinking. The Q4
+      entry is faster and smaller.
+    url: https://huggingface.co/Zyphra/ZAYA1.5-8B-Diffusion-GGUF
+    license: apache-2.0
+    createdAt: 2026-12-09
+    registeredAt: 2026-12-16
+    engine: ollama
+    engineSpecifier: hf.co/Zyphra/ZAYA1.5-8B-Diffusion-GGUF:Q8_0
+    variantOf: zaya1.5-8b-diffusion-vllm
+    # Ollama opens the full 131072: 15 GB in total on 0.40.21.
+    sizing:
+      <<: *zaya15-8b-shape
+      weightGb: 9.53
+      largestFileGb: 9.53
+      weightBits: 8
+    type: chat
+    family: ZAYA1.5
+    tags: [tools]
+    requestParams: {}
+    engineArgs: []
+    engineVersions:
+      min: "0.40.21"   # the only Ollama version tested
+
+  zaya1.5-8b-diffusion-q4-ollama:
+    <<: *zaya15-8b-ollama
+    name: ZAYA1.5 8B Diffusion Q4 (Ollama)
+    description: |
+      A more compressed Ollama version of ZAYA1.5 8B, and the fastest way to run it:
+      about 115 tokens per second for one user on a GB10, using about 11 GB in total. It
+      answered our checks correctly and made clean tool calls.
+
+      `reasoning_effort: "none"` turns the thinking off. Pick the Q8 entry for more
+      precise answers.
+    engineSpecifier: hf.co/Zyphra/ZAYA1.5-8B-Diffusion-GGUF:Q4_K_M
+    sizing:
+      <<: *zaya15-8b-shape
+      weightGb: 5.61
+      largestFileGb: 5.61
+      weightBits: 4

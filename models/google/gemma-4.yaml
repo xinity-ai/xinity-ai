@@ -39,6 +39,7 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: vrfai/gemma-4-E4B-it-fp8
+    revision: c973d5a2d22331a8a4e4503dad4ad557a64e89b1
     sizing: &sizing-e4b
       # Only 7 of the 42 layers attend to the full context; the other 35 are capped at a
       # 512-token window. So kvBytesPerToken counts the 7 unbounded layers alone
@@ -84,6 +85,7 @@ models:
     url: https://huggingface.co/prithivMLmods/gemma-4-E4B-it-FP8
     createdAt: 2026-04-03
     engineSpecifier: prithivMLmods/gemma-4-E4B-it-FP8
+    revision: e991fcb6c8b3871071c0ad7f7343dc5e0e7e5639
     variantOf: gemma-4-e4b-it-fp8-vllm
     sizing:
       <<: *sizing-e4b
@@ -109,6 +111,7 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: RedHatAI/gemma-4-26B-A4B-it-NVFP4
+    revision: 3915921bd348e2f4007df67d52eda3fc942f4bc9
     platforms: [nvidia]
     sizing:
       # 30 layers, 5 of them full attention and 25 sliding at 1024, 8 kv heads at
@@ -120,7 +123,7 @@ models:
       # full-attention layers 2 (num_global_key_value_heads), so no one figure is true.
       attentionHeads: 16
       stateBytesPerSequence: 209715200
-      minKvCacheGb: 3.93  # 1.00x at 131072
+      minKvCacheGb: 3.94  # bracketed on 0.35.0: 3.93 aborts, 3.94 starts at 1.00x at 131072
       maxContextLength: 131072
       weightGb: 17.05  # measured resident, 15.88 GiB
       layers: 30

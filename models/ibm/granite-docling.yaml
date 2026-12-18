@@ -26,6 +26,7 @@ models:
     registeredAt: 2026-12-01
     engine: vllm
     engineSpecifier: ibm-granite/granite-docling-v2-2b
+    revision: 1a542535d21bf6cc423f9b0fa96e94641b65217a
     sizing:
       # 24 layers, 4 kv heads, head_dim 128 -> 2 * 24 * 4 * 128 * 2
       kvBytesPerToken: 49152
@@ -94,6 +95,7 @@ models:
       optional tasks, and `skip_special_tokens: false`.
     url: https://huggingface.co/ibm-granite/granite-docling-v2-500m
     engineSpecifier: ibm-granite/granite-docling-v2-500m
+    revision: 54ee27705cf09546fe711a6641a30fc65db52bf9
     variantOf: granite-docling-v2-2b-vllm
     sizing:
       # 28 layers, 4 kv heads, head_dim 64 -> 2 * 28 * 4 * 64 * 2

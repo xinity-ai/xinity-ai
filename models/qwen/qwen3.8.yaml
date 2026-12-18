@@ -42,13 +42,14 @@ models:
     registeredAt: 2026-08-17
     engine: vllm
     engineSpecifier: Qwen/Qwen3.8-27B
+    revision: 37561816e66b5b9153b1b64c10968c18c1e6f4a0
     # 64 layers: 16 full attention + 48 linear, 4 kv heads, head_dim 256.
     #   kvBytesPerToken       = 2 * 16 * 4 * 256 * 2   = 65536
     #   block size 784, mamba page padded to 3,211,264
     #   stateBytesPerSequence = 3,211,264 * 48         = 154,140,672
     # minKvCacheGb is authored, not derived: whole-block allocation puts the floor above
     # the 17.34 those two imply, and it moves when the engine changes how it pages
-    # recurrent state. Bracketed: 17.57 aborts, 17.58 starts at 1.00x; quantization and
+    # recurrent state. Bracketed on 0.35.0: 17.77 aborts, 17.78 starts at 1.00x; quantization and
     # disabling vision do not change it. Re-bracket after an engine upgrade rather than
     # deriving - packages/xinity-infoserver/docs/integrating-a-model.md says how.
     sizing: &sizing-27b-bf16
@@ -56,7 +57,7 @@ models:
       attentionHeads: 24
       kvHeads: 4
       stateBytesPerSequence: 154140672
-      minKvCacheGb: 17.58
+      minKvCacheGb: 17.78
       maxContextLength: 262144
       weightGb: 54.9   # measured resident, 51.1 GiB; the safetensors sum higher
       layers: 64
@@ -98,6 +99,7 @@ models:
       bf16 entry.
     url: https://huggingface.co/Qwen/Qwen3.8-27B-FP8
     engineSpecifier: Qwen/Qwen3.8-27B-FP8
+    revision: c3a462cc3d38cf351f3b26cbd763469eeb74ef81
     variantOf: qwen3.8-27b-vllm
     sizing: &sizing-27b-fp8
       <<: *sizing-27b-bf16
@@ -125,6 +127,7 @@ models:
       bf16 entry.
     url: https://huggingface.co/Inferact/Qwen3.8-27B-NVFP4
     engineSpecifier: Inferact/Qwen3.8-27B-NVFP4
+    revision: 6128240ebaf4eaa7bad2b3d1c72c37d677c5f462
     variantOf: qwen3.8-27b-vllm
     platforms: [nvidia]
     sizing:
@@ -163,6 +166,7 @@ models:
       use the plain NVFP4 entry.
     url: https://huggingface.co/Inferact/Qwen3.8-27B-NVFP4
     engineSpecifier: Inferact/Qwen3.8-27B-NVFP4
+    revision: 6128240ebaf4eaa7bad2b3d1c72c37d677c5f462
     variantOf: qwen3.8-27b-vllm
     platforms: [nvidia]
     sizing:
@@ -171,8 +175,8 @@ models:
       attentionLayers: 17
       weightBits: 4
       # The MTP head is an extra decoder layer carrying its own KV, so only the floor
-      # moves. Bracketed: 19.16 aborts, 19.17 starts at 1.00x.
-      minKvCacheGb: 19.17
+      # moves. Bracketed on 0.35.0: 19.40 aborts, 19.41 starts at 1.00x.
+      minKvCacheGb: 19.41
     # The shared list offers chat_template_kwargs.enable_thinking; this build must not,
     # so the allowlist is replaced rather than inherited. See the description. min_p is
     # dropped too: vLLM rejects it under speculative decoding with HTTP 400 ("not yet
@@ -235,6 +239,7 @@ models:
       bf16 entry.
     url: https://huggingface.co/Qwen/Qwen3.8-27B-FP8
     engineSpecifier: Qwen/Qwen3.8-27B-FP8
+    revision: c3a462cc3d38cf351f3b26cbd763469eeb74ef81
     variantOf: qwen3.8-27b-vllm
     tags: [tools]
     sizing:
@@ -300,6 +305,7 @@ models:
     name: Qwen3.8 Flash Next NVFP4
     url: https://huggingface.co/nvidia/Qwen3.8-Flash-Next-NVFP4
     engineSpecifier: nvidia/Qwen3.8-Flash-Next-NVFP4
+    revision: fc694b54fb0174e0913e6adf86691ef85a4ead47
     variantOf: qwen3.8-flash-next-fp8-vllm
     platforms: [nvidia]
     license:
@@ -450,6 +456,7 @@ models:
         claims arising from its use, and redistributing the weights requires NVIDIA's
         agreement and notices.
     engineSpecifier: nvidia/Qwen3.8-Flash-Next-FP4-Local
+    revision: b9ce18a6887e18c089fdea8509a33e63429a3300
     registeredAt: 2026-12-11
     # Bracketed on one GB10 on nightly 0.35.0rc1.dev208: 7.21 aborts, 7.22 starts at 1.01x.
     sizing: &sizing-flash-next-local

@@ -27,6 +27,7 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: BAAI/bge-m3
+    revision: 5617a9f61b028005a4858fdac845db406aefb181
     sizing: &bge-kv
       # 24 layers, 16 heads, head_dim 64 -> 2 * 24 * 16 * 64 * 2. An encoder-only pooling
       # model reserves no paged KV cache at all, so this figure exists to keep the
@@ -61,6 +62,7 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: BAAI/bge-reranker-v2-m3
+    revision: 953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e
     sizing:
       <<: *bge-kv
       weightGb: 1.14  # measured resident, 1.06 GiB

@@ -21,6 +21,7 @@ models:
     registeredAt: 2026-12-12
     engine: vllm
     engineSpecifier: microsoft/harrier-oss-v1-270m
+    revision: 31de22b673913c7d658c0f03f792d77c2dcf8ebd
     sizing:
       # 18 layers, 1 kv head, head_dim 256 -> 2 * 18 * 1 * 256 * 2
       kvBytesPerToken: 18432

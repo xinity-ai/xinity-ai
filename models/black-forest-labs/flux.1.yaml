@@ -45,6 +45,7 @@ models:
     url: https://huggingface.co/black-forest-labs/FLUX.1-dev
     createdAt: 2024-07-31
     engineSpecifier: black-forest-labs/FLUX.1-dev
+    revision: 45d95c497444bbaebe766e1528792fc9158c0c3a
     tags: [image_gen]
     defaultInferenceSteps: 50
     defaultGuidanceScale: 3.5
@@ -64,6 +65,7 @@ models:
     url: https://huggingface.co/black-forest-labs/FLUX.1-Kontext-dev
     createdAt: 2025-05-28
     engineSpecifier: black-forest-labs/FLUX.1-Kontext-dev
+    revision: 5b73edc910e96f4bf9588a4708e2b9a6d0755123
     tags: [image_edit]
     defaultInferenceSteps: 28
     defaultGuidanceScale: 2.5

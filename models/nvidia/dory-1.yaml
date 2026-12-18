@@ -26,6 +26,7 @@ models:
     registeredAt: 2026-12-01
     engine: vllm
     engineSpecifier: nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16
+    revision: ee517dd388a9b348890ae1e00dacc5eb4d0c750d
     sizing:
       <<: &dory-two-loop-shape
         attentionHeads: 16
@@ -79,6 +80,7 @@ models:
       For harder agentic work, the four-loop NVFP4 entry thinks harder per word.
     url: https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-NVFP4
     engineSpecifier: nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-NVFP4
+    revision: 17065a6849266dd478221735be7747689a0a4331
     variantOf: dory-1.0-4b-bf16-vllm
     platforms: [nvidia]
     sizing:

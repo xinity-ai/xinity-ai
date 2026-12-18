@@ -24,17 +24,18 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: ornith-ai/Ornith-1.0-9B
+    revision: 83dc1f5e24ef8527af019a6b3bf66ac0f1c2c999
     sizing: &ornith9-kv
       # 32 layers, 8 full attention and 24 linear -> a token costs
       # 2 * 8 * 4 kv heads * 256 head_dim * 2, and each linear layer holds a fixed
       # 2,162,688-byte per-sequence state instead. minKvCacheGb is authored, not
       # derived: whole-block allocation puts it above the product of the two.
-      # Bracketed: 8.71 aborts, 8.72 starts at 1.00x.
+      # Bracketed on 0.35.0: 8.79 aborts, 8.80 starts at 1.00x.
       kvBytesPerToken: 32768
       attentionHeads: 16
       kvHeads: 4
       stateBytesPerSequence: 51904512
-      minKvCacheGb: 8.72
+      minKvCacheGb: 8.80
       maxContextLength: 262144
       weightGb: 18.04  # measured resident, 16.80 GiB
       layers: 32
@@ -86,15 +87,16 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: ornith-ai/Ornith-1.0-35B
+    revision: 5df2ed3f675c7beaa490328cc70bb573b65fb660
     sizing: &ornith35-kv
       # 40 layers, 10 full attention and 30 linear, 2 kv heads at head_dim 256. Byte for
       # byte the Qwen3.5 35B A3B layout.
-      # Bracketed: 5.53 aborts, 5.54 starts at 1.00x.
+      # Bracketed on 0.35.0: 5.59 aborts, 5.60 starts at 1.00x.
       kvBytesPerToken: 20480
       attentionHeads: 16
       kvHeads: 2
       stateBytesPerSequence: 64880640
-      minKvCacheGb: 5.54
+      minKvCacheGb: 5.60
       maxContextLength: 262144
       weightGb: 69.46  # measured resident, 64.69 GiB
       layers: 40
@@ -139,6 +141,7 @@ models:
       offered here. Use the bf16 vision entry for images.
     url: https://huggingface.co/ornith-ai/Ornith-1.0-35B-FP8
     engineSpecifier: ornith-ai/Ornith-1.0-35B-FP8
+    revision: 1ab57ce0b44950e498a88756f40ad1ed4d0f30ca
     variantOf: ornith-1.0-35b-vllm
     sizing:
       <<: *ornith35-kv

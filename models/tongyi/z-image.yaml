@@ -16,6 +16,7 @@ models:
     registeredAt: 2026-11-24
     engine: vllm
     engineSpecifier: Tongyi-MAI/Z-Image-Turbo
+    revision: f332072aa78be7aecdf3ee76d5c247082da564a6
     type: image
     family: Z-Image
     tags: [image_gen]

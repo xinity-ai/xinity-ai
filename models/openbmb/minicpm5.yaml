@@ -1,0 +1,138 @@
+# yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
+
+x-shared:
+  # 28 layers, 2 kv heads of 128: 2 x 28 x 2 x 128 x 2 bytes. Plain attention, so the
+  # derived floor (15.04 GB at 524288) is exact: it started at 1.00x on 0.35.0.
+  kv: &minicpm5-15b-kv
+    kvBytesPerToken: 28672
+    attentionHeads: 32
+    kvHeads: 2
+    layers: 28
+    attentionLayers: 28
+  shape: &minicpm5-15b-shape
+    <<: *minicpm5-15b-kv
+    maxContextLength: 524288
+    nonLayerWeightGb: 1.07
+  parsers: &minicpm5-parsers
+    - --tool-call-parser
+    - minicpm5
+    - --reasoning-parser
+    - qwen3
+  params: &minicpm5-params
+    top_k: number
+    min_p: number
+    repetition_penalty: number
+    chat_template_kwargs.enable_thinking: boolean
+
+models:
+  minicpm5-15b-a2.5b-vllm: &minicpm5-15b
+    name: MiniCPM5 15B-A2.5B
+    description: |
+      OpenBMB's model for coding, tool use and working through problems step by step.
+      OpenBMB report it ahead of models twice its size. It was very consistent on our
+      checks: the same questions asked sixteen times came back right every time, and
+      tool calls were clean.
+
+      It can read very long input, up to 512K tokens, without needing much extra memory
+      for it. This full-size version writes about 39 tokens per second for one user on
+      a GB10.
+
+      It thinks before it answers, and the thinking comes back separately. Set
+      `chat_template_kwargs: {"enable_thinking": false}` for quick, direct answers.
+      OpenBMB recommend temperature 1.0 with thinking and 0.7 without.
+
+      "MiniCPM5 15B-A2.5B AWQ" is about two and a half times as fast in a third of the
+      memory, and is the better default.
+    url: https://huggingface.co/openbmb/MiniCPM5-15B-A2.5B
+    license: apache-2.0
+    createdAt: 2026-11-18
+    registeredAt: 2026-12-16
+    engine: vllm
+    engineSpecifier: openbmb/MiniCPM5-15B-A2.5B
+    revision: "060a32668a2363f99451509bac436c103e7c5268"
+    sizing:
+      <<: *minicpm5-15b-shape
+      activeWeightGb: 5.01
+      largestFileGb: 5.37
+      weightGb: 30.17  # measured resident, 28.09 GiB
+      weightBits: 16
+    type: chat
+    family: MiniCPM5
+    tags: [tools]
+    requestParams: *minicpm5-params
+    engineArgs: *minicpm5-parsers
+    engineVersions:
+      # MiniCPM5MoEForCausalLM is registered from 0.35.0; 0.34.0 and 0.33.0 lack it.
+      min: "0.35.0"
+
+  minicpm5-15b-a2.5b-awq-vllm:
+    <<: *minicpm5-15b
+    name: MiniCPM5 15B-A2.5B AWQ
+    description: |
+      A compressed version of MiniCPM5 15B-A2.5B from OpenBMB, and the one to pick by
+      default. It writes about 100 tokens per second for one user on a GB10, two and a
+      half times the full-size version, in a third of the memory.
+
+      It lost very little on our checks: asked a letter-counting question sixteen times
+      it was right fourteen times, where the full-size version was right every time.
+
+      Thinking, tool calling and the long input work as on "MiniCPM5 15B-A2.5B".
+    url: https://huggingface.co/openbmb/MiniCPM5-15B-A2.5B-GPTQ
+    engineSpecifier: openbmb/MiniCPM5-15B-A2.5B-GPTQ
+    revision: "5f1cb9bfee0a7fbb373f0afd1d17ab69c507ce42"
+    variantOf: minicpm5-15b-a2.5b-vllm
+    sizing:
+      <<: *minicpm5-15b-shape
+      activeWeightGb: 1.71
+      largestFileGb: 8.6
+      weightGb: 8.76  # measured resident, 8.16 GiB
+      weightBits: 4
+
+  minicpm5-15b-a2.5b-q8-ollama: &minicpm5-15b-ollama
+    name: MiniCPM5 15B-A2.5B (Ollama)
+    description: |
+      MiniCPM5 15B-A2.5B for Ollama, in OpenBMB's own build. It answered our checks
+      correctly, made clean tool calls and wrote about 74 tokens per second for one user
+      on a GB10, using about 24 GB in total.
+
+      It thinks before it answers; `reasoning_effort: "none"` makes it answer straight
+      away. The Q4 entry is faster and smaller. The vLLM entries read longer input.
+    url: https://huggingface.co/openbmb/MiniCPM5-15B-A2.5B-GGUF
+    license: apache-2.0
+    createdAt: 2026-11-18
+    registeredAt: 2026-12-16
+    engine: ollama
+    engineSpecifier: hf.co/openbmb/MiniCPM5-15B-A2.5B-GGUF:Q8_0
+    variantOf: minicpm5-15b-a2.5b-vllm
+    # Ollama opens 262144 of the 524288 the GGUF declares: 24 GB in total on 0.40.21.
+    sizing:
+      <<: *minicpm5-15b-kv
+      maxContextLength: 262144
+      weightGb: 15.97
+      largestFileGb: 15.97
+      weightBits: 8
+    type: chat
+    family: MiniCPM5
+    tags: [tools]
+    requestParams: {}
+    engineArgs: []
+    engineVersions:
+      min: "0.40.21"   # the only Ollama version tested
+
+  minicpm5-15b-a2.5b-q4-ollama:
+    <<: *minicpm5-15b-ollama
+    name: MiniCPM5 15B-A2.5B Q4 (Ollama)
+    description: |
+      A more compressed Ollama version of MiniCPM5 15B-A2.5B, and the fastest there: about
+      105 tokens per second for one user on a GB10, using about 18 GB in total. It
+      answered our checks correctly and made clean tool calls.
+
+      `reasoning_effort: "none"` turns the thinking off. Pick the Q8 entry for more
+      precise answers.
+    engineSpecifier: hf.co/openbmb/MiniCPM5-15B-A2.5B-GGUF:Q4_K_M
+    sizing:
+      <<: *minicpm5-15b-kv
+      maxContextLength: 262144
+      weightGb: 9.12
+      largestFileGb: 9.12
+      weightBits: 4

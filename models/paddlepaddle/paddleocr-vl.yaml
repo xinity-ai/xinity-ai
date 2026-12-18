@@ -25,6 +25,7 @@ models:
     registeredAt: 2026-12-12
     engine: vllm
     engineSpecifier: PaddlePaddle/PaddleOCR-VL-1.8
+    revision: 7ce6ff8e4aac449e61f6086641912161b09216ae
     sizing:
       # 18 layers, 2 kv heads, head_dim 128 -> 2 * 18 * 2 * 128 * 2
       # Bracketed on nightly 0.35.0rc1.dev208: 2.41 aborts, 2.42 starts at 1.00x.

@@ -25,6 +25,7 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: mixedbread-ai/mxbai-embed-large-v1
+    revision: b33106f585b9ce46904ad7443a3b52b7a63e231c
     sizing:
       # 24 layers, 16 heads, head_dim 64 -> 2 * 24 * 16 * 64 * 2. Encoder-only, so no
       # paged KV cache is reserved; the figure keeps the capacity estimate honest.
@@ -59,6 +60,7 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: mixedbread-ai/mxbai-rerank-large-v2
+    revision: ca7e1ee484c37c0ddd8d178a9a5c33cec575c5e6
     sizing:
       # 28 layers, 2 kv heads, head_dim 128 -> 2 * 28 * 2 * 128 * 2
       kvBytesPerToken: 28672
@@ -86,6 +88,7 @@ models:
       window per pair.
     url: https://www.mixedbread.com/blog/mxbai-rerank-v2
     engineSpecifier: mixedbread-ai/mxbai-rerank-base-v2
+    revision: 3ea9d4dffa7d12a4f366be8e275c349de9fc9865
     sizing:
       # 24 layers, 2 kv heads, head_dim 64 -> 2 * 24 * 2 * 64 * 2
       kvBytesPerToken: 12288

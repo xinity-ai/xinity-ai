@@ -25,6 +25,7 @@ models:
     registeredAt: 2026-12-12
     engine: vllm
     engineSpecifier: ibm-granite/granite-embedding-311m-multilingual-r2
+    revision: 44399559930365213510b1ee2eb15ded83374f0e
     sizing:
       # 22 layers, 12 heads, head_dim 64 -> 2 * 22 * 12 * 64 * 2. An encoder-only pooling
       # model reserves no paged KV cache, so this keeps the capacity estimate honest.
@@ -62,6 +63,7 @@ models:
       with the 311M entry.
     url: https://huggingface.co/ibm-granite/granite-embedding-97m-multilingual-r2
     engineSpecifier: ibm-granite/granite-embedding-97m-multilingual-r2
+    revision: d0638e6c9b1f30388df3fd3187951b547c422883
     sizing:
       # 12 layers, 12 heads, head_dim 32 -> 2 * 12 * 12 * 32 * 2
       kvBytesPerToken: 18432

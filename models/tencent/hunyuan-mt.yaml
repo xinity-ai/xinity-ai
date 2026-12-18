@@ -1,5 +1,14 @@
 # yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
 
+x-shared:
+  identity: &hy-mt3-identity
+    license: apache-2.0
+    createdAt: 2026-11-17
+    registeredAt: 2026-12-01
+    type: chat
+    family: Hy-MT3
+    tags: []
+
 models:
   hy-mt2-1.8b-vllm: &hy-mt2
     name: Hunyuan MT2 1.8B
@@ -35,6 +44,7 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: tencent/Hy-MT2-1.8B
+    revision: 9a341cd1b679d3efd23b46e847b01745a71ed792
     sizing: &hy-mt2-sizing
       # 32 layers, 4 kv heads, head_dim 128 -> 2 * 32 * 4 * 128 * 2
       kvBytesPerToken: 65536
@@ -87,6 +97,7 @@ models:
     engineArgs: []
 
   hy-mt3-30b-a3b-fp8-vllm: &hy-mt3-30b
+    <<: *hy-mt3-identity
     name: Hy-MT3 30B-A3B FP8
     description: |
       Tencent's third-generation dedicated translation model and the largest of the
@@ -110,11 +121,9 @@ models:
     url: https://huggingface.co/tencent/Hy-MT3-30B-A3B-FP8
     engineVersions:
       min: "0.20.1"   # lowest image tested, serves correctly there and up to nightly
-    license: apache-2.0
-    createdAt: 2026-11-17
-    registeredAt: 2026-12-01
     engine: vllm
     engineSpecifier: tencent/Hy-MT3-30B-A3B-FP8
+    revision: 2f9b56b50b9e0697853a625db6766219493fb96d
     sizing:
       # 48 layers, 4 kv heads, head_dim 128 -> 2 * 48 * 4 * 128 * 2
       kvBytesPerToken: 98304
@@ -128,9 +137,6 @@ models:
       activeWeightGb: 3.46
       largestFileGb: 5
       weightBits: 8
-    type: chat
-    family: Hy-MT3
-    tags: []
     requestParams:
       top_k: number
       repetition_penalty: number
@@ -156,6 +162,7 @@ models:
       `repetition_penalty` 1.05 for this size. It answers directly. The window is 32K.
     url: https://huggingface.co/tencent/Hy-MT3-7B-FP8
     engineSpecifier: tencent/Hy-MT3-7B-FP8
+    revision: 890a023b5ab94a5be510892d68ea2de81865fffd
     variantOf: hy-mt3-30b-a3b-fp8-vllm
     sizing:
       # 32 layers, 8 kv heads, head_dim 128 -> 2 * 32 * 8 * 128 * 2
@@ -188,6 +195,7 @@ models:
       `repetition_penalty` 1.05 for this size. It answers directly. The window is 32K.
     url: https://huggingface.co/tencent/Hy-MT3-1.8B
     engineSpecifier: tencent/Hy-MT3-1.8B
+    revision: 3e6f986e50bc409f31168973183bf653b236174d
     sizing:
       # 32 layers, 4 kv heads, head_dim 128 -> 2 * 32 * 4 * 128 * 2
       kvBytesPerToken: 65536
@@ -203,7 +211,7 @@ models:
       weightBits: 16
 
   hy-mt3-30b-a3b-q4-ollama:
-    <<: *hy-mt3-30b
+    <<: *hy-mt3-identity
     name: Hy-MT3 30B-A3B (Ollama)
     description: |
       The largest Hy-MT3 translation model in Tencent's own compact build for Ollama. It
@@ -233,7 +241,7 @@ models:
       min: "0.40.19"   # the only Ollama version tested
 
   hy-mt3-7b-q4-ollama:
-    <<: *hy-mt3-30b
+    <<: *hy-mt3-identity
     name: Hy-MT3 7B (Ollama)
     description: |
       The mid-sized Hy-MT3 translation model in Tencent's own compact build for Ollama,

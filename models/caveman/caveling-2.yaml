@@ -23,6 +23,7 @@ models:
     registeredAt: 2026-12-11
     engine: vllm
     engineSpecifier: caveman-so/caveling-2-mini
+    revision: ad836484fd04b88d64910de09c9ec5cdb9912282
     platforms: [nvidia]
     sizing:
       # Same architecture and files as Inkling 2 Mini, only the BF16 weights are retrained.

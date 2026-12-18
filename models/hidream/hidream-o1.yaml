@@ -19,6 +19,7 @@ models:
     registeredAt: 2026-11-24
     engine: vllm
     engineSpecifier: HiDream-ai/HiDream-O1-Image
+    revision: 0b0901d99f200389e138c61946af1185f5f49a13
     type: image
     family: HiDream-O1
     tags: [image_gen]

@@ -26,6 +26,7 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: Qwen/Qwen3-Embedding-0.6B
+    revision: 97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3
     sizing:
       # 28 layers, 8 kv heads, head_dim 128 -> 2 * 28 * 8 * 128 * 2
       kvBytesPerToken: 114688
@@ -52,6 +53,7 @@ models:
       general pipeline.
     url: https://huggingface.co/Qwen/Qwen3-Embedding-4B
     engineSpecifier: Qwen/Qwen3-Embedding-4B
+    revision: 5cf2132abc99cad020ac570b19d031efec650f2b
     sizing: &qwen3-emb-large-kv
       # 36 layers, 8 kv heads, head_dim 128 -> 2 * 36 * 8 * 128 * 2
       kvBytesPerToken: 147456
@@ -79,6 +81,7 @@ models:
       otherwise the 4B is the better trade.
     url: https://huggingface.co/Qwen/Qwen3-Embedding-8B
     engineSpecifier: Qwen/Qwen3-Embedding-8B
+    revision: 1d8ad4ca9b3dd8059ad90a75d4983776a23d44af
     engineArgs: *qwen3-emb-cap
     sizing:
       <<: *qwen3-emb-large-kv
@@ -101,6 +104,7 @@ models:
       it, and keep it the same one used at retrieval time.
     url: https://huggingface.co/Qwen/Qwen3-Reranker-0.6B
     engineSpecifier: Qwen/Qwen3-Reranker-0.6B
+    revision: e61197ed45024b0ed8a2d74b80b4d909f1255473
     type: rerank
     engineArgs: *qwen3-emb-cap
     sizing:

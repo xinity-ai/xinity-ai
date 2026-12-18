@@ -20,14 +20,16 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: Qwen/Qwen-AgentWorld-35B-A3B
+    revision: 60d2b0434a53d2e62a7c00a489586815d94ebffb
     # Byte for byte the Qwen3.6 35B A3B layout, so the cache figures are the ones measured
-    # on it, see qwen3.6.yaml. Only the weights differ.
+    # on it, see qwen3.6.yaml. Only the weights differ. The floor was re-bracketed on this
+    # entry on 0.35.0: 5.59 aborts, 5.60 starts at 1.00x.
     sizing:
       kvBytesPerToken: 20480
       attentionHeads: 16
       kvHeads: 2
       stateBytesPerSequence: 64880640
-      minKvCacheGb: 5.54
+      minKvCacheGb: 5.60
       maxContextLength: 262144
       weightGb: 69.46  # measured resident, 64.69 GiB
       layers: 40

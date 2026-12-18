@@ -42,6 +42,7 @@ models:
     registeredAt: 2026-12-12
     engine: vllm
     engineSpecifier: google/medgemma-2-E4B-it
+    revision: 394ee9f08c07a240872abc64a7b63e0bb8cbc13b
     sizing:
       # Gemma 4 E4B geometry: 7 of 42 layers attend to the full context
       # (2 * 7 * 2 * 256 * 2), the other 35 are capped at a 512-token window.
@@ -150,6 +151,7 @@ models:
     registeredAt: 2026-12-13
     engine: vllm
     engineSpecifier: google/medgemma-2-26B-A4B-it
+    revision: 7b3cfd24a9016d61812993108993b225c840f38e
     sizing:
       # Gemma 4 26B A4B geometry: 30 layers, 5 full attention and 25 sliding at 1024.
       # Served at 131072, the context Google validated, against 262144 in config.json.

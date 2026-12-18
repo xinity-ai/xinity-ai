@@ -1,7 +1,24 @@
 # yaml-language-server: $schema=https://sysinfo.xinity.ai/schemas/model.v2.json
 
+x-shared:
+  identity: &kolibri-identity
+    license: apache-2.0
+    createdAt: 2026-10-03
+    registeredAt: 2026-10-22
+    engine: vllm
+    type: chat
+    family: Kolibri 1
+    tags: [tools]
+    requestParams:
+      chat_template_kwargs.enable_thinking: boolean
+    engineVersions:
+      # Served through the Transformers backend from upstream main (#60827, merged after the
+      # 0.32.0 cut, which also ships too old a transformers). Verified on nightly 0.32.1rc1.dev117.
+      min: "0.33.0"
+
 models:
   kolibri-1-vllm: &kolibri
+    <<: *kolibri-identity
     name: Kolibri 1
     description: |
       Aleph Alpha's reasoning model for German and English. It is built for assistant work,
@@ -21,11 +38,8 @@ models:
       that act unsupervised. A BF16 entry with the original, unreduced weights is also
       available and needs twice the memory.
     url: https://huggingface.co/Aleph-Alpha/Kolibri-1
-    license: apache-2.0
-    createdAt: 2026-10-03
-    registeredAt: 2026-10-22
-    engine: vllm
     engineSpecifier: Aleph-Alpha/Kolibri-1
+    revision: 89dc958db810bb8d6371403b129b246d88095ddb
     sizing:
       <<: &kolibri-shape
         attentionHeads: 48
@@ -47,9 +61,6 @@ models:
       activeWeightGb: 3.84
       largestFileGb: 3.16
       weightBits: 8
-    type: chat
-    family: Kolibri 1
-    tags: [tools]
     engineArgs:
       - --kv-cache-dtype
       - fp8
@@ -58,15 +69,9 @@ models:
         - hermes
         - --reasoning-parser
         - qwen3
-    requestParams:
-      chat_template_kwargs.enable_thinking: boolean
-    engineVersions:
-      # Served through the Transformers backend from upstream main (#60827, merged after the
-      # 0.32.0 cut, which also ships too old a transformers). Verified on nightly 0.32.1rc1.dev117.
-      min: "0.33.0"
 
   kolibri-1-bf16-vllm:
-    <<: *kolibri
+    <<: *kolibri-identity
     name: Kolibri 1 BF16
     description: |
       The same Kolibri model in its original, unreduced precision. It behaves the same as

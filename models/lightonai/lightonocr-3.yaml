@@ -22,6 +22,7 @@ models:
     registeredAt: 2026-12-12
     engine: vllm
     engineSpecifier: lightonai/LightOnOCR-3-0.8B
+    revision: 36d8636925327c671bd8e479c517a004f7566bd9
     # 24 layers: 6 full attention + 18 linear, 2 kv heads, head_dim 256.
     #   kvBytesPerToken       = 2 * 6 * 2 * 256 * 2    = 12288
     #   block size 576, mamba page padded 8.68% to 1,179,648

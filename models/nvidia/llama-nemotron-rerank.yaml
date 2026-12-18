@@ -29,6 +29,7 @@ models:
     registeredAt: 2026-12-12
     engine: vllm
     engineSpecifier: nvidia/llama-nemotron-rerank-1b-v2
+    revision: 828765652b05bd439c9789d2a6d093db1caa1443
     sizing:
       # 16 layers, 8 kv heads, head_dim 64 -> 2 * 16 * 8 * 64 * 2. Bidirectional, so no
       # paged cache is reserved and the figure keeps the capacity estimate honest.

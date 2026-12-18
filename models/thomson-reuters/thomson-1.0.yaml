@@ -64,6 +64,7 @@ models:
     registeredAt: 2026-08-27
     engine: vllm
     engineSpecifier: thomsonreuters/Thomson-1.0-Small
+    revision: 266051984b0f9792725c110e2a04b8a8cdc5d2fe
     # 40 layers: 10 full attention + 30 linear, 2 kv heads, head_dim 256 - the
     # Qwen3.6-35B-A3B geometry unchanged.
     #   kvBytesPerToken       = 2 * 10 * 2 * 256 * 2  = 20480

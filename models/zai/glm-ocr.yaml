@@ -27,6 +27,7 @@ models:
     registeredAt: 2026-12-11
     engine: vllm
     engineSpecifier: zai-org/GLM-OCR
+    revision: 2e85a62840ccac27daa451df36c736c4636b8628
     sizing:
       # 16 layers, 8 kv heads, head_dim 128 -> 2 * 16 * 8 * 128 * 2
       # Bracketed on nightly 0.35.0rc1.dev208: 8.59 aborts, 8.60 starts at 1.00x.

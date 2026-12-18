@@ -38,6 +38,7 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: google/embeddinggemma-300m
+    revision: 57c266a740f537b4dc058e1b0cda161fd15afa75
     sizing:
       # 24 layers, 1 kv head, head_dim 256. 20 of the 24 are sliding-window, so
       # attentionWindow caps what a long request holds. Note the pooling runner does

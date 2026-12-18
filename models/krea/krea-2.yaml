@@ -45,6 +45,7 @@ models:
     url: https://huggingface.co/krea/Krea-2-Raw
     createdAt: 2026-06-18
     engineSpecifier: krea/Krea-2-Raw
+    revision: 6b0ece7fffb640c5e3bcbe0a7f10f66b8e60a603
     defaultInferenceSteps: 52
     defaultGuidanceScale: 3.5
 
@@ -62,5 +63,6 @@ models:
     url: https://huggingface.co/krea/Krea-2-Turbo
     createdAt: 2026-06-18
     engineSpecifier: krea/Krea-2-Turbo
+    revision: 98e0fe118d17c9e3547fbb2e25acdbae2cadf7c7
     defaultInferenceSteps: 8
     defaultGuidanceScale: 0
