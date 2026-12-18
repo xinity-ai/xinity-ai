@@ -19,7 +19,7 @@ import { rootLogger } from "./logger";
 import { getDB } from "./db";
 import { config } from "./config";
 import type { GatewayConfig } from "./config-schema";
-import { safeFetch } from "./llm-forward/tools/url-safety";
+import { safeFetch, urlWithoutSecrets } from "./llm-forward/tools/url-safety";
 
 const log = rootLogger.child({ name: "media-store" });
 
@@ -267,7 +267,7 @@ async function processImage(
   const resolved = isDataUri ? parseDataUri(imageUrl, budget) : await fetchExternalImage(imageUrl, budget);
 
   if (!resolved) {
-    log.warn({ imageUrl: imageUrl.slice(0, 100) }, "Failed to resolve image");
+    log.warn({ imageUrl: isDataUri ? "data URI" : urlWithoutSecrets(imageUrl) }, "Failed to resolve image");
     throw mediaPartInvalidError(isDataUri ? "image_url is not a valid data URI" : "image_url could not be fetched");
   }
 

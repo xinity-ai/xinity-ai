@@ -2,7 +2,9 @@ import { describe, test, expect, mock, jest, beforeEach } from "bun:test";
 import { drizzle, mediaObjectT } from "common-db";
 
 const _noop = () => {};
-const _mockChild = (): Record<string, unknown> => ({ trace: _noop, debug: _noop, info: _noop, warn: _noop, error: _noop, fatal: _noop, child: _mockChild });
+const loggedWarnings: unknown[] = [];
+const _warn = (fields: unknown) => { loggedWarnings.push(fields); };
+const _mockChild = (): Record<string, unknown> => ({ trace: _noop, debug: _noop, info: _noop, warn: _warn, error: _noop, fatal: _noop, child: _mockChild });
 mock.module("./logger", () => ({ rootLogger: { child: _mockChild } }));
 
 const db = drizzle.mock();
@@ -180,6 +182,17 @@ describe("processMessageMedia, S3 enabled", () => {
 
     await expect(processMessageMedia(messages, "org-1", store, true)).rejects.toThrow("image_url could not be fetched");
     expect(capturedQueries).toHaveLength(0);
+  });
+
+  test("logs a failed image URL without its query, where presigned URLs carry their signature", async () => {
+    loggedWarnings.length = 0;
+    const messages = [
+      { role: "user", content: [{ type: "image_url", image_url: { url: "http://127.0.0.1:9999/image.png?X-Amz-Signature=secret" } }] },
+    ] as any;
+
+    await expect(processMessageMedia(messages, "org-1", store, true)).rejects.toThrow("image_url could not be fetched");
+    expect(loggedWarnings).toContainEqual({ imageUrl: "http://127.0.0.1:9999/image.png" });
+    expect(JSON.stringify(loggedWarnings)).not.toContain("secret");
   });
 
   test("refuses a data URI it cannot decode", async () => {
