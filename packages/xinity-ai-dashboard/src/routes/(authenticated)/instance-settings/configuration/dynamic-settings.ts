@@ -87,6 +87,20 @@ export const DYNAMIC_SETTINGS: DynamicSetting[] = [
       .describe("Fraction of model context window at which compaction triggers"),
   },
   {
+    key: "MAX_MEDIA_PARTS",
+    components: ["gateway"],
+    schema: configInt(z.int().positive()).default(500)
+      .describe("Most images and audio clips one request may carry")
+      .meta(expert()),
+  },
+  {
+    key: "MAX_MEDIA_TOTAL_MB",
+    components: ["gateway"],
+    schema: configInt(z.int().positive()).default(200)
+      .describe("Largest combined size of all images and audio in one request, in MB, counting fetched image URLs")
+      .meta(expert()),
+  },
+  {
     key: "EGRESS_POLICY",
     components: ["gateway", "dashboard"],
     group: "Egress",
