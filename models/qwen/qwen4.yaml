@@ -72,6 +72,7 @@ models:
     url: https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8
     registeredAt: 2026-12-04
     engineSpecifier: Qwen/Qwen4-35B-A3B-FP8
+    revision: 96ea0a8503cae69ab63ba4710bce595e50d2998e
     # minKvCacheGb is authored: every attention layer also keeps the sparse-attention indexer's
     # keys, which kvBytesPerToken leaves out, and every rank holds them whole. Bracketed across two
     # nodes: 23.15 aborts, 23.16 starts at 1.00x. One node alone needs 22.48.
@@ -103,6 +104,7 @@ models:
     url: https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8
     registeredAt: 2026-12-11
     engineSpecifier: Qwen/Qwen4-35B-A3B-FP8
+    revision: 96ea0a8503cae69ab63ba4710bce595e50d2998e
     variantOf: qwen4-35b-a3b-fp8-vllm
     # The MTP head is one more attention layer with its own cache and indexer, so the floor moves.
     # Bracketed on one node: 24.92 aborts, 24.94 starts at 1.00x.
@@ -132,6 +134,7 @@ models:
     url: https://huggingface.co/kenwaylabs/Qwen4-35B-A3B-NVFP4
     registeredAt: 2026-12-11
     engineSpecifier: kenwaylabs/Qwen4-35B-A3B-NVFP4
+    revision: 0d3b43e8c5eb35316240dfd4df222eafa0adf79f
     variantOf: qwen4-35b-a3b-fp8-vllm
     platforms: [nvidia]
     # Bracketed on one node: 24.81 aborts, 24.83 starts at 1.00x.
@@ -163,6 +166,7 @@ models:
     url: https://huggingface.co/kenwaylabs/Qwen4-35B-A3B-NVFP4-FP8-Attn
     registeredAt: 2026-12-11
     engineSpecifier: kenwaylabs/Qwen4-35B-A3B-NVFP4-FP8-Attn
+    revision: 6380fbd69d392459fbabe75e516fc49ef5510ec9
     variantOf: qwen4-35b-a3b-fp8-vllm
     platforms: [nvidia]
     sizing:

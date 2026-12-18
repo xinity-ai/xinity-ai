@@ -24,6 +24,7 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: swiss-ai/Apertus-8B-Instruct-2509
+    revision: b946d40447b2b597999b9c86d44bee0b452c919f
     sizing:
       # 32 layers, 8 kv heads, head_dim 128 -> 2 * 32 * 8 * 128 * 2
       kvBytesPerToken: 131072

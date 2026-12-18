@@ -20,18 +20,19 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: nvidia/NVIDIA-Nemotron-Labs-3-Puzzle-75B-A9B-NVFP4
+    revision: 1d370e47fbc56d1019a471c2339663cdbbb5236f
     sizing:
       # 88 blocks: 8 attention, 40 mamba, 40 MoE. Only the 8 attention blocks hold a KV
       # cache, and the checkpoint asks for an fp8 one, so a token costs
       # 2 * 8 * 2 kv heads * 128 head_dim * 1 byte. The 40 mamba blocks hold a fixed
       # state per request instead: vLLM pages them at 3,211,264 bytes each.
-      # Bracketed: 1.36 aborts, 1.37 starts. Nearly all of this is per-request mamba state
+      # Bracketed on 0.35.0: 1.49 aborts, 1.50 starts at 1.02x. Nearly all of this is per-request mamba state
       # rather than context KV, so re-bracket rather than derive after an engine change.
       kvBytesPerToken: 4096
       attentionHeads: 32
       kvHeads: 2
       stateBytesPerSequence: 128450560
-      minKvCacheGb: 1.37
+      minKvCacheGb: 1.50
       maxContextLength: 262144
       weightGb: 47.95  # measured resident, 44.65 GiB
       layers: 88

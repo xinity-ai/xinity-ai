@@ -30,6 +30,7 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: LiquidAI/LFM2.5-2.6B
+    revision: 7141b56cd4650af95c7c7b86983443aed050c96a
     sizing:
       # 30 layers, of which only 8 are full attention: 2 * 8 * 8 * 64 * 2.
       # The other 22 are conv layers holding conv_dim 2048 x conv_L_cache 3 x 2 bytes
@@ -74,6 +75,7 @@ models:
     license: *lfm-license
     createdAt: 2026-05-28
     engineSpecifier: LiquidAI/LFM2.5-8B-A1B
+    revision: dd83f5cb02aa2938b66bba9a9998d38d0517c1f3
     sizing:
       # 24 layers, only 6 full attention: 2 * 6 * 8 * 64 * 2.
       # 18 conv layers x (2048 x 3 x 2 bytes).
@@ -158,6 +160,7 @@ models:
     registeredAt: 2026-12-12
     engine: vllm
     engineSpecifier: LiquidAI/LFM2.5-Embedding-350M
+    revision: 650bb3b73b340c6752956e2335c66c981557cc17
     sizing:
       # 16 layers: 6 attention + 10 short convolution, 8 kv heads, head_dim 64
       # -> 2 * 6 * 8 * 64 * 2. Bidirectional, so no paged cache is reserved.

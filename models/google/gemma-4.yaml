@@ -111,6 +111,7 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: RedHatAI/gemma-4-26B-A4B-it-NVFP4
+    revision: 3915921bd348e2f4007df67d52eda3fc942f4bc9
     platforms: [nvidia]
     sizing:
       # 30 layers, 5 of them full attention and 25 sliding at 1024, 8 kv heads at

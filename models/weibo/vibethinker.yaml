@@ -20,6 +20,7 @@ models:
     registeredAt: 2026-08-18
     engine: vllm
     engineSpecifier: WeiboAI/VibeThinker-3B
+    revision: 77bd2cced09193c8b9a59a32bd8577bbd1f3e01c
     sizing:
       # 36 layers, 2 kv heads, head_dim 128 -> 2 * 36 * 2 * 128 * 2. The config carries
       # sliding_window 32768 but sets use_sliding_window false, so attention is full and
