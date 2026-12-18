@@ -1,9 +1,9 @@
 import { streamText, isLoopFinished, stepCountIs } from "ai";
 import { resolveAuthorizedModel } from "../ai-sdk";
-import { errorResponse, logChatUsage, recordUsage, validateModelType, validateOperation, toModelMessages, sseResponse, validationError, isUpstreamError, upstreamHttpStatus, modelLacksToolSupport, unwrapRetryError, isConnectionRefused, mapBackendStatusToClient, handleEndpointError } from "../util";
+import { errorResponse, logChatUsage, recordUsage, validateModelType, validateOperation, toModelMessages, sseResponse, validationError, isUpstreamError, upstreamHttpStatus, modelLacksToolSupport, modelLacksVisionSupport, unwrapRetryError, isConnectionRefused, mapBackendStatusToClient, handleEndpointError } from "../util";
 import { deleteResponse, getResponse, getResponseMessages, saveResponse, type ResponseCreation } from "../response-store";
 import { rootLogger } from "../../logger";
-import { processMessageMedia, restoreMediaParts, restoreMessageMedia, mediaStore } from "../../media-store";
+import { processMessageMedia, restoreMediaParts, restoreMessageMedia, mediaStore, hasImageParts } from "../../media-store";
 import { config } from "../../config";
 import { createIdleTimeout, type IdleTimeout } from "../backend-fetch";
 import { DEEP_RESEARCH_SYSTEM_PROMPT, createCompactionStep } from "../deep-research";
@@ -96,6 +96,9 @@ async function prepareResponseRequest(req: Request): Promise<PreparedRequest | R
   }
   if (outputConfig.usesStructuredOutput && modelLacksToolSupport(modelInfo)) {
     return errorResponse("Model does not support structured output", 400);
+  }
+  if (modelLacksVisionSupport(modelInfo) && hasImageParts(messages)) {
+    return errorResponse("Model does not accept images", 400);
   }
 
   const callStartTime = Date.now();

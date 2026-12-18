@@ -72,15 +72,19 @@ afterAll(() => {
   server.stop();
 });
 
-function modelReleasingTo(release: () => void) {
+function modelTagged(tags: string[], release: () => void = () => {}) {
   return modelFound({
     target: { type: "daemon", nodeId: "node-1", host: `localhost:${server.port}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
     specifier: "test-model",
     model: "test-model",
-    tags: [],
+    tags,
     maxContextLength: 131072,
     release,
   });
+}
+
+function modelReleasingTo(release: () => void) {
+  return modelTagged([], release);
 }
 
 describe("handleResponses", () => {
@@ -972,6 +976,7 @@ describe("handleResponses, image input", () => {
   const PNG_DATA_URI = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwADhQGAWjR9awAAAABJRU5ErkJggg==";
 
   test("forwards an input_image part in OpenAI's shape to the model", async () => {
+    getModelInfo.mockImplementationOnce(async () => modelTagged(["vision"]));
     const res = await handleCreateResponseRequest(new Request("http://localhost:4000/v1/responses", {
       method: "POST",
       headers: { "Authorization": "Bearer test" },
@@ -988,6 +993,21 @@ describe("handleResponses, image input", () => {
       { type: "text", text: "what is this" },
       { type: "image_url", image_url: { url: PNG_DATA_URI } },
     ]);
+  });
+
+  test("refuses an input_image for a model the catalog lists without vision", async () => {
+    const res = await handleCreateResponseRequest(new Request("http://localhost:4000/v1/responses", {
+      method: "POST",
+      headers: { "Authorization": "Bearer test" },
+      body: JSON.stringify({
+        model: "test-model",
+        store: false,
+        input: [{ role: "user", content: [{ type: "input_image", image_url: "https://example.com/cat.png" }] }],
+      }),
+    }));
+
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as any).error.message).toBe("Model does not accept images");
   });
 
   test("refuses an input_image that names an uploaded file, since there is no file store to read it from", async () => {

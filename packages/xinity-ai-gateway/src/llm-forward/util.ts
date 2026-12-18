@@ -439,6 +439,10 @@ export function modelLacksToolSupport(modelInfo: { tags?: string[] }): boolean {
   return modelInfo.tags !== undefined && !modelInfo.tags.includes("tools");
 }
 
+export function modelLacksVisionSupport(modelInfo: { tags?: string[] }): boolean {
+  return modelInfo.tags !== undefined && !modelInfo.tags.includes("vision");
+}
+
 /** Seconds to advertise in Retry-After when a backend node is unreachable (covers typical vLLM restart time). */
 export const BACKEND_RESTART_RETRY_AFTER = 120;
 

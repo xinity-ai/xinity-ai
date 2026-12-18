@@ -3,13 +3,14 @@ import {
   errorResponse,
   extractAllowedRequestParams,
   modelLacksToolSupport,
+  modelLacksVisionSupport,
 } from "../util";
 import { withEndpointGuards } from "../endpoint-guards";
 import { BackendChatChunkSchema } from "../backend-schemas";
 import type { ApiCallInputMessage } from "common-db";
 import { rootLogger } from "../../logger";
 import { config } from "../../config";
-import { processMessageMedia, mediaStore } from "../../media-store";
+import { processMessageMedia, mediaStore, hasImageParts } from "../../media-store";
 import { callWillBeLogged } from "../usage";
 import { createIdleTimeout } from "../backend-fetch";
 import { acceptsStructuredOutputs, forwardPostJson, streamOptions } from "../forward-target";
@@ -232,6 +233,9 @@ export const handleChatCompletion = withEndpointGuards({
     const refusal = refuseChatContent(body.messages);
     if (refusal) {
       return errorResponse(refusal, 400);
+    }
+    if (modelLacksVisionSupport(modelInfo) && hasImageParts(body.messages as ApiCallInputMessage[])) {
+      return errorResponse("Model does not accept images", 400);
     }
 
     const callStartTime = Date.now();
