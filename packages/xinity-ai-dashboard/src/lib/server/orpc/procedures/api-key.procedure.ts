@@ -1,8 +1,8 @@
 import { rootOs, withOrganization, requirePermission, auditMiddleware } from "../root";
 import { z } from "zod";
-import { ApiKeyDto } from "$lib/orpc/dtos/api-key.dto";
+import { ApiKeyDetailDto, ApiKeyDto, ApiKeyUsageDay } from "$lib/orpc/dtos/api-key.dto";
 import { commonInputFilter } from "$lib/orpc/dtos/common.dto";
-import { sql, aiApiKeyT, aiApplicationT, apiKeyVerifier, userT } from "common-db";
+import { sql, max, aiApiKeyT, aiApplicationT, apiKeyVerifier, userT, usageEventT, usageSummaryT, type AnyColumn } from "common-db";
 import { generateApiKey } from "$lib/server/lib/auth/api-key";
 import { pick } from "$lib/util";
 import { getDB } from "$lib/server/db";
@@ -16,21 +16,28 @@ const matchActiveApiKeyInOrg = (keyId: string, orgId: string) =>
     AND ${aiApiKeyT.organizationId} = ${orgId}
     AND ${aiApiKeyT.deletedAt} IS NULL`;
 
+const listedColumns = pick(aiApiKeyT, "name", "enabled", "collectData", "enforceCollectData", "expiresAt", "specifier", "createdAt", "id", "applicationId", "createdByUserId");
+
+const FutureExpiryInput = z.coerce.date()
+  .refine((expiresAt) => expiresAt.getTime() > Date.now(), "An expiry must lie in the future")
+  .describe("When the API key stops working");
+
 const tags = ["LLM API Key"];
 
 export const createApiKey = rootOs
   .use(withOrganization)
   .use(requirePermission({ apiKey: ["create"] }))
   .use(auditMiddleware)
-  .meta({ audit: { action: "apiKey.create", resource: "apiKey", resourceId: { fromOutput: "id" }, captureInput: ["name"] } })
+  .meta({ audit: { action: "apiKey.create", resource: "apiKey", resourceId: { fromOutput: "id" }, captureInput: ["name", "expiresAt"] } })
   .route({ path: "/", method: "POST", tags, summary: "Create LLM API Key" })
   .input(
-    ApiKeyDto.omit({ specifier: true, id: true, applicationId: true, collectData: true, createdByUserId: true, createdByUserName: true, ...commonInputFilter }).extend({
+    ApiKeyDto.omit({ specifier: true, id: true, applicationId: true, collectData: true, enforceCollectData: true, expiresAt: true, createdByUserId: true, createdByUserName: true, ...commonInputFilter }).extend({
       createApplication: z.object({
         name: z.string(),
         description: z.string().optional(),
       }).optional(),
       applicationId: z.uuid().optional(),
+      expiresAt: FutureExpiryInput.optional(),
     })
   )
   .errors({
@@ -76,6 +83,7 @@ export const createApiKey = rootOs
         .values({
           name: input.name,
           enabled: input.enabled,
+          expiresAt: input.expiresAt,
           applicationId,
           organizationId: context.activeOrganizationId,
           createdByUserId: context.session.user.id,
@@ -101,7 +109,7 @@ const listApiKey = rootOs.use(withOrganization)
   .handler(async ({ context }) => {
     const keys = await getDB()
       .select({
-        ...pick(aiApiKeyT, "name", "enabled", "collectData", "specifier", "createdAt", "id", "applicationId", "createdByUserId"),
+        ...listedColumns,
         createdByUserName: userT.name,
       })
       .from(aiApiKeyT)
@@ -113,6 +121,96 @@ const listApiKey = rootOs.use(withOrganization)
       .orderBy(sql`${aiApiKeyT.createdAt} DESC, ${aiApiKeyT.id} DESC`)
       .limit(400);
     return keys;
+  });
+
+const getApiKey = rootOs.use(withOrganization)
+  .use(requirePermission({ apiKey: ["read"] }))
+  .route({ path: "/{id}", tags, method: "GET", summary: "Get LLM API Key" })
+  .input(ApiKeyDto.pick({ id: true }))
+  .output(ApiKeyDetailDto)
+  .errors({ NOT_FOUND: {} })
+  .handler(async ({ context, input, errors }) => {
+    const db = getDB();
+    const [[key], [newestEvent], [newestSummary]] = await Promise.all([
+      db.select({ ...listedColumns, updatedAt: aiApiKeyT.updatedAt, createdByUserName: userT.name })
+        .from(aiApiKeyT)
+        .leftJoin(userT, sql`${userT.id} = ${aiApiKeyT.createdByUserId}`)
+        .where(matchActiveApiKeyInOrg(input.id, context.activeOrganizationId))
+        .limit(1),
+      db.select({ at: max(usageEventT.createdAt) })
+        .from(usageEventT)
+        .where(sql`${usageEventT.apiKeyId} = ${input.id} AND ${usageEventT.organizationId} = ${context.activeOrganizationId}`),
+      db.select({ day: max(usageSummaryT.date) })
+        .from(usageSummaryT)
+        .where(sql`${usageSummaryT.apiKeyId} = ${input.id} AND ${usageSummaryT.organizationId} = ${context.activeOrganizationId}`),
+    ]);
+    if (!key) {
+      throw errors.NOT_FOUND({ message: "API key not found" });
+    }
+    const lastUsedAt = newestEvent?.at ?? null;
+    return {
+      ...key,
+      lastUsedAt,
+      lastUsedDay: lastUsedAt ? null : newestSummary?.day ?? null,
+    };
+  });
+
+const usageOfApiKey = rootOs.use(withOrganization)
+  .use(requirePermission({ apiKey: ["read"] }))
+  .route({ path: "/{id}/usage", tags, method: "GET", summary: "Get daily usage of an LLM API Key" })
+  .input(ApiKeyDto.pick({ id: true }).extend({
+    days: z.coerce.number().int().min(1).max(366).default(30).describe("Number of days up to and including today"),
+  }))
+  .output(z.array(ApiKeyUsageDay))
+  .errors({ NOT_FOUND: {} })
+  .handler(async ({ context, input, errors }) => {
+    const db = getDB();
+    const [key] = await db.select({ id: aiApiKeyT.id })
+      .from(aiApiKeyT)
+      .where(matchActiveApiKeyInOrg(input.id, context.activeOrganizationId))
+      .limit(1);
+    if (!key) {
+      throw errors.NOT_FOUND({ message: "API key not found" });
+    }
+
+    // Days come from the database clock, the same one DATE(created_at) used when summaries were rolled up.
+    const firstDay = sql`CURRENT_DATE - ${input.days - 1}::int`;
+    const countsTokens = (modelType: AnyColumn) => sql`${modelType} IS DISTINCT FROM 'image'`;
+    const rows = await db.execute<{ date: string; requests: string; input_tokens: string; output_tokens: string }>(sql`
+      WITH events AS (
+        SELECT DATE(${usageEventT.createdAt}) AS day,
+          COUNT(*) FILTER (WHERE ${usageEventT.success}) AS requests,
+          COALESCE(SUM(${usageEventT.inputTokens}) FILTER (WHERE ${countsTokens(usageEventT.modelType)}), 0) AS input_tokens,
+          COALESCE(SUM(${usageEventT.outputTokens}) FILTER (WHERE ${countsTokens(usageEventT.modelType)}), 0) AS output_tokens
+        FROM ${usageEventT}
+        WHERE ${usageEventT.apiKeyId} = ${input.id} AND ${usageEventT.createdAt} >= ${firstDay}
+        GROUP BY 1
+      ), summaries AS (
+        SELECT ${usageSummaryT.date} AS day,
+          SUM(${usageSummaryT.totalCalls}) AS requests,
+          COALESCE(SUM(${usageSummaryT.inputTokens}) FILTER (WHERE ${countsTokens(usageSummaryT.modelType)}), 0) AS input_tokens,
+          COALESCE(SUM(${usageSummaryT.outputTokens}) FILTER (WHERE ${countsTokens(usageSummaryT.modelType)}), 0) AS output_tokens
+        FROM ${usageSummaryT}
+        WHERE ${usageSummaryT.organizationId} = ${context.activeOrganizationId}
+          AND ${usageSummaryT.apiKeyId} = ${input.id}
+          AND ${usageSummaryT.date} >= ${firstDay}
+        GROUP BY 1
+      )
+      SELECT to_char(days.day, 'YYYY-MM-DD') AS date,
+        COALESCE(events.requests, 0) + COALESCE(summaries.requests, 0) AS requests,
+        COALESCE(events.input_tokens, 0) + COALESCE(summaries.input_tokens, 0) AS input_tokens,
+        COALESCE(events.output_tokens, 0) + COALESCE(summaries.output_tokens, 0) AS output_tokens
+      FROM generate_series(${firstDay}, CURRENT_DATE, INTERVAL '1 day') AS days(day)
+      LEFT JOIN events ON events.day = days.day
+      LEFT JOIN summaries ON summaries.day = days.day
+      ORDER BY days.day
+    `);
+    return rows.map((row) => ({
+      date: row.date,
+      requests: Number(row.requests),
+      inputTokens: Number(row.input_tokens),
+      outputTokens: Number(row.output_tokens),
+    }));
   });
 
 const updateApiKey = rootOs
@@ -206,10 +304,64 @@ const toggleCollectData = rootOs
       .where(matchActiveApiKeyInOrg(input.id, context.activeOrganizationId));
   });
 
+const updateSettings = rootOs
+  .use(withOrganization)
+  .use(requirePermission({ apiKey: ["update"] }))
+  .use(auditMiddleware)
+  .meta({ audit: { action: "apiKey.update_settings", resource: "apiKey", resourceId: { fromInput: "id" }, captureInput: ["expiresAt", "collectData", "enforceCollectData"] } })
+  .route({ method: "PATCH", path: "/{id}/settings", tags, summary: "Update settings of an LLM API Key" })
+  .input(ApiKeyDto.pick({ id: true }).extend({
+    ...ApiKeyDto.pick({ collectData: true, enforceCollectData: true }).partial().shape,
+    expiresAt: FutureExpiryInput.nullable().optional().describe("When the API key stops working, null to remove the expiry"),
+  }).refine(
+    ({ expiresAt, collectData, enforceCollectData }) => [expiresAt, collectData, enforceCollectData].some((value) => value !== undefined),
+    "Give at least one setting to change",
+  ))
+  .errors({ NOT_FOUND: {} })
+  .handler(async ({ context, input, errors }) => {
+    const { id, ...settings } = input;
+    const updated = await getDB()
+      .update(aiApiKeyT)
+      .set(settings)
+      .where(matchActiveApiKeyInOrg(id, context.activeOrganizationId))
+      .returning({ id: aiApiKeyT.id });
+    if (updated.length === 0) {
+      throw errors.NOT_FOUND({ message: "API key not found" });
+    }
+  });
+
+const rotateApiKey = rootOs
+  .use(withOrganization)
+  .use(requirePermission({ apiKey: ["update"] }))
+  .use(auditMiddleware)
+  .meta({ audit: { action: "apiKey.rotate", resource: "apiKey", resourceId: { fromInput: "id" } } })
+  .route({ method: "POST", path: "/{id}/rotate", tags, summary: "Rotate the secret of an LLM API Key" })
+  .input(ApiKeyDto.pick({ id: true }))
+  .output(ApiKeyDto.pick({ id: true, specifier: true }).extend({
+    fullKey: z.string().describe("The new secret, returned only this once. The old secret keeps working until the gateway's cached entry for it expires, 2 minutes by default"),
+  }))
+  .errors({ NOT_FOUND: {} })
+  .handler(async ({ context, input, errors }) => {
+    const { specifier, fullKey } = generateApiKey();
+    const updated = await getDB()
+      .update(aiApiKeyT)
+      .set({ specifier, hash: apiKeyVerifier(fullKey) })
+      .where(matchActiveApiKeyInOrg(input.id, context.activeOrganizationId))
+      .returning({ id: aiApiKeyT.id });
+    if (updated.length === 0) {
+      throw errors.NOT_FOUND({ message: "API key not found" });
+    }
+    return { id: input.id, specifier, fullKey };
+  });
+
 export const apiKeyRouter = rootOs.prefix("/api-key").router({
   create: createApiKey,
   list: listApiKey,
+  get: getApiKey,
+  usage: usageOfApiKey,
   update: updateApiKey,
+  updateSettings,
+  rotate: rotateApiKey,
   delete: deleteApiKey,
   toggleEnabled,
   toggleCollectData,

@@ -11,6 +11,22 @@ export const ApiKeyDto = CommonDto.extend({
   enabled: z.boolean().describe("Flag to en- or disable the api key temporarily"),
   applicationId: z.uuid().nullable().describe("Default application for this API key (optional)"),
   collectData: z.boolean().describe("Whether this API key logs call data"),
+  enforceCollectData: z.boolean().describe("Whether collectData applies to every call, ignoring the request's store field"),
+  expiresAt: z.date().nullable().describe("When the API key stops working, null when it never expires"),
   createdByUserId: z.string().nullable().describe("User who created this API key"),
   createdByUserName: z.string().nullable().describe("Name of the user who created this API key"),
+});
+
+export type ApiKeyDetailDto = z.infer<typeof ApiKeyDetailDto>;
+export const ApiKeyDetailDto = ApiKeyDto.extend({
+  lastUsedAt: z.date().nullable().describe("Time of the key's newest usage event, null when none is kept"),
+  lastUsedDay: z.iso.date().nullable().describe("Newest day in the daily usage summaries, set only when lastUsedAt is null"),
+});
+
+export type ApiKeyUsageDay = z.infer<typeof ApiKeyUsageDay>;
+export const ApiKeyUsageDay = z.object({
+  date: z.iso.date(),
+  requests: z.number().describe("Successful requests"),
+  inputTokens: z.number(),
+  outputTokens: z.number(),
 });
