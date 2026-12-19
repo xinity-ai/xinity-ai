@@ -323,6 +323,7 @@ export function setupResponseTestMocks() {
     keyId: "key-1",
     applicationId: "app-1",
     collectData: true,
+    enforceCollectData: false,
   }));
   mock.module("../auth", () => ({ checkAuth }));
 

@@ -393,19 +393,23 @@ describe("handleResponses", () => {
   });
 
   describe("call logging", () => {
-    const cases: Array<[store: boolean | undefined, collectData: boolean, logged: boolean]> = [
-      [undefined, true, true],
-      [undefined, false, false],
-      [false, true, false],
-      [true, false, true],
+    const cases: Array<[store: boolean | undefined, collectData: boolean, enforceCollectData: boolean, logged: boolean]> = [
+      [undefined, true, false, true],
+      [undefined, false, false, false],
+      [false, true, false, false],
+      [true, false, false, true],
+      [false, true, true, true],
+      [true, false, true, false],
+      [undefined, false, true, false],
     ];
 
-    test.each(cases)("store %p with collectData %p logs %p", async (store, collectData, logged) => {
+    test.each(cases)("store %p with collectData %p, enforced %p, logs %p", async (store, collectData, enforceCollectData, logged) => {
       checkAuth.mockImplementationOnce(async () => ({
         orgId: "org-1",
         keyId: "key-1",
         applicationId: "app-1",
         collectData,
+        enforceCollectData,
       }));
 
       const req = new Request("http://localhost:4000/v1/responses", {
@@ -417,6 +421,47 @@ describe("handleResponses", () => {
       const res = await handleCreateResponseRequest(req);
       expect(res.status).toBe(200);
       expect(logChatSync).toHaveBeenCalledTimes(logged ? 1 : 0);
+    });
+  });
+
+  describe("key that enforces no logging", () => {
+    const keepsNoData = async () => ({
+      orgId: "org-1",
+      keyId: "key-1",
+      applicationId: "app-1",
+      collectData: false,
+      enforceCollectData: true,
+    });
+
+    test("does not store the response even when the request asks for it", async () => {
+      checkAuth.mockImplementationOnce(keepsNoData);
+      const req = new Request("http://localhost:4000/v1/responses", {
+        method: "POST",
+        headers: { "Authorization": "Bearer test" },
+        body: JSON.stringify({ model: "test-model", input: "Hi", store: true }),
+      });
+
+      const res = await handleCreateResponseRequest(req);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as any;
+      expect(body.store).toBe(false);
+    });
+
+    test.each([
+      ["background", { model: "test-model", background: true, store: true }],
+      ["deep research", { model: "test-model-deep-research" }],
+    ])("rejects %s", async (_label, fields) => {
+      checkAuth.mockImplementationOnce(keepsNoData);
+      const req = new Request("http://localhost:4000/v1/responses", {
+        method: "POST",
+        headers: { "Authorization": "Bearer test" },
+        body: JSON.stringify({ input: "Hi", ...fields }),
+      });
+
+      const res = await handleCreateResponseRequest(req);
+      expect(res.status).toBe(403);
+      const body = (await res.json()) as any;
+      expect(body.error.message).toContain("does not store responses");
     });
   });
 

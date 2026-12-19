@@ -94,7 +94,7 @@ describe("forwardOpenAIStream", () => {
   const warn = spyOn(log, "warn");
 
   const dummyLogFields = {
-    auth: { keyId: "k", orgId: "o", applicationId: null, collectData: false },
+    auth: { keyId: "k", orgId: "o", applicationId: null, collectData: false, enforceCollectData: false },
     modelInfo: { model: "m", specifier: "m" },
     publicSpecifier: "pub-m",
     endpoint: "chat_completions" as const,
@@ -214,7 +214,7 @@ describe("forwardOpenAIStream usage recording", () => {
   const log = rootLogger.child({ name: "openai-forward-usage-test" });
 
   const logFields = {
-    auth: { keyId: "k", orgId: "o", applicationId: null, collectData: false },
+    auth: { keyId: "k", orgId: "o", applicationId: null, collectData: false, enforceCollectData: false },
     modelInfo: { model: "m", specifier: "m" },
     publicSpecifier: "pub-m",
     endpoint: "chat_completions" as const,

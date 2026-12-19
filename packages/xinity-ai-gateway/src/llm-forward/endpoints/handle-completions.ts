@@ -12,6 +12,7 @@ import {
   type NonStreamSpec,
   type StreamSpec,
 } from "../openai-forward";
+import { requestedStore } from "../usage";
 
 const log = rootLogger.child({ name: "handle-completions" });
 
@@ -105,7 +106,7 @@ export const handleCompletion = withEndpointGuards({
       endpoint: "completions" as const,
       inputMessages,
       callStartTime,
-      logCalls: body.store,
+      logCalls: requestedStore(auth, body.store),
       metadata: body.metadata ?? undefined,
     };
 
