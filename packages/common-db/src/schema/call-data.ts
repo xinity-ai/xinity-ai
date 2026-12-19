@@ -339,7 +339,7 @@ export const usageEventT = callDataSchema.table("usage_event", {
 }, table => [
   index("usage_event_organization_id_created_at_idx").on(table.organizationId, table.createdAt),
   index("usage_event_created_at_idx").on(table.createdAt),
-  index("usage_event_api_key_id_idx").on(table.apiKeyId),
+  index("usage_event_api_key_id_created_at_idx").on(table.apiKeyId, table.createdAt),
   index("usage_event_node_id_created_at_idx").on(table.nodeId, table.createdAt),
   index("usage_event_credential_id_created_at_idx").on(table.credentialId, table.createdAt).where(sql`${table.credentialId} IS NOT NULL`),
 ]);

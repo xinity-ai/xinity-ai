@@ -21,6 +21,8 @@ export const aiApiKeyT = pgTable("ai_api_key", {
     .references(() => aiApplicationT.id, { onDelete: "set null" }),
   enabled: boolean().notNull().default(true),
   collectData: boolean("collect_data").notNull().default(true),
+  enforceCollectData: boolean("enforce_collect_data").notNull().default(false),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
   createdByUserId: text("created_by_user_id")
     .references(() => userT.id, { onDelete: "set null" }),
   name: text().notNull(),
