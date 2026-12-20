@@ -60,7 +60,7 @@ type PreparedRequest = Omit<Authorized, "body"> & {
 async function prepareResponseRequest(req: Request): Promise<PreparedRequest | Response> {
   const authorized = await resolveAuthorizedModel(req);
   if (authorized instanceof Response) return authorized;
-  const { auth, body: rawBody, originalModel, modelInfo, deepResearch } = authorized;
+  const { auth, body: rawBody, originalModel, modelInfo } = authorized;
 
   const typeError = validateModelType(modelInfo, ["chat"]) ?? validateOperation(modelInfo, "responses");
   if (typeError) return typeError;
@@ -70,11 +70,6 @@ async function prepareResponseRequest(req: Request): Promise<PreparedRequest | R
     return validationError(parseResult.error);
   }
   const body = { ...parseResult.data, store: requestedStore(auth, parseResult.data.store) };
-
-  const keyKeepsNoData = auth.enforceCollectData && !auth.collectData;
-  if (keyKeepsNoData && (body.background || deepResearch)) {
-    return errorResponse("This API key does not store responses, which background mode and deep research require", 403);
-  }
 
   const input = body.input ?? body.messages ?? body.prompt;
   const normalized = normalizeMessages(input);
@@ -92,9 +87,6 @@ async function prepareResponseRequest(req: Request): Promise<PreparedRequest | R
 
   if (body.background && body.stream) {
     return errorResponse("'background' and 'stream' cannot both be true", 400);
-  }
-  if (body.background && body.store === false) {
-    return errorResponse("'background' requires 'store' to be true", 400);
   }
   if (hasTools && modelLacksToolSupport(modelInfo)) {
     return errorResponse("Model does not support tool use", 400);

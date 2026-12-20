@@ -81,7 +81,7 @@ On the endpoints that record content, two controls decide whether a call is reco
 - Per key: the `collectData` flag on the API key, set in the dashboard, is the default for its calls.
 - Per request: `"store"` in the request body overrides the key's flag for that call. `"store": false` keeps the call out of the record, and `"store": true` records it even when the key's flag is off.
 
-A key can also enforce its flag. The `store` field of its requests is then ignored, and the key's flag decides every call. A key that enforces no recording refuses background mode and [deep research](#deep-research) on `/v1/responses` with `403`, since both keep their result for later retrieval.
+A key can also enforce its flag. The `store` field of its requests is then ignored, and the key's flag decides every call.
 
 The image endpoints take no `store`, so the key's flag alone decides. A recorded image call keeps its prompt, its input and generated images, and the settings it ran with.
 
@@ -101,7 +101,7 @@ The gateway implements the OpenAI Responses API at `/v1/responses`:
 - Structured output via `text.format` (json_object, json_schema).
 - Reasoning effort control via `reasoning.effort`.
 
-Completed responses are cached with a configurable TTL (default: 1 hour).
+Completed responses are cached with a configurable TTL (default: 1 hour). A response that is not recorded, whether by `"store": false` or by its key, exists only in this cache. This includes background and deep research responses. It can be retrieved, or continued with `previous_response_id`, only until the TTL runs out.
 
 ## Image Generation
 

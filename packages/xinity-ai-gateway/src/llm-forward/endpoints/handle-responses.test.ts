@@ -374,7 +374,7 @@ describe("handleResponses", () => {
     expect(responseStore.has(body.id)).toBe(true);
   });
 
-  test("should reject background requests that opt out of storage", async () => {
+  test("runs background requests that opt out of storage without storing them", async () => {
     const req = new Request("http://localhost:4000/v1/responses", {
       method: "POST",
       headers: { "Authorization": "Bearer test" },
@@ -387,9 +387,10 @@ describe("handleResponses", () => {
     });
 
     const res = await handleCreateResponseRequest(req);
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(202);
     const body = (await res.json()) as any;
-    expect(body.error.message).toContain("'background' requires 'store' to be true");
+    const completed = await waitForResponseStatus(responseStore, body.id, "completed");
+    expect(completed?.store).toBe(false);
   });
 
   describe("call logging", () => {
@@ -447,21 +448,19 @@ describe("handleResponses", () => {
       expect(body.store).toBe(false);
     });
 
-    test.each([
-      ["background", { model: "test-model", background: true, store: true }],
-      ["deep research", { model: "test-model-deep-research" }],
-    ])("rejects %s", async (_label, fields) => {
+    test("runs background requests without storing them", async () => {
       checkAuth.mockImplementationOnce(keepsNoData);
       const req = new Request("http://localhost:4000/v1/responses", {
         method: "POST",
         headers: { "Authorization": "Bearer test" },
-        body: JSON.stringify({ input: "Hi", ...fields }),
+        body: JSON.stringify({ model: "test-model", input: "Hi", background: true, store: true }),
       });
 
       const res = await handleCreateResponseRequest(req);
-      expect(res.status).toBe(403);
+      expect(res.status).toBe(202);
       const body = (await res.json()) as any;
-      expect(body.error.message).toContain("does not store responses");
+      const completed = await waitForResponseStatus(responseStore, body.id, "completed");
+      expect(completed?.store).toBe(false);
     });
   });
 
