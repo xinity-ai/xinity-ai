@@ -3,9 +3,9 @@
   import Modal from "$lib/components/Modal.svelte";
   import DialogPanel from "$lib/components/DialogPanel.svelte";
   import CopyableValue from "$lib/components/CopyableValue.svelte";
-  import type { ApiKeyDto } from "$lib/orpc/dtos/api-key.dto";
   import { orpc } from "$lib/orpc/orpc-client";
   import { toastState } from "$lib/state/toast.svelte";
+  import { PAST_EXPIRY, futureExpiry, toDateTimeLocal } from "./expiry-input";
 
   // shadcn components
   import { Button } from "$lib/components/ui/button";
@@ -14,34 +14,23 @@
   import * as Alert from "$lib/components/ui/alert";
   import * as Select from "$lib/components/ui/select";
 
-  // Icons
-
-  type EditingKey = Pick<ApiKeyDto, "name" | "specifier" | "id" | "applicationId">;
   type Application = { id: string; name: string; description?: string | null };
 
   let {
-    editingKey = $bindable({ name: "", specifier: "", id: "", applicationId: null }),
     showModal = $bindable(false),
     applications = [],
   }: {
-    editingKey?: EditingKey;
     showModal?: boolean;
     applications?: Application[];
   } = $props();
 
-  const isNew = $derived(!editingKey?.id);
-
+  let name = $state("");
   let fullCreatedKeyValue = $state("");
   let saving = $state(false);
 
   let selectedApplicationId = $state("__none__");
   let newApplicationDescription = $state("");
-
-  $effect(() => {
-    if (showModal && !isNew) {
-      selectedApplicationId = editingKey.applicationId ?? "__none__";
-    }
-  });
+  let expiry = $state("");
 
   const willCreateApplication = $derived(selectedApplicationId === "__new__");
   const noApplication = $derived(selectedApplicationId === "__none__");
@@ -50,7 +39,7 @@
     selectedApplicationId === "__none__"
       ? "No default application"
       : selectedApplicationId === "__new__"
-        ? `Create new application "${editingKey.name || "..."}"`
+        ? `Create new application "${name || "..."}"`
         : applications.find((a) => a.id === selectedApplicationId)?.name ?? "Select...",
   );
 
@@ -58,25 +47,34 @@
     saving = true;
 
     const createPayload: any = {
-      name: editingKey.name,
+      name,
       enabled: true,
     };
 
     // Determine application handling
     if (willCreateApplication) {
-      if (!editingKey.name.trim()) {
+      if (!name.trim()) {
         toastState.add("Please enter a name for the API key", "error");
         saving = false;
         return;
       }
       createPayload.createApplication = {
-        name: editingKey.name,
+        name,
         description: newApplicationDescription || undefined,
       };
     } else if (!noApplication) {
       createPayload.applicationId = selectedApplicationId;
     }
     // If noApplication: key is created without a default application
+    if (expiry) {
+      const expiresAt = futureExpiry(expiry);
+      if (!expiresAt) {
+        toastState.add(PAST_EXPIRY, "error");
+        saving = false;
+        return;
+      }
+      createPayload.expiresAt = expiresAt;
+    }
 
     const { error, data: key } = await orpc.apiKey.create(createPayload);
 
@@ -86,39 +84,18 @@
       saving = false;
     } else {
       fullCreatedKeyValue = key.fullKey;
-      editingKey.specifier = key.specifier;
       saving = false;
       invalidate("resource:apikeys");
     }
   }
 
-  async function saveKey() {
-    saving = true;
-
-    const applicationId = noApplication ? null : selectedApplicationId;
-
-    const { error } = await orpc.apiKey.update({
-      name: editingKey.name,
-      id: editingKey.id,
-      applicationId,
-    });
-
-    if (error) {
-      console.error(error);
-      toastState.add("Failed to update API key", "error");
-    } else {
-      toastState.add("API key updated", "success");
-    }
-    invalidate("resource:apikeys");
-    saving = false;
+  function close() {
     showModal = false;
-  }
-
-  function cancelEdit() {
-    showModal = false;
+    name = "";
     fullCreatedKeyValue = "";
     selectedApplicationId = "__none__";
     newApplicationDescription = "";
+    expiry = "";
   }
 
   let nameInput: HTMLElement | undefined = $state();
@@ -130,24 +107,20 @@
   });
 </script>
 
-<!-- Key Edit Modal -->
-<Modal open={showModal} onClose={cancelEdit}>
+<Modal open={showModal} onClose={close}>
   <DialogPanel>
-    <h2 class="text-lg font-semibold mb-4">
-      {isNew ? "Generate New API Key" : "Edit API Key"}
-    </h2>
+    <h2 class="text-lg font-semibold mb-4">Generate New API Key</h2>
 
     <form
-      onsubmit={(e) => { e.preventDefault(); void (isNew ? createKey() : saveKey()); }}
+      onsubmit={(e) => { e.preventDefault(); void createKey(); }}
       class="space-y-4"
-      data-apikeyid={editingKey.id}
     >
       <div class="space-y-2">
         <Label for="keyName">Key Name</Label>
         <input
           type="text"
           id="keyName"
-          bind:value={editingKey.name}
+          bind:value={name}
           bind:this={nameInput}
           placeholder="e.g., Production API, Mobile App, etc."
           class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
@@ -162,9 +135,7 @@
           </Select.Trigger>
           <Select.Content portalProps={{ disabled: true }}>
             <Select.Item value="__none__" label="No default application" />
-            {#if isNew}
-              <Select.Item value="__new__" label={'Create new application "' + (editingKey.name || "...") + '"'} />
-            {/if}
+            <Select.Item value="__new__" label={'Create new application "' + (name || "...") + '"'} />
             {#each applications as app}
               <Select.Item value={app.id} label={app.name} />
             {/each}
@@ -177,7 +148,15 @@
         {/if}
       </div>
 
-      {#if isNew && willCreateApplication}
+      {#if !fullCreatedKeyValue}
+        <div class="space-y-2">
+          <Label for="keyExpiry">Expiry (optional)</Label>
+          <Input id="keyExpiry" type="datetime-local" bind:value={expiry} min={toDateTimeLocal(new Date())} />
+          <p class="text-xs text-muted-foreground">The key stops working at this time. It can be changed later on the key's page.</p>
+        </div>
+      {/if}
+
+      {#if willCreateApplication}
         <Alert.Root class="bg-primary/5 border-primary/20">
           <Alert.Description>
             <p class="text-sm font-medium mb-2">Creating new application</p>
@@ -203,33 +182,15 @@
             Make sure to copy this key now. You won't be able to see the full key again.
           </p>
         </div>
-      {:else if !isNew}
-        <div class="space-y-2">
-          <Label for="fullKey">Key Value</Label>
-          <Input
-            id="fullKey"
-            type="text"
-            value="{editingKey.specifier.substring(0, 8)}..."
-            readonly
-            class="font-mono text-sm bg-muted"
-          />
-          <p class="text-xs text-muted-foreground">
-            The start of the key is shown for ease of identification
-          </p>
-        </div>
       {/if}
 
       <div class="flex justify-end gap-2">
         {#if fullCreatedKeyValue}
-          <Button onclick={cancelEdit}>OK</Button>
+          <Button onclick={close}>OK</Button>
         {:else}
-          <Button variant="outline" type="button" onclick={cancelEdit}>Cancel</Button>
+          <Button variant="outline" type="button" onclick={close}>Cancel</Button>
           <Button type="submit" disabled={saving}>
-            {#if isNew}
-              {saving ? "Creating..." : "Create"}
-            {:else}
-              {saving ? "Saving..." : "Save"}
-            {/if}
+            {saving ? "Creating..." : "Create"}
           </Button>
         {/if}
       </div>

@@ -3,7 +3,6 @@
   import ApiExamples from "./ApiExamples.svelte";
   import KeyCreateModal from "./KeyCreateModal.svelte";
   import type { PageData } from "./$types";
-  import type { ApiKeyDto } from "$lib/orpc/dtos/api-key.dto";
   import NoOrganization from "$lib/components/NoOrganization.svelte";
 
   // shadcn components
@@ -16,12 +15,6 @@
   const applications = $derived(data.applications!);
 
   let showModal = $state(false);
-  let editingKey: Pick<ApiKeyDto, "name" | "specifier" | "id" | "applicationId"> = $state({
-    name: "",
-    specifier: "",
-    id: "",
-    applicationId: null,
-  });
 
   const docLinks = [
     { href: "/docs/quick-start/", icon: Rocket, title: "Quick Start Guide", description: "Get started with our API in minutes." },
@@ -39,7 +32,6 @@
   <NoOrganization />
 {:else}
   <KeyCreateModal
-    bind:editingKey
     bind:showModal
     applications={data.applications}
   />
@@ -50,7 +42,6 @@
     <div class="grid grid-cols-1 gap-6 compact:gap-3 lg:grid-cols-3">
       <ApiKeyListing
         bind:showModal
-        bind:editingKey
         apiKeys={data.apiKeys}
         {applications}
         userId={data.userId}

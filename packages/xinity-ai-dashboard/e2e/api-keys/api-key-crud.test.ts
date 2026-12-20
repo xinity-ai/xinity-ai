@@ -1,6 +1,7 @@
 import { describe, test } from "bun:test";
 import { ownerPage } from "../utils/browser";
-import { expectVisible, expectHidden } from "../utils/helpers";
+import type { Locator, Page } from "playwright-core";
+import { expectVisible, expectHidden, expectURL, waitFor } from "../utils/helpers";
 
 describe("API key CRUD", () => {
   test("API keys page loads with heading", async () => {
@@ -66,68 +67,64 @@ describe("API key CRUD", () => {
     }
   });
 
-  test("can toggle key enabled/disabled", async () => {
+  test("can deactivate and reactivate a key on its page", async () => {
     const { page, context } = await ownerPage();
     try {
-      await page.goto("/ai-api-keys/");
-      await page.waitForLoadState("networkidle");
+      await createKeyAndOpenPage(page, "e2e-toggle");
 
-      const deactivateBtn = page.getByRole("button", { name: "Deactivate" }).first();
-      if (await deactivateBtn.isVisible({ timeout: 5_000 }).catch(() => false)) {
-        await deactivateBtn.click();
+      const active = page.getByRole("switch", { name: "Active" });
+      await expectChecked(active, "true");
+      await active.click();
+      await expectChecked(active, "false");
+      await expectVisible(page.getByText("Inactive", { exact: true }));
 
-        // Should now show Activate
-        await page.getByRole("button", { name: "Activate" }).first().waitFor({ state: "visible", timeout: 5_000 });
-
-        // Toggle back
-        await page.getByRole("button", { name: "Activate" }).first().click();
-        await deactivateBtn.waitFor({ state: "visible", timeout: 5_000 });
-      }
+      await active.click();
+      await expectChecked(active, "true");
     } finally {
       await context.close();
     }
   });
 
-  test("can delete a key", async () => {
+  test("can delete a key on its page", async () => {
     const { page, context } = await ownerPage();
     try {
-      await page.goto("/ai-api-keys/");
-      await page.waitForLoadState("networkidle");
+      await createKeyAndOpenPage(page, "e2e-delete");
 
-      // Create a key specifically for this test so deletion is guaranteed to have a target
-      await page.getByRole("button", { name: /Generate New Key/ }).click();
-      await page.locator("#keyName").waitFor({ state: "visible", timeout: 5_000 });
-      await page.locator("#keyName").fill(`e2e-delete-${Date.now()}`);
+      await page.getByRole("button", { name: "Delete", exact: true }).click();
 
-      const appSelect = page.locator("#appSelect");
-      if (await appSelect.isVisible({ timeout: 2_000 }).catch(() => false)) {
-        await appSelect.click();
-        await page.getByRole("option", { name: /Create new application/ }).click();
-        const appDesc = page.locator("#appDesc");
-        if (await appDesc.isVisible({ timeout: 1_000 }).catch(() => false)) {
-          await appDesc.fill("E2E test application");
-        }
-      }
-
-      await page.getByRole("button", { name: "Create", exact: true }).click();
-      await page.locator("#fullKey").waitFor({ state: "visible", timeout: 10_000 });
-      await page.getByRole("button", { name: "OK", exact: true }).click();
-      await page.locator("#keyName").waitFor({ state: "hidden", timeout: 5_000 });
-
-      // Now delete it
-      const deleteBtn = page.getByRole("button", { name: "Delete" }).first();
-      await deleteBtn.waitFor({ state: "visible", timeout: 5_000 });
-      await deleteBtn.click();
-
-      // Confirmation modal
       const confirmDelete = page.getByRole("dialog").getByRole("button", { name: "Delete" });
       await confirmDelete.waitFor({ state: "visible", timeout: 15_000 });
       await confirmDelete.click();
 
-      // Toast confirmation
       await page.getByRole("alert").getByText(/Deleted API key/).waitFor({ state: "visible", timeout: 15_000 });
+      await expectURL(page, /\/ai-api-keys\/$/);
     } finally {
       await context.close();
     }
   });
 });
+
+async function createKeyAndOpenPage(page: Page, prefix: string) {
+  await page.goto("/ai-api-keys/");
+  await page.waitForLoadState("networkidle");
+
+  const keyName = `${prefix}-${Date.now()}`;
+  await page.getByRole("button", { name: /Generate New Key/ }).click();
+  await page.locator("#keyName").fill(keyName);
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await page.locator("#fullKey").waitFor({ state: "visible", timeout: 10_000 });
+  await page.getByRole("button", { name: "OK", exact: true }).click();
+  await page.locator("#keyName").waitFor({ state: "hidden", timeout: 5_000 });
+
+  await page.getByTitle(keyName).click();
+  await expectURL(page, /\/ai-api-keys\/[0-9a-f-]{36}\/$/);
+  await expectVisible(page.getByRole("heading", { name: keyName }));
+}
+
+async function expectChecked(toggle: Locator, checked: "true" | "false") {
+  await waitFor(async () => {
+    if ((await toggle.getAttribute("aria-checked")) !== checked) {
+      throw new Error(`Expected aria-checked=${checked}`);
+    }
+  });
+}
