@@ -28,8 +28,9 @@
   let confirmingDeletion = $state(false);
   let deleting = $state(false);
 
-  const canUpdate = $derived(permissions.can("apiKey", "update"));
-  const canDelete = $derived(permissions.can("apiKey", "delete"));
+  const mayChangeKey = $derived(data.key?.createdByUserId === data.user.id || permissions.can("apiKey", "manageAny"));
+  const canUpdate = $derived(mayChangeKey && permissions.can("apiKey", "update"));
+  const canDelete = $derived(mayChangeKey && permissions.can("apiKey", "delete"));
 
   function dayLabel(dateKey: string): string {
     const [, month, day] = dateKey.split("-").map(Number);

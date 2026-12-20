@@ -7,6 +7,8 @@ import { generateApiKey } from "$lib/server/lib/auth/api-key";
 import { pick } from "$lib/util";
 import { getDB } from "$lib/server/db";
 import { rootLogger } from "$lib/server/logging";
+import { hasOrgPermission } from "$lib/server/lib/auth/permissions";
+import type { Session } from "$lib/server/auth-server";
 
 const log = rootLogger.child({ name: "api-key.procedure" });
 
@@ -15,6 +17,24 @@ const matchActiveApiKeyInOrg = (keyId: string, orgId: string) =>
   sql`${aiApiKeyT.id} = ${keyId}
     AND ${aiApiKeyT.organizationId} = ${orgId}
     AND ${aiApiKeyT.deletedAt} IS NULL`;
+
+const requireChangeableKey = rootOs
+  .$context<App.Locals & { session: Session; activeOrganizationId: string }>()
+  .middleware(async ({ context, next, errors }, input: { id: string }) => {
+    const [key] = await getDB()
+      .select({ createdByUserId: aiApiKeyT.createdByUserId })
+      .from(aiApiKeyT)
+      .where(matchActiveApiKeyInOrg(input.id, context.activeOrganizationId))
+      .limit(1);
+    if (!key) {
+      throw errors.NOT_FOUND({ message: "API key not found" });
+    }
+    const createdTheKey = key.createdByUserId === context.session.user.id;
+    if (!createdTheKey && !(await hasOrgPermission(context.request.headers, context.activeOrganizationId, { apiKey: ["manageAny"] }))) {
+      throw errors.FORBIDDEN({ message: "Only the key's creator and the organization's owners and admins can change this key" });
+    }
+    return next();
+  });
 
 const listedColumns = pick(aiApiKeyT, "name", "enabled", "collectData", "enforceCollectData", "expiresAt", "specifier", "createdAt", "id", "applicationId", "createdByUserId");
 
@@ -222,6 +242,7 @@ const updateApiKey = rootOs
   .input(ApiKeyDto.pick({ id: true, name: true }).extend({
     applicationId: z.uuid().nullable().optional(),
   }))
+  .use(requireChangeableKey)
   .errors({
     NOT_FOUND: {},
   })
@@ -259,6 +280,7 @@ const deleteApiKey = rootOs
   .meta({ audit: { action: "apiKey.delete", resource: "apiKey", resourceId: { fromInput: "id" } } })
   .route({ method: "DELETE", path: "/{id}", tags, summary: "Soft Delete LLM API Key" })
   .input(ApiKeyDto.pick({ id: true }))
+  .use(requireChangeableKey)
   .handler(async ({ context, input }) => {
     const rlog = log.child({ traceId: context.traceId });
     rlog.info(input, "Soft deleting api key")
@@ -275,6 +297,7 @@ const toggleEnabled = rootOs
   .meta({ audit: { action: "apiKey.toggle_enabled", resource: "apiKey", resourceId: { fromInput: "id" }, captureInput: ["enabled"] } })
   .route({ method: "PATCH", path: "/{id}/toggle-enabled", tags, summary: "Enable/Disable LLM API Key" })
   .input(ApiKeyDto.pick({ id: true }).extend({ enabled: z.boolean().optional() }))
+  .use(requireChangeableKey)
   .handler(async ({ context, input, errors }) => {
     let enabled = input.enabled;
     const keySelector = matchActiveApiKeyInOrg(input.id, context.activeOrganizationId);
@@ -297,6 +320,7 @@ const toggleCollectData = rootOs
   .meta({ audit: { action: "apiKey.toggle_collect_data", resource: "apiKey", resourceId: { fromInput: "id" }, captureInput: ["collectData"] } })
   .route({ method: "PATCH", path: "/{id}/toggle-collect-data", tags, summary: "Toggle data collection for API key" })
   .input(ApiKeyDto.pick({ id: true }).extend({ collectData: z.boolean() }))
+  .use(requireChangeableKey)
   .handler(async ({ context, input }) => {
     await getDB()
       .update(aiApiKeyT)
@@ -317,6 +341,7 @@ const updateSettings = rootOs
     ({ expiresAt, collectData, enforceCollectData }) => [expiresAt, collectData, enforceCollectData].some((value) => value !== undefined),
     "Give at least one setting to change",
   ))
+  .use(requireChangeableKey)
   .errors({ NOT_FOUND: {} })
   .handler(async ({ context, input, errors }) => {
     const { id, ...settings } = input;
@@ -337,6 +362,7 @@ const rotateApiKey = rootOs
   .meta({ audit: { action: "apiKey.rotate", resource: "apiKey", resourceId: { fromInput: "id" } } })
   .route({ method: "POST", path: "/{id}/rotate", tags, summary: "Rotate the secret of an LLM API Key" })
   .input(ApiKeyDto.pick({ id: true }))
+  .use(requireChangeableKey)
   .output(ApiKeyDto.pick({ id: true, specifier: true }).extend({
     fullKey: z.string().describe("The new secret, returned only this once. The old secret keeps working until the gateway's cached entry for it expires, 2 minutes by default"),
   }))

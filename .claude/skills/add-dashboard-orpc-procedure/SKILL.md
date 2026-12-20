@@ -31,7 +31,7 @@ Defined in `packages/xinity-ai-dashboard/src/lib/roles.ts`:
 
 | Resource | Actions | DB Table |
 |----------|---------|----------|
-| apiKey | create, update, delete, read | `aiApiKeyT` |
+| apiKey | create, update, delete, read, manageAny | `aiApiKeyT` |
 | apiCall | read, delete | `apiCallT` |
 | apiCallResponse | create, update, delete, read | `apiCallResponseT` |
 | modelDeployment | create, update, delete, read | `modelDeploymentT` |
@@ -47,7 +47,7 @@ Defined in `packages/xinity-ai-dashboard/src/lib/roles.ts`:
 |------|-------------|
 | owner | All actions on all resources |
 | admin | All actions on all resources |
-| member | All actions on all resources |
+| member | All actions on all resources, except apiKey manageAny (update and delete only on keys they created) |
 | labeler | apiCallResponse (CUD), apiCall (R), model (R), aiApplication (R) |
 | viewer | apiCall (R), modelDeployment (R), model (R), apiCallResponse (R), aiApplication (R) |
 

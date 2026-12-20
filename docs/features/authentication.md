@@ -63,7 +63,7 @@ Users are assigned a role per organization. Roles control access to seven resour
 |---|---|---|
 | **owner** | Full access to all resources and organization settings | Can transfer ownership, delete the organization |
 | **admin** | Full access to all resources, admin-level org settings | Cannot delete the organization |
-| **member** | Full access to all resources except the audit log | Cannot manage organization settings, cannot read the audit log |
+| **member** | Full access to all resources except the audit log | Cannot manage organization settings, cannot read the audit log, can change and delete only the AI API keys they created |
 | **labeler** | Read calls, full labeling access, read models and applications | Designed for data annotators |
 | **viewer** | Read-only access to calls, deployments, models, responses, applications | No write access |
 | **pending** | No resource access | Placeholder for users awaiting role assignment |
