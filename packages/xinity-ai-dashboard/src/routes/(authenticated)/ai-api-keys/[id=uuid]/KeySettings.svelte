@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { invalidate } from "$app/navigation";
-  import type { ApiKeyDetailDto } from "$lib/orpc/dtos/api-key.dto";
+  import type { ApiKeyDetailDto, ApiKeySettingsDto } from "$lib/orpc/dtos/api-key.dto";
   import type { ApplicationDto } from "$lib/orpc/dtos/application.dto";
   import { orpc } from "$lib/orpc/orpc-client";
   import { toastState } from "$lib/state/toast.svelte";
@@ -71,8 +71,8 @@
     );
   }
 
-  function saveLogging(settings: { collectData?: boolean; enforceCollectData?: boolean }) {
-    return run(() => orpc.apiKey.updateSettings({ id: key.id, ...settings }), "Failed to update logging");
+  function saveLogging(change: { collectData?: boolean; settings?: Partial<ApiKeySettingsDto> }) {
+    return run(() => orpc.apiKey.updateSettings({ id: key.id, ...change }), "Failed to update logging");
   }
 
   function saveEnabled(enabled: boolean) {
@@ -148,7 +148,7 @@
       </label>
       <label class="flex items-center gap-2 text-sm">
         <Switch
-          bind:checked={() => key.enforceCollectData, (enforceCollectData) => void saveLogging({ enforceCollectData })}
+          bind:checked={() => key.settings.enforceCollectData, (enforceCollectData) => void saveLogging({ settings: { enforceCollectData } })}
           disabled={!canUpdate || saving}
         />
         Ignore the request's store field

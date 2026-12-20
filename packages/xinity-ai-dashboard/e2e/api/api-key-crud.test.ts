@@ -74,10 +74,10 @@ describe("API Key CRUD via /api/api-key", () => {
     const res = await ownerFetch(`/api/api-key/${createdKeyId}`, { method: "GET" });
 
     expect(res.status).toBe(200);
-    const key = (await res.json()) as ApiKeyResponse & { expiresAt: string | null; enforceCollectData: boolean; lastUsedAt: string | null };
+    const key = (await res.json()) as ApiKeyResponse & { expiresAt: string | null; settings: { enforceCollectData: boolean }; lastUsedAt: string | null };
     expect(key.id).toBe(createdKeyId);
     expect(key.expiresAt).toBeNull();
-    expect(key.enforceCollectData).toBe(false);
+    expect(key.settings.enforceCollectData).toBe(false);
     expect(key.lastUsedAt).toBeNull();
   });
 
@@ -85,14 +85,14 @@ describe("API Key CRUD via /api/api-key", () => {
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     const res = await ownerFetch(`/api/api-key/${createdKeyId}/settings`, {
       method: "PATCH",
-      body: JSON.stringify({ id: createdKeyId, expiresAt, collectData: false, enforceCollectData: true }),
+      body: JSON.stringify({ id: createdKeyId, expiresAt, collectData: false, settings: { enforceCollectData: true } }),
     });
     expect(res.status).toBe(200);
 
-    const key = (await (await ownerFetch(`/api/api-key/${createdKeyId}`, { method: "GET" })).json()) as { expiresAt: string; collectData: boolean; enforceCollectData: boolean };
+    const key = (await (await ownerFetch(`/api/api-key/${createdKeyId}`, { method: "GET" })).json()) as { expiresAt: string; collectData: boolean; settings: { enforceCollectData: boolean } };
     expect(new Date(key.expiresAt).toISOString()).toBe(expiresAt);
     expect(key.collectData).toBe(false);
-    expect(key.enforceCollectData).toBe(true);
+    expect(key.settings.enforceCollectData).toBe(true);
   });
 
   test("refuses an expiry in the past", async () => {
@@ -125,9 +125,9 @@ describe("API Key CRUD via /api/api-key", () => {
     expect(rotated.fullKey.startsWith(rotated.specifier)).toBe(true);
     expect(rotated.specifier).not.toBe(before.specifier);
 
-    const after = (await (await ownerFetch(`/api/api-key/${createdKeyId}`, { method: "GET" })).json()) as ApiKeyResponse & { enforceCollectData: boolean };
+    const after = (await (await ownerFetch(`/api/api-key/${createdKeyId}`, { method: "GET" })).json()) as ApiKeyResponse & { settings: { enforceCollectData: boolean } };
     expect(after.specifier).toBe(rotated.specifier);
-    expect(after.enforceCollectData).toBe(true);
+    expect(after.settings.enforceCollectData).toBe(true);
   });
 
   test("delete API key (soft delete)", async () => {

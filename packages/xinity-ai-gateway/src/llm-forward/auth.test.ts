@@ -24,6 +24,7 @@ mock.module("../db", () => ({ getDB: mockGetDB }));
 // --- Import under test ---
 
 import type { AuthResult } from "./auth";
+import type { ApiKeySettings } from "common-db";
 const { checkAuth } = await import("./auth");
 
 // --- Test data ---
@@ -38,7 +39,7 @@ const fakeApiKey = {
   organizationId: "org-456",
   applicationId: "app-789",
   collectData: true,
-  enforceCollectData: false,
+  settings: {} as ApiKeySettings,
   expiresAt: null as Date | null,
   enabled: true,
   deletedAt: null,
@@ -165,7 +166,7 @@ describe("checkAuth", () => {
 
   test("caches a key with a future expiry together with its expiry and logging enforcement", async () => {
     const expiresAt = new Date(Date.now() + 60_000);
-    mockQueryResult.push({ ...fakeApiKey, hash: FULL_KEY_VERIFIER, expiresAt, enforceCollectData: true });
+    mockQueryResult.push({ ...fakeApiKey, hash: FULL_KEY_VERIFIER, expiresAt, settings: { enforceCollectData: true } });
 
     const result = await checkAuth(makeBearerHeader());
 

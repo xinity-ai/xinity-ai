@@ -4,7 +4,7 @@ import { humanDateShort } from "$lib/util";
 
 export type KeyBadge = { label: string; variant: BadgeVariant; class: string };
 
-type BadgedKey = Pick<ApiKeyDto, "enabled" | "collectData" | "enforceCollectData" | "expiresAt">;
+type BadgedKey = Pick<ApiKeyDto, "enabled" | "collectData" | "settings" | "expiresAt">;
 
 const ACTIVE: KeyBadge = { label: "Active", variant: "default", class: "bg-success/15 text-success hover:bg-success/15" };
 const INACTIVE: KeyBadge = { label: "Inactive", variant: "destructive", class: "bg-destructive/15 text-destructive hover:bg-destructive/15" };
@@ -29,7 +29,7 @@ function expiryBadge(expiresAt: Date | null, now: number): KeyBadge | null {
 }
 
 export function keyBadges(key: BadgedKey, now = Date.now()): KeyBadge[] {
-  const loggingBadge = LOGGING_BADGES[`${key.enforceCollectData}:${key.collectData}`];
+  const loggingBadge = LOGGING_BADGES[`${key.settings.enforceCollectData}:${key.collectData}`];
   return [
     key.enabled ? ACTIVE : INACTIVE,
     expiryBadge(key.expiresAt, now),

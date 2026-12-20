@@ -1,8 +1,8 @@
 import { rootOs, withOrganization, requirePermission, auditMiddleware } from "../root";
 import { z } from "zod";
-import { ApiKeyDetailDto, ApiKeyDto, ApiKeyUsageDay } from "$lib/orpc/dtos/api-key.dto";
+import { ApiKeyDetailDto, ApiKeyDto, ApiKeySettingsDto, ApiKeyUsageDay } from "$lib/orpc/dtos/api-key.dto";
 import { commonInputFilter } from "$lib/orpc/dtos/common.dto";
-import { sql, max, aiApiKeyT, aiApplicationT, apiKeyVerifier, userT, usageEventT, usageSummaryT, type AnyColumn } from "common-db";
+import { sql, max, aiApiKeyT, aiApplicationT, apiKeyVerifier, userT, usageEventT, usageSummaryT, DEFAULT_API_KEY_SETTINGS, type AnyColumn, type ApiKeySettings } from "common-db";
 import { generateApiKey } from "$lib/server/lib/auth/api-key";
 import { pick } from "$lib/util";
 import { getDB } from "$lib/server/db";
@@ -36,7 +36,11 @@ const requireChangeableKey = rootOs
     return next();
   });
 
-const listedColumns = pick(aiApiKeyT, "name", "enabled", "collectData", "enforceCollectData", "expiresAt", "specifier", "createdAt", "id", "applicationId", "createdByUserId");
+const listedColumns = pick(aiApiKeyT, "name", "enabled", "collectData", "settings", "expiresAt", "specifier", "createdAt", "id", "applicationId", "createdByUserId");
+
+function withDefaultSettings<Key extends { settings: ApiKeySettings }>(key: Key) {
+  return { ...key, settings: { ...DEFAULT_API_KEY_SETTINGS, ...key.settings } };
+}
 
 const FutureExpiryInput = z.coerce.date()
   .refine((expiresAt) => expiresAt.getTime() > Date.now(), "An expiry must lie in the future")
@@ -51,7 +55,7 @@ export const createApiKey = rootOs
   .meta({ audit: { action: "apiKey.create", resource: "apiKey", resourceId: { fromOutput: "id" }, captureInput: ["name", "expiresAt"] } })
   .route({ path: "/", method: "POST", tags, summary: "Create LLM API Key" })
   .input(
-    ApiKeyDto.omit({ specifier: true, id: true, applicationId: true, collectData: true, enforceCollectData: true, expiresAt: true, createdByUserId: true, createdByUserName: true, ...commonInputFilter }).extend({
+    ApiKeyDto.omit({ specifier: true, id: true, applicationId: true, collectData: true, settings: true, expiresAt: true, createdByUserId: true, createdByUserName: true, ...commonInputFilter }).extend({
       createApplication: z.object({
         name: z.string(),
         description: z.string().optional(),
@@ -140,7 +144,7 @@ const listApiKey = rootOs.use(withOrganization)
       `)
       .orderBy(sql`${aiApiKeyT.createdAt} DESC, ${aiApiKeyT.id} DESC`)
       .limit(400);
-    return keys;
+    return keys.map(withDefaultSettings);
   });
 
 const getApiKey = rootOs.use(withOrganization)
@@ -169,7 +173,7 @@ const getApiKey = rootOs.use(withOrganization)
     }
     const lastUsedAt = newestEvent?.at ?? null;
     return {
-      ...key,
+      ...withDefaultSettings(key),
       lastUsedAt,
       lastUsedDay: lastUsedAt ? null : newestSummary?.day ?? null,
     };
@@ -332,22 +336,26 @@ const updateSettings = rootOs
   .use(withOrganization)
   .use(requirePermission({ apiKey: ["update"] }))
   .use(auditMiddleware)
-  .meta({ audit: { action: "apiKey.update_settings", resource: "apiKey", resourceId: { fromInput: "id" }, captureInput: ["expiresAt", "collectData", "enforceCollectData"] } })
+  .meta({ audit: { action: "apiKey.update_settings", resource: "apiKey", resourceId: { fromInput: "id" }, captureInput: ["expiresAt", "collectData", "settings"] } })
   .route({ method: "PATCH", path: "/{id}/settings", tags, summary: "Update settings of an LLM API Key" })
   .input(ApiKeyDto.pick({ id: true }).extend({
-    ...ApiKeyDto.pick({ collectData: true, enforceCollectData: true }).partial().shape,
+    collectData: ApiKeyDto.shape.collectData.optional(),
+    settings: ApiKeySettingsDto.partial().optional().describe("Settings to change, the others keep their values"),
     expiresAt: FutureExpiryInput.nullable().optional().describe("When the API key stops working, null to remove the expiry"),
   }).refine(
-    ({ expiresAt, collectData, enforceCollectData }) => [expiresAt, collectData, enforceCollectData].some((value) => value !== undefined),
+    ({ expiresAt, collectData, settings }) => [expiresAt, collectData, settings].some((value) => value !== undefined),
     "Give at least one setting to change",
   ))
   .use(requireChangeableKey)
   .errors({ NOT_FOUND: {} })
   .handler(async ({ context, input, errors }) => {
-    const { id, ...settings } = input;
+    const { id, settings, ...columns } = input;
     const updated = await getDB()
       .update(aiApiKeyT)
-      .set(settings)
+      .set({
+        ...columns,
+        ...(settings && { settings: sql`${aiApiKeyT.settings} || ${JSON.stringify(settings)}::jsonb` }),
+      })
       .where(matchActiveApiKeyInOrg(id, context.activeOrganizationId))
       .returning({ id: aiApiKeyT.id });
     if (updated.length === 0) {

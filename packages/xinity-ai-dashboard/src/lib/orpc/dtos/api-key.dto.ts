@@ -3,6 +3,12 @@
  */
 import { z } from "zod";
 import { CommonDto } from "./common.dto";
+import type { ApiKeySettings } from "common-db";
+
+export type ApiKeySettingsDto = z.infer<typeof ApiKeySettingsDto>;
+export const ApiKeySettingsDto = z.object({
+  enforceCollectData: z.boolean().describe("Whether collectData applies to every call, ignoring the request's store field"),
+}) satisfies z.ZodType<Required<ApiKeySettings>>;
 
 export type ApiKeyDto = z.infer<typeof ApiKeyDto>;
 export const ApiKeyDto = CommonDto.extend({
@@ -11,7 +17,7 @@ export const ApiKeyDto = CommonDto.extend({
   enabled: z.boolean().describe("Flag to en- or disable the api key temporarily"),
   applicationId: z.uuid().nullable().describe("Default application for this API key (optional)"),
   collectData: z.boolean().describe("Whether this API key logs call data"),
-  enforceCollectData: z.boolean().describe("Whether collectData applies to every call, ignoring the request's store field"),
+  settings: ApiKeySettingsDto,
   expiresAt: z.date().nullable().describe("When the API key stops working, null when it never expires"),
   createdByUserId: z.string().nullable().describe("User who created this API key"),
   createdByUserName: z.string().nullable().describe("Name of the user who created this API key"),

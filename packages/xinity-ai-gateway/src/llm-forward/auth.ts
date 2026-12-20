@@ -1,4 +1,4 @@
-import { aiApiKeyT, sql, hashApiKey, apiKeyVerifier, SHA256_VERIFIER_PREFIX, type AiApiKey } from "common-db";
+import { aiApiKeyT, sql, hashApiKey, apiKeyVerifier, SHA256_VERIFIER_PREFIX, DEFAULT_API_KEY_SETTINGS, type AiApiKey } from "common-db";
 import { getDB } from "../db";
 import { cache } from "../cache";
 import { timingSafeEqual } from "node:crypto";
@@ -149,7 +149,8 @@ function rejectAndCache(keyHash: string, detail: string): Response {
   return genericUnauthorized(detail);
 }
 
-type CachedKey = Pick<AiApiKey, "organizationId" | "id" | "applicationId" | "collectData" | "enforceCollectData"> & {
+type CachedKey = Pick<AiApiKey, "organizationId" | "id" | "applicationId" | "collectData"> & {
+  enforceCollectData: boolean;
   expiresAtMs: number | null;
 };
 type CachedAuth = CachedKey | { fail: string };
@@ -160,7 +161,7 @@ function toCacheEntry(key: AiApiKey): CachedKey {
     id: key.id,
     applicationId: key.applicationId,
     collectData: key.collectData,
-    enforceCollectData: key.enforceCollectData,
+    enforceCollectData: { ...DEFAULT_API_KEY_SETTINGS, ...key.settings }.enforceCollectData,
     expiresAtMs: key.expiresAt?.getTime() ?? null,
   };
 }
