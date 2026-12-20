@@ -27,13 +27,13 @@ A failed action is recorded as well as a successful one, with `result: "failure"
 
 ## Audited actions
 
-53 actions across 13 resource families.
+55 actions across 13 resource families.
 
 | Family | Actions |
 |---|---|
 | `account` | `change_password`, `create_dashboard_api_key`, `delete_dashboard_api_key`, `delete_passkey`, `disable_2fa`, `enable_2fa`, `request_password_reset`, `sign_in`, `sign_in_sso`, `sign_out`, `sign_up`, `verify_email` |
 | `instanceAdmin` | `add_user_to_org`, `ban_user`, `convert_legacy_calls`, `create_user`, `move_media_to_s3`, `remove_user_from_org`, `reset_user_password`, `set_email_verified`, `set_sso_self_manage`, `unban_user`, `update_user_role` |
-| `apiKey` | `create`, `delete`, `toggle_collect_data`, `toggle_enabled`, `update` |
+| `apiKey` | `create`, `delete`, `rotate`, `toggle_collect_data`, `toggle_enabled`, `update`, `update_settings` |
 | `modelDeployment` | `create`, `delete`, `retry`, `toggle_enabled`, `update` |
 | `aiApplication` | `create`, `delete`, `update` |
 | `apiCall` | `delete`, `reassign_application`, `update_metadata` |
