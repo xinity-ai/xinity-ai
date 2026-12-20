@@ -53,7 +53,7 @@ export async function ensureE2EReady(): Promise<void> {
   // 2. Run setup if auth state is missing, invalid, or expired
   let needsSetup = false;
 
-  if (!existsSync(STORAGE_STATE.owner) || !existsSync(STORAGE_STATE.viewer) || !existsSync(API_KEY_STATE)) {
+  if (!existsSync(STORAGE_STATE.owner) || !existsSync(STORAGE_STATE.viewer) || !existsSync(STORAGE_STATE.member) || !existsSync(API_KEY_STATE)) {
     needsSetup = true;
   } else {
     try {

@@ -14,7 +14,6 @@ export type SetupState = {
 }
 
 let _state: SetupState | null = null;
-let _ownerCookies: string | null = null;
 
 export async function getSetupState(): Promise<SetupState> {
   await ensureE2EReady();
@@ -33,31 +32,32 @@ export async function getSetupState(): Promise<SetupState> {
   return parsed;
 }
 
-/** Load owner cookies from the saved storage state (same session as browser tests). */
-async function getOwnerCookies(): Promise<string> {
-  if (_ownerCookies) return _ownerCookies;
+const cookiesByState = new Map<string, string>();
+
+async function getStoredCookies(storagePath: string): Promise<string> {
+  const cached = cookiesByState.get(storagePath);
+  if (cached) return cached;
 
   await ensureE2EReady();
 
-  if (!existsSync(STORAGE_STATE.owner)) {
-    throw new Error(`Owner storage state not found at ${STORAGE_STATE.owner}. Run setup first.`);
+  if (!existsSync(storagePath)) {
+    throw new Error(`Storage state not found at ${storagePath}. Run setup first.`);
   }
 
-  const storageState = JSON.parse(readFileSync(STORAGE_STATE.owner, "utf-8")) as StorageState;
-  _ownerCookies = storageState.cookies
+  const storageState = JSON.parse(readFileSync(storagePath, "utf-8")) as StorageState;
+  const cookies = storageState.cookies
     .map((c) => `${c.name}=${c.value}`)
     .join("; ");
-
-  return _ownerCookies;
+  cookiesByState.set(storagePath, cookies);
+  return cookies;
 }
 
 export function apiUrl(path: string): string {
   return `${BASE_URL}${path}`;
 }
 
-/** Make an authenticated request to the dashboard API as the owner. */
-export async function ownerFetch(path: string, init?: RequestInit): Promise<Response> {
-  const cookies = await getOwnerCookies();
+async function fetchAs(storagePath: string, path: string, init?: RequestInit): Promise<Response> {
+  const cookies = await getStoredCookies(storagePath);
   return fetch(apiUrl(path), {
     ...init,
     headers: {
@@ -67,4 +67,14 @@ export async function ownerFetch(path: string, init?: RequestInit): Promise<Resp
       ...init?.headers,
     },
   });
+}
+
+/** Make an authenticated request to the dashboard API as the owner. */
+export function ownerFetch(path: string, init?: RequestInit): Promise<Response> {
+  return fetchAs(STORAGE_STATE.owner, path, init);
+}
+
+/** Make an authenticated request to the dashboard API as a member of the owner's org. */
+export function memberFetch(path: string, init?: RequestInit): Promise<Response> {
+  return fetchAs(STORAGE_STATE.member, path, init);
 }

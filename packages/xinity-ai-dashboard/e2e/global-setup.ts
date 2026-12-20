@@ -1,5 +1,5 @@
 /**
- * API-based setup: bootstraps the owner via /api/onboarding/cli, signs the viewer up through Better Auth,
+ * API-based setup: bootstraps the owner via /api/onboarding/cli, signs the viewer and member up through Better Auth,
  * signs them in to get session cookies, saves Playwright storage state files.
  *
  * Can be run standalone (`bun run e2e/global-setup.ts`) or imported.
@@ -7,6 +7,7 @@
 import {
   OWNER,
   VIEWER,
+  MEMBER,
   TEST_ORG,
   STORAGE_STATE,
   API_KEY_STATE,
@@ -301,6 +302,41 @@ async function getOrgInvitations(cookies: string): Promise<InvitationResponse[]>
   return Array.isArray(data?.invitations) ? data.invitations : [];
 }
 
+type TestUser = { name: string; email: string; password: string };
+
+async function joinOwnerOrg(user: TestUser, role: string, orgId: string, ownerCookieStr: string, storagePath: string): Promise<void> {
+  console.log(`  Inviting ${user.email} to org as ${role}...`);
+  await inviteMember(user.email, role, orgId, ownerCookieStr);
+  await ensureSignedUp(user);
+
+  const signInRes = await signIn(user);
+  let cookieStr = cookieString(parseCookies(signInRes));
+
+  const orgsRes = await fetch(apiUrl("/api/auth/organization/list"), {
+    headers: { Cookie: cookieStr, Origin: BASE_URL },
+  });
+  const orgs = (orgsRes.ok ? await orgsRes.json() : []) as OrgResponse[];
+
+  if (orgs.some((o) => o.id === orgId)) {
+    console.log(`  ${user.email} is already a member of the org.`);
+  } else {
+    const findPending = async () =>
+      (await getOrgInvitations(ownerCookieStr)).find((inv) => inv.email === user.email && inv.status === "pending");
+    let pending = await findPending();
+    if (!pending) {
+      console.log("  No pending invitation found. Sending a new invite...");
+      await inviteMember(user.email, role, orgId, ownerCookieStr);
+      pending = await findPending();
+    }
+    if (pending) {
+      await acceptInvitation(pending.id, cookieStr);
+    }
+  }
+
+  cookieStr = await setActiveOrg(orgId, cookieStr);
+  await writeStorageState(storagePath, parseCookiesFromString(cookieStr));
+}
+
 // ─── Main ───────────────────────────────────────────────────────────
 
 export async function runSetup(): Promise<{ ownerApiKey: string; orgId: string }> {
@@ -321,55 +357,11 @@ export async function runSetup(): Promise<{ ownerApiKey: string; orgId: string }
   ownerCookieStr = await setActiveOrg(ownerResult.orgId, ownerCookieStr);
   await writeStorageState(STORAGE_STATE.owner, parseCookiesFromString(ownerCookieStr));
 
-  // ── 3. Invite viewer to owner's org ───────────────────────────
-  console.log("  Inviting viewer to org...");
-  await inviteMember(VIEWER.email, "viewer", ownerResult.orgId, ownerCookieStr);
+  // ── 3. Viewer and member join the owner's org ──────────────
+  await joinOwnerOrg(VIEWER, "viewer", ownerResult.orgId, ownerCookieStr, STORAGE_STATE.viewer);
+  await joinOwnerOrg(MEMBER, "member", ownerResult.orgId, ownerCookieStr, STORAGE_STATE.member);
 
-  // ── 4. Create viewer user ─────────────────────────────────────
-  console.log("  Creating viewer user...");
-  await ensureSignedUp(VIEWER);
-
-  // ── 5. Accept invitation as viewer ────────────────────────────
-  console.log("  Accepting invitation as viewer...");
-  const viewerSignInRes = await signIn(VIEWER);
-  let viewerCookieStr = cookieString(parseCookies(viewerSignInRes));
-
-  // Check if viewer is already a member of the owner's org
-  const viewerOrgsRes = await fetch(apiUrl("/api/auth/organization/list"), {
-    headers: { Cookie: viewerCookieStr, Origin: BASE_URL },
-  });
-  const viewerOrgs = (viewerOrgsRes.ok ? await viewerOrgsRes.json() : []) as OrgResponse[];
-  const alreadyMember = viewerOrgs.some((o) => o.id === ownerResult.orgId);
-
-  if (!alreadyMember) {
-    // Get pending invitation from owner's org data
-    const invitations = await getOrgInvitations(ownerCookieStr);
-    const pending = invitations.find(
-      (inv) => inv.email === VIEWER.email && inv.status === "pending",
-    );
-    if (pending) {
-      await acceptInvitation(pending.id, viewerCookieStr);
-    } else {
-      console.log("  No pending invitation found. Sending a new invite...");
-      await inviteMember(VIEWER.email, "viewer", ownerResult.orgId, ownerCookieStr);
-      // Re-fetch invitations to get the new one
-      const newInvitations = await getOrgInvitations(ownerCookieStr);
-      const newPending = newInvitations.find(
-        (inv) => inv.email === VIEWER.email && inv.status === "pending",
-      );
-      if (newPending) {
-        await acceptInvitation(newPending.id, viewerCookieStr);
-      }
-    }
-  } else {
-    console.log("  Viewer is already a member of the org.");
-  }
-
-  // ── 6. Set active org for viewer and save state ───────────────
-  viewerCookieStr = await setActiveOrg(ownerResult.orgId, viewerCookieStr);
-  await writeStorageState(STORAGE_STATE.viewer, parseCookiesFromString(viewerCookieStr));
-
-  // ── 7. Persist state for API tests ────────────────────────────
+  // ── 4. Persist state for API tests ────────────────────────────
   const apiKeyState = {
     ownerApiKey: ownerResult.dashboardApiKey,
     orgId: ownerResult.orgId,

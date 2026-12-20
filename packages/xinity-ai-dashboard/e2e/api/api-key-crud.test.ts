@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import { ownerFetch } from "./api-helpers";
+import { memberFetch, ownerFetch } from "./api-helpers";
 
 /** Subset of API key fields used across these tests. */
 type ApiKeyResponse = {
@@ -143,5 +143,50 @@ describe("API Key CRUD via /api/api-key", () => {
     const keys = (await listRes.json()) as ApiKeyResponse[];
     const found = keys.find((k) => k.id === createdKeyId);
     expect(found).toBeUndefined();
+  });
+});
+
+describe("API key changes are limited to the creator and organization admins", () => {
+  async function createKey(fetchAs: typeof ownerFetch, name: string): Promise<string> {
+    const res = await fetchAs("/api/api-key/", {
+      method: "POST",
+      body: JSON.stringify({ name, enabled: true }),
+    });
+    expect(res.status).toBe(200);
+    return ((await res.json()) as ApiKeyResponse).id;
+  }
+
+  const changes = (id: string) => [
+    { name: "update", path: `/api/api-key/${id}`, method: "PATCH", body: { id, name: `Renamed ${suffix}` } },
+    { name: "updateSettings", path: `/api/api-key/${id}/settings`, method: "PATCH", body: { id, collectData: false } },
+    { name: "toggleEnabled", path: `/api/api-key/${id}/toggle-enabled`, method: "PATCH", body: { id, enabled: true } },
+    { name: "toggleCollectData", path: `/api/api-key/${id}/toggle-collect-data`, method: "PATCH", body: { id, collectData: true } },
+    { name: "rotate", path: `/api/api-key/${id}/rotate`, method: "POST", body: { id } },
+    { name: "delete", path: `/api/api-key/${id}`, method: "DELETE", body: { id } },
+  ];
+
+  test("a member cannot change a key someone else created", async () => {
+    const id = await createKey(ownerFetch, `E2E Owner Key ${suffix}`);
+    for (const change of changes(id)) {
+      const res = await memberFetch(change.path, { method: change.method, body: JSON.stringify(change.body) });
+      expect({ change: change.name, status: res.status }).toEqual({ change: change.name, status: 403 });
+    }
+    expect((await ownerFetch(`/api/api-key/${id}`, { method: "GET" })).status).toBe(200);
+  });
+
+  test("a member can change a key they created", async () => {
+    const id = await createKey(memberFetch, `E2E Member Key ${suffix}`);
+    for (const change of changes(id)) {
+      const res = await memberFetch(change.path, { method: change.method, body: JSON.stringify(change.body) });
+      expect({ change: change.name, status: res.status }).toEqual({ change: change.name, status: 200 });
+    }
+  });
+
+  test("an owner can change a key a member created", async () => {
+    const id = await createKey(memberFetch, `E2E Member Key for Owner ${suffix}`);
+    for (const change of changes(id)) {
+      const res = await ownerFetch(change.path, { method: change.method, body: JSON.stringify(change.body) });
+      expect({ change: change.name, status: res.status }).toEqual({ change: change.name, status: 200 });
+    }
   });
 });
