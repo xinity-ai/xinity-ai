@@ -41,6 +41,22 @@ describe("fetchWebContent", () => {
     expect(result.truncated).toBe(false);
   });
 
+  test("decodes character references in the title and description", async () => {
+    safeFetchImpl = async () => htmlResponse(`
+      <html>
+      <head>
+        <title>Tom &amp; Jerry &#8211; &quot;Cartoons&quot;</title>
+        <meta name="description" content="Cats &amp; mice &lt;3">
+      </head>
+      <body><p>Content</p></body>
+      </html>
+    `);
+
+    const result = await fetchWebContent("https://example.com");
+    expect(result.title).toBe("Tom & Jerry \u2013 \"Cartoons\"");
+    expect(result.description).toBe("Cats & mice <3");
+  });
+
   test("strips script, style, and noscript from HTML", async () => {
     safeFetchImpl = async () => htmlResponse(`
       <html><body>
@@ -125,16 +141,25 @@ describe("fetchWebContent", () => {
     expect(result.error).toContain("No content extracted");
   });
 
-  test("handles GFM tables in HTML", async () => {
+  test("converts HTML tables to markdown tables", async () => {
     safeFetchImpl = async () => htmlResponse(`
       <html><body>
-        <table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>
+        <p>Before</p>
+        <table>
+          <thead><tr><th>A</th><th>B</th></tr></thead>
+          <tbody>
+            <tr><td>1</td><td>x | y</td></tr>
+            <tr><td><strong>2</strong></td><td>line<br>break</td></tr>
+          </tbody>
+        </table>
+        <p>After</p>
       </body></html>
     `);
 
     const result = await fetchWebContent("https://example.com");
     expect(result.success).toBe(true);
-    expect(result.content).toContain("| A | B |");
-    expect(result.content).toContain("| 1 | 2 |");
+    expect(result.content).toBe(
+      "Before\n\n| A | B |\n| --- | --- |\n| 1 | x \\| y |\n| **2** | line break |\n\nAfter",
+    );
   });
 });

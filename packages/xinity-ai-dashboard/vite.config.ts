@@ -1,5 +1,4 @@
 import tailwindcss from '@tailwindcss/vite';
-import devtoolsJson from 'vite-plugin-devtools-json';
 import adapter from '@sveltejs/adapter-bun';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
@@ -118,7 +117,6 @@ export default defineConfig({
 				},
 			},
 		}),
-		devtoolsJson(),
 		bundledModuleList()
 	],
 	// A plain alias rather than a `#lib` subpath import, which would demand file extensions on every
