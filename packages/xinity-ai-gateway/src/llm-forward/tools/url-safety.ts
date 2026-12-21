@@ -25,6 +25,9 @@ const BLOCKED_IPV4_SUBNETS: [string, number][] = [
 
 const BLOCKED_IPV6_SUBNETS: [string, number][] = [
   ["::", 96],     // Unspecified, loopback, deprecated IPv4-compatible
+  ["64:ff9b:1::", 48], // Local-use NAT64 (RFC 8215)
+  ["2001::", 32], // Teredo
+  ["2002::", 16], // 6to4 (deprecated, RFC 7526)
   ["fc00::", 7],  // Unique-local (RFC 4193)
   ["fe80::", 10], // Link-local
   ["fec0::", 10], // Site-local (deprecated)
