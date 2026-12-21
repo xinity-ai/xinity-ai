@@ -1,4 +1,4 @@
-import { describe, test, expect, mock, beforeAll, afterAll, jest, afterEach } from "bun:test";
+import { describe, test, expect, mock, beforeAll, afterAll, beforeEach, jest, afterEach } from "bun:test";
 import { makeHoldingBackend, mockBackendFetch, modelFound } from "./test-helpers";
 
 
@@ -251,4 +251,39 @@ describe("handleCompletion, usage recording", () => {
       expect(recordUsageEvent.mock.calls[0]![0]).toMatchObject({ success: true, logged: false, inputTokens: 0, outputTokens: 0 });
     });
   }
+});
+
+describe("handleCompletion, request defaults", () => {
+  function completionRequest(body: Record<string, unknown>): Request {
+    return new Request("http://localhost:4000/v1/completions", {
+      method: "POST",
+      headers: { "Authorization": "Bearer test" },
+      body: JSON.stringify({ model: "test-model", prompt: "Hi", ...body }),
+    });
+  }
+
+  beforeEach(() => {
+    getModelInfo.mockImplementationOnce(async () => modelFound({
+      target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
+      specifier: "test-model",
+      model: "test-model",
+      tags: [],
+      requestParams: { top_k: "number" },
+      requestDefaults: { top_k: 20, "mm_processor_kwargs.base_size": 2048 },
+      maxContextLength: 131072,
+      release: () => {},
+    }));
+  });
+
+  test("sends the model's defaults when the client sends nothing", async () => {
+    await handleCompletion(completionRequest({}));
+
+    expect(lastUpstreamBody).toMatchObject({ top_k: 20, mm_processor_kwargs: { base_size: 2048 } });
+  });
+
+  test("lets an allowlisted client value replace a default and keeps the fixed one", async () => {
+    await handleCompletion(completionRequest({ top_k: 5, mm_processor_kwargs: { base_size: 1024 } }));
+
+    expect(lastUpstreamBody).toMatchObject({ top_k: 5, mm_processor_kwargs: { base_size: 2048 } });
+  });
 });
