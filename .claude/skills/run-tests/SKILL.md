@@ -7,7 +7,18 @@ description: End-to-end verification that every test suite in the workspace runs
 
 End-to-end procedure for verifying every test suite in the workspace runs green locally. Use when validating dependency changes, refactors, or anything else that could plausibly affect runtime behavior across packages. Runs in three sequential phases: non-dashboard package tests, system tests, then dashboard tests.
 
-## Phase 0: kick off the dashboard build in the background
+## Phase 0: env files, ports, dashboard build
+
+`.env` files are gitignored, so a fresh worktree has none. Create the missing ones from their examples before anything else. Existing files are kept, and the copies stay in place after the run:
+
+```bash
+find . -name 'example.env' -not -path '*/node_modules/*' | while read -r f; do
+  target="${f%/example.env}/.env"
+  [ -f "$target" ] || cp "$f" "$target"
+done
+```
+
+Check with `ss -ltnp` that the ports the run needs (5173, 8090, 5432, 6379, 8025, 1025) are free. A listener this session did not start belongs to someone else, often another worktree or the user's own `vite dev` on 5173. List what holds them in one question and ask whether to stop them. Never run the suite against a server this session did not start. Check again on every rerun.
 
 Phase 3 needs the dashboard's production build before its preview server can start. The build takes a couple of minutes, so kick it off as a background task right at the beginning so it overlaps with phases 1 and 2:
 
@@ -47,7 +58,7 @@ done
 
 Run the discovered packages' `bun run test` scripts in parallel via separate `Bash` tool calls in a single message. They are independent: no shared state, no services. Every package must report 0 fails.
 
-Report counts back as a small table. If any package fails, surface the failure and stop. Do not modify test code without instruction.
+Report counts back as a small table. A failure is real, since main is always green: fix it. If the fix needs any compromise, ask first.
 
 ## Phase 2: system tests
 
@@ -86,10 +97,12 @@ xinity-ai-gateway: 235 pass
 ...
 ```
 
-After all three phases pass, summarize as a single table. If anything failed, surface the failure clearly and stop. Do not attempt to repair test code without instruction.
+After all three phases pass, summarize as a single table. Failures get fixed, never called pre-existing. If a fix needs any compromise, ask first.
 
 ## Common issues
 
 - **`Cannot find module 'X'` from a test**: the package likely imports a dep it does not declare in its own `package.json` (was relying on bun hoisting). Add it as a direct devDep on the package that imports it.
 - **Dashboard e2e timeouts**: preview server probably is not running, or `LOG_LEVEL=info` was forgotten and stdout is overflowing. Check both before retrying.
 - **System tests cannot reach Postgres**: docker stack is not up. Run `docker compose up -d` yourself.
+- **`DB_CONNECTION_URL is not set`**: the `.env` files are missing. Run the copy loop from phase 0.
+- **Global setup fails with "This instance is already set up"**: the worktree's `default` database needs to be empty. Ask before resetting it, with these commands, and only ever for this worktree's own stack. Stop the preview first, since it holds connections. Then run `docker exec <name>-db-1 psql -U tester -d postgres -c 'DROP DATABASE "default" WITH (FORCE);' -c 'CREATE DATABASE "default" OWNER tester;'`. Then, in `packages/common-db`, run `DB_CONNECTION_URL=postgresql://tester:example@localhost/default bun --bun drizzle-kit migrate`.
