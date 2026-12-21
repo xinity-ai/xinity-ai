@@ -1,7 +1,7 @@
 import { z } from "zod";
 import {
   errorResponse,
-  extractAllowedRequestParams,
+  resolveRequestParams,
   modelLacksToolSupport,
   modelLacksVisionSupport,
 } from "../util";
@@ -272,10 +272,7 @@ export const handleChatCompletion = withEndpointGuards({
     if (body.structured_outputs) {
       fetchBody.structured_outputs = body.structured_outputs;
     }
-    const extraParams = extractAllowedRequestParams(rawBody, modelInfo.requestParams);
-    if (extraParams) {
-      Object.assign(fetchBody, extraParams);
-    }
+    Object.assign(fetchBody, resolveRequestParams(rawBody, modelInfo));
     // After the merge, so a model's request params cannot turn off the usage that recording needs.
     if (body.stream) {
       fetchBody.stream_options = streamOptions(modelInfo.target);

@@ -4,7 +4,7 @@ import { recordBackendError } from "../metrics";
 import { BLOCKED_REQUEST_PARAM_PREFIXES } from "common-env/model-catalog";
 import type { ProviderOperation } from "common-env";
 import { isMediaPartInvalid, isMediaTooLarge, isMediaTypeUnsupported } from "../media-store";
-import type { FailedLookup, ModelLookupFailure } from "./model-data";
+import type { FailedLookup, ModelInfo, ModelLookupFailure } from "./model-data";
 import { capabilitiesKnown, offersOperation, targetLogFields, type ForwardTarget } from "./forward-target";
 
 export { toModelMessages } from "./message-convert";
@@ -223,31 +223,39 @@ function writeAtDotPath(target: Record<string, unknown>, segments: string[], val
   const ancestors = segments.slice(0, -1);
   let cursor = target;
   for (const key of ancestors) {
-    if (!(key in cursor)) cursor[key] = {};
+    const next = cursor[key];
+    if (next === null || typeof next !== "object") {
+      cursor[key] = {};
+    }
     cursor = cursor[key] as Record<string, unknown>;
   }
   cursor[leaf] = value;
 }
 
+function isBlockedPath(segments: string[]): boolean {
+  return BLOCKED_REQUEST_PARAM_PREFIXES.includes(segments[0] ?? "");
+}
+
 /**
- * Extracts allowed request-level parameters from a raw request body based on
- * the model's requestParams allowlist. Returns a nested object suitable for
- * merging into the fetch body, or undefined if nothing matched.
- *
- * Each entry in `allowedParams` is a dot-path (e.g. "chat_template_kwargs.enable_thinking")
- * mapped to a primitive type name ("boolean", "number", "string").
+ * Extra engine parameters for one request, nested from their dot-paths: the model's
+ * requestDefaults, with allowlisted client values on top.
  */
-export function extractAllowedRequestParams(
+export function resolveRequestParams(
   rawBody: Record<string, unknown>,
-  allowedParams: Record<string, string> | undefined,
-): Record<string, unknown> | undefined {
-  if (!allowedParams || Object.keys(allowedParams).length === 0) return undefined;
+  modelInfo: Pick<ModelInfo, "requestParams" | "requestDefaults">,
+): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
 
-  let result: Record<string, unknown> | undefined;
-
-  for (const [dotPath, typeName] of Object.entries(allowedParams)) {
+  for (const [dotPath, value] of Object.entries(modelInfo.requestDefaults ?? {})) {
     const segments = dotPath.split(".");
-    if (BLOCKED_REQUEST_PARAM_PREFIXES.includes(segments[0] ?? "")) continue;
+    if (!isBlockedPath(segments)) {
+      writeAtDotPath(result, segments, value);
+    }
+  }
+
+  for (const [dotPath, typeName] of Object.entries(modelInfo.requestParams ?? {})) {
+    const segments = dotPath.split(".");
+    if (isBlockedPath(segments)) continue;
 
     const validator = TYPE_VALIDATORS[typeName];
     if (!validator) continue;
@@ -255,7 +263,6 @@ export function extractAllowedRequestParams(
     const value = readAtDotPath(rawBody, segments);
     if (value === undefined || !validator(value)) continue;
 
-    if (!result) result = {};
     writeAtDotPath(result, segments, value);
   }
 
