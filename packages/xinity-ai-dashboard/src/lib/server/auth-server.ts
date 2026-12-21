@@ -47,7 +47,7 @@ function dispatchAuthEmail(args: {
   }).catch(() => log.warn({ user: pick(args.user, "email", "id") }, `${args.logLabel} failed`));
 }
 
-const apiKeyManagementPaths = new Set(["/api-key/get", "/api-key/list", "/api-key/update", "/api-key/delete"]);
+const API_KEY_SCOPE_MESSAGE = "Dashboard API keys work on /api and /mcp only.";
 
 // Everything else under /sso/ is management, only reachable through the SSO procedures, which enforce the
 // license, ssoSelfManage and instance admin rules. Denying by default keeps endpoints added by future plugin versions closed.
@@ -386,6 +386,12 @@ export const auth = betterAuth({
   },
   hooks: {
     before: createAuthMiddleware(async (ctx) => {
+      // On an HTTP request the api-key plugin would turn the key into a fresh session of its user on every
+      // endpoint. /api and /mcp reach Better Auth through direct auth.api calls, which carry no request.
+      if (ctx.request?.headers.get("x-api-key")) {
+        throw new APIError("FORBIDDEN", { message: API_KEY_SCOPE_MESSAGE });
+      }
+
       if (isInternalSigninPath(ctx.path) && !config.auth.internalSigninEnabled()) {
         throw new APIError("FORBIDDEN", { message: INTERNAL_SIGNIN_DISABLED_MESSAGE });
       }
@@ -426,12 +432,6 @@ export const auth = betterAuth({
       if (ctx.path === "/api-key/create") {
         throw new APIError("BAD_REQUEST", {
           message: "API key creation is only allowed server-side.",
-        });
-      }
-
-      if (apiKeyManagementPaths.has(ctx.path) && ctx.headers?.get("x-api-key")) {
-        throw new APIError("FORBIDDEN", {
-          message: "This action requires a signed-in user, not an API key",
         });
       }
 

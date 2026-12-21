@@ -47,7 +47,7 @@ Two types of API keys serve different purposes:
 | **AI API keys** | Gateway (inference) | Calling the OpenAI-compatible API |
 | **Dashboard API keys** | Dashboard REST API | Programmatic access to all dashboard operations, MCP server |
 
-Both are managed in the dashboard. AI API keys can be scoped to specific applications.
+Both are managed in the dashboard. AI API keys can be scoped to specific applications. Dashboard API keys work on the REST API and the MCP server only. The sign-in and account endpoints refuse them, so a key cannot reach sessions, passkeys or passwords.
 
 ## Session Configuration
 
