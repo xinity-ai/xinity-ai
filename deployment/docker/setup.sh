@@ -103,6 +103,9 @@ if [[ $REPLY =~ ^[Yy]$ ]]; then
     set_env ORIGIN "https://dashboard.${DOMAIN}"
     set_env HTTP_OVERRIDE_ORIGIN "https://dashboard.${DOMAIN}"
     set_env GATEWAY_URL "https://api.${DOMAIN}"
+    # Behind Caddy every request comes from its container, so without this all
+    # clients share one sign-in rate-limit bucket.
+    set_env HTTP_IP_HEADER x-forwarded-for
     if [ -n "$ACME_EMAIL" ]; then
         set_env ACME_EMAIL "$ACME_EMAIL"
     fi
