@@ -155,8 +155,13 @@ async function handleSSEStream(req: Request): Promise<Response> {
   }
 
   try {
-    if (await writeRegistration(parsed.data) === "identity_mismatch") {
+    const outcome = await writeRegistration(parsed.data);
+    if (outcome === "identity_mismatch") {
       return refuse("stream", "identity_mismatch", "This node id is registered to a different key", 403);
+    }
+    if (outcome === "address_in_use") {
+      const { host, port } = parsed.data;
+      return refuse("stream", "address_in_use", `Another available node already uses ${host}:${port}. Give each node its own address, or stop the other node first.`, 409);
     }
   } catch (err) {
     log.error({ err, nodeId }, "Registration write failed during SSE handshake");
