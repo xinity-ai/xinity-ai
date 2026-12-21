@@ -1,73 +1,57 @@
 /**
  * `xinity up infra-seaweedfs`: a single-node SeaweedFS giving the multimodal
- * image store an S3-compatible endpoint. Not a compose stack, so it runs as a
- * downloaded binary under systemd rather than a container.
+ * image store an S3-compatible endpoint. Docker only, by the same rule as PostgreSQL.
  *
- * All shell operations go through the Host interface so this works identically
- * for local and remote (--target-host) execution.
+ * Only the S3 port is published, on 127.0.0.1. Master, volume and filer stay
+ * inside the container, and S3 refuses every request not signed with the
+ * generated identity.
  */
-import { confirm, isCancel, log, note, password, spinner as clackSpinner, text } from "../core/clack.ts";
+import { confirm, log, note, password, text } from "../core/clack.ts";
 import { bold, cyan } from "picocolors";
-import { type Host, commandExistsOn, httpOk, waitForReady } from "../core/host.ts";
-import { pass, fail, info, promptOrUndefined, warn, reportDryRunCommands } from "../core/output.ts";
-import { heredoc } from "../up/service.ts";
-import { BIN_DIR, ENV_DIR, UNIT_DIR } from "../core/component-meta.ts";
-import { generateUnit } from "../up/systemd.ts";
+import { type Host, httpOk } from "../core/host.ts";
+import { pass, info, warn, promptOrUndefined, reportDryRunCommands } from "../core/output.ts";
 import { randomToken } from "../core/secrets.ts";
+import type { ComposeCmd } from "./docker-stack.ts";
+import {
+  type ComposeStack,
+  stackPaths, requireCompose, inspectStack, parsePublishedPort, promptPublishedPort,
+  buildWriteFileCommand, writeStackFile, readStackFile, startStack, composeUpCommand,
+  composeBaseCommand, execCommand, localEndpoint, composeDrift, secretFileDrift, reportReuse,
+} from "./compose-service.ts";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const WEED_BIN = `${BIN_DIR}/weed`;
-const SEAWEEDFS_UNIT = "xinity-ai-seaweedfs.service";
-const UNIT_PATH = `${UNIT_DIR}/${SEAWEEDFS_UNIT}`;
-const S3_CONFIG_PATH = `${ENV_DIR}/seaweedfs-s3.json`;
-const S3_PORT = 8333;
-const S3_ENDPOINT = `http://127.0.0.1:${S3_PORT}`;
-const DEFAULT_DATA_DIR = "/var/lib/xinity-ai-seaweedfs/data";
+const VOLUME_NAME = "xinity-seaweedfs-data";
 
-const SEAWEEDFS_GITHUB = "https://github.com/seaweedfs/seaweedfs";
-const FALLBACK_VERSION = "3.75";
+// Image pinned to match the dev compose.yaml.
+const SEAWEEDFS: ComposeStack = {
+  name: "seaweedfs",
+  displayName: "SeaweedFS",
+  containerName: "xinity-ai-seaweedfs",
+  image: "chrislusf/seaweedfs:3.75",
+  containerPort: 8333,
+  defaultPort: 8333,
+  volumeName: VOLUME_NAME,
+};
 
-export type SeaweedFSCredentials = {
+const { dir: STACK_DIR, composePath: COMPOSE_PATH } = stackPaths(SEAWEEDFS);
+const CONFIG_DIR = `${STACK_DIR}/config`;
+const S3_CONFIG_PATH = `${CONFIG_DIR}/s3.json`;
+const CONTAINER_S3_CONFIG = "/etc/seaweedfs/s3.json";
+
+const BUCKET_NAME = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
+const BUCKET_LINE = /^# S3 bucket: (\S+)$/m;
+
+type S3Keys = { accessKeyId: string; secretAccessKey: string };
+
+export type SeaweedFSCredentials = S3Keys & {
   endpoint: string;
-  accessKeyId: string;
-  secretAccessKey: string;
   bucket: string;
-}
-
-// ─── Probes ──────────────────────────────────────────────────────────────────
-
-async function detectArch(host: Host): Promise<"amd64" | "arm64" | null> {
-  const res = await host.run(["uname", "-m"]);
-  if (!res.ok) return null;
-  const arch = res.output.trim();
-  if (arch === "x86_64") return "amd64";
-  if (arch === "aarch64" || arch === "arm64") return "arm64";
-  return null;
-}
-
-function isSeaweedFSRunning(host: Host): Promise<boolean> {
-  return httpOk(host, `${S3_ENDPOINT}/`);
-}
-
-async function fetchLatestVersion(host: Host): Promise<string | null> {
-  const res = await host.run([
-    "curl", "-sf",
-    "-H", "Accept: application/json",
-    "https://api.github.com/repos/seaweedfs/seaweedfs/releases/latest",
-  ]);
-  if (!res.ok) return null;
-  try {
-    const data = JSON.parse(res.output);
-    return data.tag_name ?? null;
-  } catch {
-    return null;
-  }
 }
 
 // ─── Config generation ───────────────────────────────────────────────────────
 
-function buildS3Config(accessKey: string, secretKey: string): string {
+export function buildS3Config(accessKey: string, secretKey: string): string {
   return JSON.stringify(
     {
       identities: [
@@ -83,37 +67,68 @@ function buildS3Config(accessKey: string, secretKey: string): string {
   );
 }
 
-function buildUnitFile(dataDir: string): string {
-  return generateUnit({
-    component: "seaweedfs",
-    description: "Xinity SeaweedFS Object Store",
-    execStart: `${WEED_BIN} server -s3 -s3.config=${S3_CONFIG_PATH} -dir=${dataDir} -ip.bind=127.0.0.1 -s3.port=${S3_PORT}`,
-    secretKeys: [],
-    environmentFile: null,
-    // The data dir is root-owned, so switching to DynamicUser would strand it.
-    runAsRoot: true,
-    hardened: true,
-    readWritePaths: [dataDir],
-  });
+export function parseS3Keys(s3Config: string): S3Keys | undefined {
+  try {
+    const credential = JSON.parse(s3Config)?.identities?.[0]?.credentials?.[0];
+    return credential?.accessKey && credential?.secretKey
+      ? { accessKeyId: credential.accessKey, secretAccessKey: credential.secretKey }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function buildComposeFile(port: number, bucket: string): string {
+  const s3Port = SEAWEEDFS.containerPort;
+  return [
+    "# Written once by `xinity up infra-seaweedfs`, yours from here on. The data lives",
+    "# in the named volume below and the S3 keys in config/s3.json. Edit and",
+    "# `docker compose up -d` to apply, or `docker compose down` to stop (add -v",
+    "# to also delete the data).",
+    "#",
+    `# S3 bucket: ${bucket}`,
+    "services:",
+    `  ${SEAWEEDFS.name}:`,
+    `    image: ${SEAWEEDFS.image}`,
+    `    container_name: ${SEAWEEDFS.containerName}`,
+    "    restart: unless-stopped",
+    `    command: ["server", "-s3", "-s3.config=${CONTAINER_S3_CONFIG}", "-s3.port=${s3Port}"]`,
+    "    ports:",
+    `      - "127.0.0.1:${port}:${s3Port}"`,
+    "    volumes:",
+    `      - ${VOLUME_NAME}:/data`,
+    `      - ${S3_CONFIG_PATH}:${CONTAINER_S3_CONFIG}:ro`,
+    "    healthcheck:",
+    `      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:${s3Port}/healthz"]`,
+    "      interval: 10s",
+    "      timeout: 5s",
+    "      retries: 5",
+    "",
+    "volumes:",
+    `  ${VOLUME_NAME}:`,
+    "",
+  ].join("\n");
+}
+
+export function parseBucket(composeFile: string): string | undefined {
+  return composeFile.match(BUCKET_LINE)?.[1];
+}
+
+function bucketCreateCommand(compose: ComposeCmd, bucket: string): string {
+  return `echo "s3.bucket.create -name ${bucket}" | ${execCommand(compose, SEAWEEDFS, "weed", "shell")}`;
 }
 
 // ─── Plan ────────────────────────────────────────────────────────────────────
 
-export type SeaweedfsDownload = {
-  version: string;
-  url: string;
-  tmpTar: string;
-}
-
 export type SeaweedfsPlan = {
-  download?: SeaweedfsDownload;
-  dataDir: string;
-  credentials: SeaweedFSCredentials;
-  s3Config: string;
-  unitFile: string;
+  compose: ComposeCmd;
+  endpoint: string;
+  bucket?: string;
+  keys?: S3Keys;
+  files?: { s3Config: string; composeFile: string };
 }
 
-async function promptOrGenerateS3Credentials(): Promise<{ accessKeyId: string; secretAccessKey: string } | undefined> {
+async function promptOrGenerateS3Credentials(): Promise<S3Keys | undefined> {
   const useGenerated = await promptOrUndefined(confirm({
     message: "Generate random S3 credentials?",
     initialValue: true,
@@ -135,242 +150,144 @@ async function promptOrGenerateS3Credentials(): Promise<{ accessKeyId: string; s
   return { accessKeyId, secretAccessKey };
 }
 
-async function planDownload(host: Host): Promise<SeaweedfsDownload | undefined> {
-  const arch = await detectArch(host);
-  if (!arch) {
-    fail("Architecture", "Could not detect system architecture (uname -m failed)");
-    return undefined;
-  }
-
-  const spinner = clackSpinner();
-  spinner.start("Fetching latest SeaweedFS release…");
-  const version = await fetchLatestVersion(host);
-  spinner.stop(version ? `Latest version: ${cyan(version)}` : "Could not fetch latest, will use default");
-
-  const tag = version ?? FALLBACK_VERSION;
-  return {
-    version: tag,
-    url: `${SEAWEEDFS_GITHUB}/releases/download/${tag}/linux_${arch}_large_disk.tar.gz`,
-    tmpTar: `/tmp/seaweedfs-${tag}.tar.gz`,
-  };
+async function planReuse(host: Host, compose: ComposeCmd, composeFile: string): Promise<SeaweedfsPlan> {
+  const s3Config = await readStackFile(host, S3_CONFIG_PATH);
+  const keys = s3Config ? parseS3Keys(s3Config) : undefined;
+  const bucket = parseBucket(composeFile);
+  reportReuse(SEAWEEDFS, [
+    ...composeDrift(SEAWEEDFS, composeFile),
+    ...(keys ? [] : [`${S3_CONFIG_PATH} holds no S3 keys, so S3 may accept unsigned requests`]),
+    ...(bucket ? [] : ["The compose file names no S3 bucket, so none is created"]),
+    ...await secretFileDrift(host, [S3_CONFIG_PATH]),
+  ]);
+  return { compose, endpoint: localEndpoint(parsePublishedPort(composeFile, SEAWEEDFS)), bucket, keys };
 }
 
 export async function planSeaweedfs(host: Host): Promise<SeaweedfsPlan | undefined> {
-  const alreadyInstalled = await commandExistsOn(host, WEED_BIN) ||
-    await commandExistsOn(host, "weed");
+  const compose = await requireCompose(host, SEAWEEDFS, {
+    requiredTo: "run SeaweedFS",
+    fallbackHint: "or point the gateway and dashboard at any S3-compatible endpoint via the S3_* variables.",
+  });
+  if (!compose) return undefined;
 
-  let download: SeaweedfsDownload | undefined;
-  if (alreadyInstalled) {
-    pass("SeaweedFS", "Already installed");
-  } else {
-    const proceed = await confirm({
-      message: "Download and install SeaweedFS?",
-      initialValue: true,
-    });
-    if (isCancel(proceed) || !proceed) return undefined;
-
-    download = await planDownload(host);
-    if (!download) return undefined;
-  }
+  const existing = await inspectStack(host, SEAWEEDFS);
+  if (existing.composeFile) return planReuse(host, compose, existing.composeFile);
 
   log.step(bold("Configure SeaweedFS"));
 
-  const dataDir = await promptOrUndefined(text({
-    message: "Data directory",
-    placeholder: DEFAULT_DATA_DIR,
-    defaultValue: DEFAULT_DATA_DIR,
-  }));
-  if (dataDir === undefined) return undefined;
+  const port = await promptPublishedPort(host, SEAWEEDFS);
+  if (port === undefined) return undefined;
 
   const bucket = await promptOrUndefined(text({
     message: "S3 bucket name",
     placeholder: "xinity-media",
     defaultValue: "xinity-media",
+    validate: (val) => !val || BUCKET_NAME.test(val)
+      ? undefined
+      : "3 to 63 lowercase letters, digits, dots or hyphens, starting and ending with a letter or digit",
   }));
   if (bucket === undefined) return undefined;
 
-  const keyPair = await promptOrGenerateS3Credentials();
-  if (!keyPair) return undefined;
+  const keys = await promptOrGenerateS3Credentials();
+  if (!keys) return undefined;
 
   return {
-    download,
-    dataDir,
-    credentials: { endpoint: S3_ENDPOINT, bucket, ...keyPair },
-    s3Config: buildS3Config(keyPair.accessKeyId, keyPair.secretAccessKey),
-    unitFile: buildUnitFile(dataDir),
+    compose,
+    endpoint: localEndpoint(port),
+    bucket,
+    keys,
+    files: {
+      s3Config: buildS3Config(keys.accessKeyId, keys.secretAccessKey),
+      composeFile: buildComposeFile(port, bucket),
+    },
   };
 }
 
 export function buildSeaweedfsCommands(plan: SeaweedfsPlan): string[] {
-  const commands: string[] = [];
-
-  if (plan.download) {
-    const { url, tmpTar } = plan.download;
-    commands.push(
-      `curl -fL --output ${tmpTar} ${url}`,
-      `mkdir -p ${BIN_DIR}`,
-      extractCommand(tmpTar),
-      `chmod +x ${WEED_BIN}`,
-    );
-  }
-
-  commands.push(
-    `mkdir -p ${ENV_DIR}`,
-    `cat > ${S3_CONFIG_PATH} ${heredoc("SEAWEEDFS_CONFIG_EOF", plan.s3Config)}`,
-    `mkdir -p ${plan.dataDir}`,
-    `cat > ${UNIT_PATH} ${heredoc("UNIT_EOF", plan.unitFile)}`,
-    "systemctl daemon-reload",
-    `systemctl enable --now ${SEAWEEDFS_UNIT}`,
-    bucketArgs(plan.credentials).join(" "),
-  );
-
-  return commands;
-}
-
-function extractCommand(tmpTar: string): string {
-  return `tar -xzf ${tmpTar} -C ${BIN_DIR} weed 2>/dev/null || tar -xzf ${tmpTar} -C /tmp && mv /tmp/weed ${WEED_BIN}`;
-}
-
-function bucketArgs(creds: SeaweedFSCredentials): string[] {
+  const writes = plan.files
+    ? [
+      `mkdir -p ${CONFIG_DIR}`,
+      buildWriteFileCommand(SEAWEEDFS, S3_CONFIG_PATH, plan.files.s3Config, "600"),
+      buildWriteFileCommand(SEAWEEDFS, COMPOSE_PATH, plan.files.composeFile),
+    ]
+    : [];
   return [
-    "curl", "-sf", "-X", "PUT",
-    "-H", `Authorization: AWS ${creds.accessKeyId}:${creds.secretAccessKey}`,
-    `${S3_ENDPOINT}/${creds.bucket}`,
+    ...writes,
+    composeUpCommand(plan.compose, SEAWEEDFS),
+    ...(plan.bucket ? [bucketCreateCommand(plan.compose, plan.bucket)] : []),
   ];
 }
 
 // ─── Apply ───────────────────────────────────────────────────────────────────
 
-async function downloadWeed(host: Host, download: SeaweedfsDownload): Promise<boolean> {
-  const spinner = clackSpinner();
-  spinner.start(`Downloading SeaweedFS ${download.version}…`);
-  const dlRes = await host.run(["curl", "-fL", "--output", download.tmpTar, download.url]);
-  if (!dlRes.ok) {
-    spinner.stop("Failed");
-    fail("Download", `Failed to download ${download.url}`);
-    return false;
-  }
-  spinner.stop("Downloaded");
-
-  await host.withElevation(`mkdir -p ${BIN_DIR}`, "Create binary directory");
-  const extracted = await host.withElevation(extractCommand(download.tmpTar), "Extract weed binary");
-  if (!extracted.success) {
-    fail("Extract", "Failed to extract weed binary from archive");
-    return false;
-  }
-
-  await host.withElevation(`chmod +x ${WEED_BIN}`, "Make weed binary executable");
-  pass("Download", `SeaweedFS ${download.version} installed at ${WEED_BIN}`);
-  return true;
-}
-
-async function writeS3Config(host: Host, s3Config: string): Promise<boolean> {
-  await host.withElevation(`mkdir -p ${ENV_DIR}`, "Create config directory");
-  const result = await host.withElevation(
-    `cat > ${S3_CONFIG_PATH} ${heredoc("SEAWEEDFS_CONFIG_EOF", s3Config)}`,
-    "Write SeaweedFS S3 config",
-  );
-  if (!result.success) {
-    fail("Config", "Failed to write S3 identity config");
-    return false;
-  }
-  pass("Config", `S3 identity config written to ${S3_CONFIG_PATH}`);
-  return true;
-}
-
-async function installSystemdUnit(host: Host, plan: SeaweedfsPlan): Promise<boolean> {
-  // ReadWritePaths refuses to start the unit if the data dir does not exist yet.
-  const result = await host.withElevation(
-    `mkdir -p ${plan.dataDir}\ncat > ${UNIT_PATH} ${heredoc("UNIT_EOF", plan.unitFile)}\nsystemctl daemon-reload`,
-    "Install SeaweedFS systemd unit",
-  );
-  if (!result.success) {
-    fail("Systemd", "Failed to install unit file");
-    return false;
-  }
-  pass("Systemd", `Unit installed: ${SEAWEEDFS_UNIT}`);
-  return true;
-}
-
-async function startAndWait(host: Host): Promise<boolean> {
-  const startResult = await host.withElevation(
-    `systemctl enable --now ${SEAWEEDFS_UNIT}`,
-    "Start SeaweedFS",
-  );
-  if (!startResult.success) {
-    fail("Start", "Failed to start SeaweedFS");
-    return false;
-  }
-
-  const spinner = clackSpinner();
-  spinner.start("Waiting for SeaweedFS to start…");
-  if (!(await waitForReady(() => isSeaweedFSRunning(host)))) {
-    spinner.stop("Timed out");
-    fail("Health", "SeaweedFS did not become ready within 30 seconds");
-    return false;
-  }
-  spinner.stop("SeaweedFS is ready");
-  pass("Health", `S3 endpoint reachable at ${S3_ENDPOINT}`);
-  return true;
-}
-
-async function createBucket(host: Host, creds: SeaweedFSCredentials): Promise<void> {
-  const signed = await host.run(bucketArgs(creds));
-  if (signed.ok) {
-    pass("Bucket", `Created bucket: ${cyan(creds.bucket)}`);
+async function createBucket(host: Host, compose: ComposeCmd, bucket: string): Promise<void> {
+  const result = await host.withElevation(bucketCreateCommand(compose, bucket), "Create S3 bucket");
+  // weed shell exits 0 even when a command fails, so only its output tells.
+  if (result.success && result.output.includes(`created bucket ${bucket}`)) {
+    pass("Bucket", `Bucket ready: ${cyan(bucket)}`);
     return;
   }
+  warn("Bucket", `Could not create bucket '${bucket}', you may need to create it manually`);
+}
 
-  // SeaweedFS also accepts unsigned bucket creation when the identity allows it.
-  const unsigned = await host.run(["curl", "-sf", "-X", "PUT", `${S3_ENDPOINT}/${creds.bucket}`]);
-  if (unsigned.ok) {
-    pass("Bucket", `Created bucket: ${cyan(creds.bucket)}`);
-    return;
-  }
-  warn("Bucket", `Could not create bucket '${creds.bucket}', you may need to create it manually`);
+function reportSuccess(compose: ComposeCmd): void {
+  const manageCmd = composeBaseCommand(compose, SEAWEEDFS);
+  log.info(
+    `This stack is yours to manage. Files live in ${STACK_DIR}:\n` +
+    `  data: Docker volume ${cyan(VOLUME_NAME)} (inspect: docker volume inspect ${VOLUME_NAME})\n` +
+    `  ${cyan(`${manageCmd} down`)}       (stop and remove the container, data volume is kept)\n` +
+    `  ${cyan(`${manageCmd} down -v`)}    (also delete the data volume)`,
+  );
 }
 
 export async function applySeaweedfs(plan: SeaweedfsPlan, host: Host): Promise<boolean> {
-  if (plan.download && !(await downloadWeed(host, plan.download))) return false;
-  if (!(await writeS3Config(host, plan.s3Config))) return false;
-  if (!(await installSystemdUnit(host, plan))) return false;
-  if (!(await startAndWait(host))) return false;
-  await createBucket(host, plan.credentials);
+  if (plan.files) {
+    await host.withElevation(`mkdir -p ${CONFIG_DIR}`, "Create stack directory");
+    if (!(await writeStackFile(host, SEAWEEDFS, S3_CONFIG_PATH, plan.files.s3Config, "S3 identity config", "600"))) return false;
+    if (!(await writeStackFile(host, SEAWEEDFS, COMPOSE_PATH, plan.files.composeFile, "compose file"))) return false;
+    pass("Config", `Wrote ${S3_CONFIG_PATH} and ${COMPOSE_PATH}`);
+  }
+
+  const started = await startStack(host, plan.compose, SEAWEEDFS, {
+    reachableAt: plan.endpoint,
+    ready: () => httpOk(host, `${plan.endpoint}/healthz`),
+  });
+  if (!started) return false;
+
+  if (plan.bucket) {
+    await createBucket(host, plan.compose, plan.bucket);
+  }
+  reportSuccess(plan.compose);
   return true;
 }
 
 // ─── Main entry point ────────────────────────────────────────────────────────
 
-function credentialLines(creds: SeaweedFSCredentials): string {
+function credentialLines(plan: SeaweedfsPlan): string {
   return [
-    `S3_ENDPOINT=${creds.endpoint}`,
-    `S3_ACCESS_KEY_ID=${creds.accessKeyId}`,
-    `S3_SECRET_ACCESS_KEY=${creds.secretAccessKey}`,
-    `S3_BUCKET=${creds.bucket}`,
+    `S3_ENDPOINT=${plan.endpoint}`,
+    ...(plan.keys
+      ? [`S3_ACCESS_KEY_ID=${plan.keys.accessKeyId}`, `S3_SECRET_ACCESS_KEY=${plan.keys.secretAccessKey}`]
+      : []),
+    ...(plan.bucket ? [`S3_BUCKET=${plan.bucket}`] : []),
     `S3_REGION=us-east-1`,
   ].join("\n");
 }
 
-export async function seaweedfsSetup(
-  host: Host,
-  dryRun: boolean,
-): Promise<SeaweedFSCredentials | undefined> {
+export async function seaweedfsSetup(host: Host, dryRun: boolean): Promise<string | undefined> {
   log.step(bold("SeaweedFS object store setup"));
-  log.info(
-    "SeaweedFS provides S3-compatible object storage for multimodal image data.\n" +
-    "It runs as a single binary with no external dependencies.",
-  );
+  log.info("SeaweedFS provides S3-compatible object storage for multimodal image data.");
 
   const plan = await planSeaweedfs(host);
   if (!plan) return undefined;
 
   if (dryRun) {
     reportDryRunCommands(buildSeaweedfsCommands(plan));
-    note(credentialLines(plan.credentials), "S3 credentials (not yet created)");
-    return plan.credentials;
+    note(credentialLines(plan), plan.files ? "S3 settings (not yet created)" : "Existing S3 settings");
+    return plan.endpoint;
   }
 
   if (!(await applySeaweedfs(plan, host))) return undefined;
-  note(credentialLines(plan.credentials), "Add these to your gateway and dashboard env files");
-  return plan.credentials;
+  note(credentialLines(plan), "Add these to your gateway and dashboard env files");
+  return plan.endpoint;
 }

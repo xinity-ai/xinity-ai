@@ -124,7 +124,7 @@ Infrastructure dependencies are managed with `xinity up infra-<tool>`:
 ```bash
 xinity up infra-ollama      # Install/update ollama (the daemon finds it on its own)
 xinity up infra-redis       # Detect/install Redis or Valkey, configure, persist connection URL
-xinity up infra-seaweedfs   # Install SeaweedFS S3-compatible object store
+xinity up infra-seaweedfs   # Provision a SeaweedFS S3-compatible object store via Docker
 xinity up infra-postgres    # Standalone PostgreSQL install/start (without migrations)
 ```
 

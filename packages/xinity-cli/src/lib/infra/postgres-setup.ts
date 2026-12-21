@@ -12,7 +12,7 @@ import {
   type ComposeStack, type ExistingStack,
   stackPaths, requireCompose, inspectStack, parsePublishedPort, promptPublishedPort,
   buildWriteFileCommand, writeStackFile, startStack, composeUpCommand,
-  composeBaseCommand, execCommand,
+  composeBaseCommand, execCommand, readStackFile, composeDrift, secretFileDrift, reportReuse,
 } from "./compose-service.ts";
 import { randomToken } from "../core/secrets.ts";
 import { parseEnvString } from "../config/env-file.ts";
@@ -57,7 +57,7 @@ export function buildPostgresEnv(opts: { db: string; user: string; password: str
 
 export function buildComposeFile(port: number, envPath: string): string {
   return [
-    "# Managed by `xinity up infra-postgres`. This stack is yours: the database",
+    "# Written once by `xinity up infra-postgres`, yours from here on. The database",
     "# credentials live in postgres.env (next to this file), data lives in the",
     "# named volume below. Edit and `docker compose up -d` to apply, or",
     "# `docker compose down` to stop (add -v to also delete the database).",
@@ -125,11 +125,12 @@ export type PostgresProvision = {
   files?: { envFile: string; composeFile: string };
 }
 
-function planReuseExisting(
+async function planReuseExisting(
+  host: Host,
   compose: ComposeCmd,
   existing: ExistingStack,
-  envFile: string | null,
-): PostgresProvision | undefined {
+): Promise<PostgresProvision | undefined> {
+  const envFile = await readStackFile(host, ENV_PATH);
   const creds = envFile ? parsePostgresEnv(envFile) : {};
   if (!creds.user || !creds.password || !creds.db) {
     warn("PostgreSQL", `An existing data volume (${VOLUME_NAME}) was found, but its credentials could not be recovered from ${ENV_PATH}.`);
@@ -142,8 +143,11 @@ function planReuseExisting(
   }
 
   const port = existing.composeFile ? parsePublishedPort(existing.composeFile, POSTGRES) : POSTGRES.defaultPort;
+  reportReuse(POSTGRES, [
+    ...(existing.composeFile ? composeDrift(POSTGRES, existing.composeFile) : []),
+    ...await secretFileDrift(host, [ENV_PATH]),
+  ]);
   const connectionUrl = buildConnectionUrl({ user: creds.user, password: creds.password, db: creds.db, port });
-  info("PostgreSQL", `Reusing the existing database (credentials from ${ENV_PATH}); not regenerating.`);
   return { compose, user: creds.user, port, url: connectionUrl };
 }
 
@@ -158,7 +162,7 @@ export async function planPostgresProvision(host: Host): Promise<PostgresProvisi
   // The image applies POSTGRES_* on first init only, so an existing volume has
   // frozen credentials: regenerating here would hand out a password it never took.
   if (existing.volumeExists) {
-    return planReuseExisting(compose, existing, await host.readFile(ENV_PATH));
+    return planReuseExisting(host, compose, existing);
   }
 
   log.step(bold("Configure the new database"));

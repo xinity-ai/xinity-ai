@@ -9,13 +9,13 @@
 import { log, note } from "../core/clack.ts";
 import { bold, cyan, dim } from "picocolors";
 import { type Host, httpOk } from "../core/host.ts";
-import { pass, info, warn, reportDryRunCommands } from "../core/output.ts";
+import { pass, warn, reportDryRunCommands } from "../core/output.ts";
 import type { ComposeCmd } from "./docker-stack.ts";
 import {
   type ComposeStack,
   stackPaths, requireCompose, inspectStack, parsePublishedPort, promptPublishedPort,
   buildWriteFileCommand, writeStackFile, startStack, composeUpCommand,
-  composeBaseCommand, localEndpoint,
+  composeBaseCommand, localEndpoint, composeDrift, reportReuse,
 } from "./compose-service.ts";
 import { randomToken } from "../core/secrets.ts";
 
@@ -41,7 +41,8 @@ const SETTINGS_PATH = `${CONFIG_DIR}/settings.yml`;
 
 export function buildSettings(secretKey: string, port: number): string {
   return [
-    "# Managed by `xinity up infra-searxng`. Edit and run `docker compose restart`.",
+    "# Written once by `xinity up infra-searxng`, yours from here on. Edit and run",
+    "# `docker compose restart`.",
     "#",
     "# The json format is what the gateway's web-search tool reads. Removing it",
     "# leaves a healthy-looking instance that fails every search.",
@@ -66,9 +67,9 @@ export function buildSettings(secretKey: string, port: number): string {
 
 export function buildComposeFile(port: number, configDir: string): string {
   return [
-    "# Managed by `xinity up infra-searxng`. This stack is yours: edit",
+    "# Written once by `xinity up infra-searxng`, yours from here on. Edit",
     "# config/settings.yml and run `docker compose restart`, or",
-    "# `docker compose down` to remove it. Recreate it any time with the CLI.",
+    "# `docker compose down` to remove it.",
     "#",
     "# The port is published on 127.0.0.1 only, so the instance is reachable at",
     "# localhost but not exposed to the network.",
@@ -104,7 +105,7 @@ export async function planSearxng(host: Host): Promise<SearxngProvision | undefi
   const existing = await inspectStack(host, SEARXNG);
   if (existing.composeFile) {
     const port = parsePublishedPort(existing.composeFile, SEARXNG);
-    info("SearXNG", `Reusing the existing stack in ${STACK_DIR}.`);
+    reportReuse(SEARXNG, composeDrift(SEARXNG, existing.composeFile));
     return { compose, port, url: localEndpoint(port) };
   }
 
