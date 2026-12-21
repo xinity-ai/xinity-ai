@@ -41,6 +41,9 @@
       {/if}
       <li>You cannot link a single sign-on provider or another sign-in method to this account.</li>
     </ul>
+    {#if !mailConfigured}
+      <p>To join an organization, open the invitation link you received from whoever invited you.</p>
+    {/if}
     {#if isInstanceAdmin}
       <p>
         As an instance administrator, you can mark it as verified under
