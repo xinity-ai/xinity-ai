@@ -24,6 +24,7 @@ mock.module("../db", () => ({ getDB: mockGetDB }));
 // --- Import under test ---
 
 import type { AuthResult } from "./auth";
+import type { ApiKeySettings } from "common-db";
 const { checkAuth } = await import("./auth");
 
 // --- Test data ---
@@ -38,6 +39,8 @@ const fakeApiKey = {
   organizationId: "org-456",
   applicationId: "app-789",
   collectData: true,
+  settings: {} as ApiKeySettings,
+  expiresAt: null as Date | null,
   enabled: true,
   deletedAt: null,
   hash: "$argon2id$v=19$m=65536,t=2,p=1$fakesalt$fakehash",
@@ -127,6 +130,50 @@ describe("checkAuth", () => {
     expect(result).not.toBeInstanceOf(Response);
     const auth = result as AuthResult;
     expect(auth.collectData).toBe(true);
+  });
+
+  test("defaults the newer fields of a cache entry written by an older gateway", async () => {
+    mockCacheGet.mockResolvedValue(JSON.stringify({ id: "cached-key", organizationId: "cached-org", applicationId: null, collectData: false }));
+
+    const result = await checkAuth(makeBearerHeader());
+
+    expect(result).not.toBeInstanceOf(Response);
+    expect((result as AuthResult).enforceCollectData).toBe(false);
+  });
+
+  test("rejects a cached key once its expiry has passed, without waiting for the cache TTL", async () => {
+    mockCacheGet.mockResolvedValue(JSON.stringify({
+      id: "cached-key",
+      organizationId: "cached-org",
+      applicationId: null,
+      collectData: true,
+      enforceCollectData: false,
+      expiresAtMs: Date.now() - 1,
+    }));
+
+    const result = await checkAuth(makeBearerHeader());
+
+    await expectUnauthorized(result, "API Key has expired");
+    expect(mockGetDB).not.toHaveBeenCalled();
+  });
+
+  test("returns 401 when API key has expired", async () => {
+    mockQueryResult.push({ ...fakeApiKey, hash: FULL_KEY_VERIFIER, expiresAt: new Date(Date.now() - 1000) });
+
+    const result = await checkAuth(makeBearerHeader());
+    await expectUnauthorized(result, "API Key has expired");
+  });
+
+  test("caches a key with a future expiry together with its expiry and logging enforcement", async () => {
+    const expiresAt = new Date(Date.now() + 60_000);
+    mockQueryResult.push({ ...fakeApiKey, hash: FULL_KEY_VERIFIER, expiresAt, settings: { enforceCollectData: true } });
+
+    const result = await checkAuth(makeBearerHeader());
+
+    expect(result).not.toBeInstanceOf(Response);
+    expect((result as AuthResult).enforceCollectData).toBe(true);
+    const [, cacheValue] = mockCacheSet.mock.calls[0] as [string, string, number];
+    expect(JSON.parse(cacheValue)).toMatchObject({ expiresAtMs: expiresAt.getTime(), enforceCollectData: true });
   });
 
   test("returns 401 when API key prefix not found in DB", async () => {

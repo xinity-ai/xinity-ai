@@ -11,6 +11,7 @@ const checkAuth = jest.fn<typeof checkAuthT>(async () => ({
   keyId: "key-1",
   applicationId: "app-1",
   collectData: true,
+  enforceCollectData: false,
 }));
 mock.module("../auth", () => ({ checkAuth }));
 
@@ -154,7 +155,7 @@ afterEach(() => {
   backendBodies = [];
   backendForms = [];
   backendImages = [uncompressedPng(64, 32)];
-  checkAuth.mockImplementation(async () => ({ orgId: "org-1", keyId: "key-1", applicationId: "app-1", collectData: true }));
+  checkAuth.mockImplementation(async () => ({ orgId: "org-1", keyId: "key-1", applicationId: "app-1", collectData: true, enforceCollectData: false }));
   getModelInfo.mockImplementation(async () => modelFound(imageModel()));
 });
 
@@ -238,7 +239,7 @@ describe("handleImageGeneration", () => {
   });
 
   test("stores and logs nothing when the key does not collect data", async () => {
-    checkAuth.mockImplementation(async () => ({ orgId: "org-1", keyId: "key-1", applicationId: "app-1", collectData: false }));
+    checkAuth.mockImplementation(async () => ({ orgId: "org-1", keyId: "key-1", applicationId: "app-1", collectData: false, enforceCollectData: false }));
 
     await generate({});
     await Bun.sleep(0);
@@ -258,7 +259,7 @@ describe("handleImageGeneration", () => {
   });
 
   test("returns a URL that serves the image without storing it for a key that does not collect data", async () => {
-    checkAuth.mockImplementation(async () => ({ orgId: "org-1", keyId: "key-1", applicationId: "app-1", collectData: false }));
+    checkAuth.mockImplementation(async () => ({ orgId: "org-1", keyId: "key-1", applicationId: "app-1", collectData: false, enforceCollectData: false }));
 
     const res = await generate({ response_format: "url" });
     const json = await res.json() as { data: { url: string; b64_json?: string }[] };

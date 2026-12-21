@@ -9,7 +9,7 @@ import type { RoleName } from "$lib/roles";
 const log = browserLogger.child({ name: "permissions_manager" });
 
 type Resource = "apiKey" | "apiCall" | "callRating" | "modelDeployment" | "model" | "aiApplication" | "organization" | "member" | "invitation" | "auditLog";
-type Action = "create" | "read" | "update" | "delete";
+type Action = "create" | "read" | "update" | "delete" | "manageAny";
 
 // Reactive state
 let role = $state<RoleName | null>(null);

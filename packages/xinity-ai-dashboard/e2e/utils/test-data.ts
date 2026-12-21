@@ -12,6 +12,12 @@ export const VIEWER = {
   password: "TestPassword123!",
 } as const;
 
+export const MEMBER = {
+  name: "E2E Member",
+  email: "e2e-member@xinity-test.local",
+  password: "TestPassword123!",
+} as const;
+
 export const TEST_ORG = {
   name: "E2E Test Org",
   slug: "e2e-test-org",
@@ -22,6 +28,7 @@ const AUTH_DIR = join(import.meta.dirname, "..", ".auth");
 export const STORAGE_STATE = {
   owner: join(AUTH_DIR, "owner.json"),
   viewer: join(AUTH_DIR, "viewer.json"),
+  member: join(AUTH_DIR, "member.json"),
 } as const;
 
 export const API_KEY_STATE = join(AUTH_DIR, "api-key.json");

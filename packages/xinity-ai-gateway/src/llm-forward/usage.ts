@@ -34,6 +34,12 @@ export function callWillBeLogged(auth: AuthResult, logCalls?: boolean): boolean 
   return logCalls ?? auth.collectData;
 }
 
+// Only for the client's `store` field: internal `logCalls: false` (embeddings, compaction steps)
+// must stay unlogged on a key that enforces logging, so this cannot live in callWillBeLogged.
+export function requestedStore(auth: AuthResult, store: boolean | undefined): boolean | undefined {
+  return auth.enforceCollectData ? auth.collectData : store;
+}
+
 export type RecordUsageContext = {
   usage: UsageData | null | undefined;
   auth: AuthResult;

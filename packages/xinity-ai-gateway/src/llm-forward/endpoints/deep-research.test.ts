@@ -115,6 +115,25 @@ describe("deep research", () => {
     expect(completed!.usage).toBeDefined();
   });
 
+  test("runs for a key that enforces no logging, without storing the response", async () => {
+    mocks.checkAuth.mockImplementationOnce(async () => ({
+      orgId: "org-1",
+      keyId: "key-1",
+      applicationId: "app-1",
+      collectData: false,
+      enforceCollectData: true,
+    }));
+    const res = await handleCreateResponseRequest(new Request("http://localhost:4000/v1/responses", {
+      method: "POST", headers: { "Authorization": "Bearer test" },
+      body: JSON.stringify({ model: "llama-3.1-8b-instruct-deep-research", input: "Tell me about Berlin" }),
+    }));
+
+    expect(res.status).toBe(202);
+    const body = await res.json() as any;
+    const completed = await waitForResponseStatus(responseStore, body.id, "completed");
+    expect(completed?.store).toBe(false);
+  });
+
   test("appends custom instructions from body", async () => {
     const res = await handleCreateResponseRequest(new Request("http://localhost:4000/v1/responses", {
       method: "POST", headers: { "Authorization": "Bearer test" },

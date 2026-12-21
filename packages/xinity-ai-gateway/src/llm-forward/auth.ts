@@ -1,4 +1,4 @@
-import { aiApiKeyT, sql, hashApiKey, apiKeyVerifier, SHA256_VERIFIER_PREFIX, type AiApiKey } from "common-db";
+import { aiApiKeyT, sql, hashApiKey, apiKeyVerifier, SHA256_VERIFIER_PREFIX, DEFAULT_API_KEY_SETTINGS, type AiApiKey } from "common-db";
 import { getDB } from "../db";
 import { cache } from "../cache";
 import { timingSafeEqual } from "node:crypto";
@@ -29,20 +29,27 @@ export type AuthResult = {
   orgId: string;
   applicationId: string | null;
   collectData: boolean;
+  enforceCollectData: boolean;
 }
 
-function toAuthResult(key: { id: string; organizationId: string; applicationId: string | null; collectData: boolean }): AuthResult {
+function toAuthResult(key: CachedKey): AuthResult {
   return {
     keyId: key.id,
     orgId: key.organizationId,
     applicationId: key.applicationId,
     collectData: key.collectData,
+    enforceCollectData: key.enforceCollectData,
   };
+}
+
+function hasExpired(expiresAtMs: number | null): boolean {
+  return expiresAtMs !== null && expiresAtMs <= Date.now();
 }
 
 /** map to keep track of ongoing auth checks, to deal with sudden bursts of requests from the same key */
 const inflightAuth = new Map<string, Promise<Response | AuthResult>>();
 
+const EXPIRED = "API Key has expired";
 const BEARER_PREFIX = "Bearer ";
 const API_KEY_SPECIFIER_LENGTH = 25;
 
@@ -59,7 +66,13 @@ export async function checkAuth(authHeader: string): Promise<Response | AuthResu
   const keyHash = hashApiKey(key);
   const cached = await getApiKeyCache(keyHash);
   if (cached) {
-    return "fail" in cached ? genericUnauthorized(cached.fail) : toAuthResult(cached);
+    if ("fail" in cached) {
+      return genericUnauthorized(cached.fail);
+    }
+    if (hasExpired(cached.expiresAtMs)) {
+      return genericUnauthorized(EXPIRED);
+    }
+    return toAuthResult(cached);
   }
 
   const inflight = inflightAuth.get(key);
@@ -99,11 +112,16 @@ async function verifyKeyAgainstDb(key: string, keyHash: string): Promise<Respons
     return rejectAndCache(keyHash, "API Key has been deleted");
   }
 
+  const cacheEntry = toCacheEntry(apiKeyObj);
+  if (hasExpired(cacheEntry.expiresAtMs)) {
+    return rejectAndCache(keyHash, EXPIRED);
+  }
+
   if (!await keyMatches(key, apiKeyObj)) {
     return rejectAndCache(keyHash, "Unauthorized");
   }
-  setApiKeyCache(keyHash, pickAttrs(apiKeyObj), config.cache.apiKeyTtlSeconds());
-  return toAuthResult(apiKeyObj);
+  setApiKeyCache(keyHash, cacheEntry, config.cache.apiKeyTtlSeconds());
+  return toAuthResult(cacheEntry);
 }
 
 async function keyMatches(key: string, apiKeyObj: AiApiKey): Promise<boolean> {
@@ -131,19 +149,22 @@ function rejectAndCache(keyHash: string, detail: string): Response {
   return genericUnauthorized(detail);
 }
 
-type PartialApiKey = Pick<AiApiKey, "organizationId" | "id" | "applicationId" | "collectData">;
-type CachedAuth = PartialApiKey | { fail: string };
+type CachedKey = Pick<AiApiKey, "organizationId" | "id" | "applicationId" | "collectData"> & {
+  enforceCollectData: boolean;
+  expiresAtMs: number | null;
+};
+type CachedAuth = CachedKey | { fail: string };
 
-/** Curried pick: returns a fn that copies the given keys from an object. */
-function pick<K extends PropertyKey>(keys: readonly K[]) {
-  return <T extends Record<K, unknown>>(obj: T): Pick<T, K> => {
-    const result = {} as Pick<T, K>;
-    for (const key of keys) result[key] = obj[key];
-    return result;
+function toCacheEntry(key: AiApiKey): CachedKey {
+  return {
+    organizationId: key.organizationId,
+    id: key.id,
+    applicationId: key.applicationId,
+    collectData: key.collectData,
+    enforceCollectData: { ...DEFAULT_API_KEY_SETTINGS, ...key.settings }.enforceCollectData,
+    expiresAtMs: key.expiresAt?.getTime() ?? null,
   };
 }
-
-const pickAttrs = pick(["organizationId", "id", "applicationId", "collectData"] satisfies (keyof AiApiKey)[]);
 
 const apiKeyCacheKey = (identifier: string) => `apikey:${identifier}`;
 
@@ -162,8 +183,8 @@ async function getApiKeyCache(identifier: string): Promise<CachedAuth | null> {
     if (!result) return null;
     const parsed = JSON.parse(result);
     if (typeof parsed.fail === "string") return parsed as { fail: string };
-    // Handle old cache entries missing collectData (safe default during rolling deploy)
-    return { collectData: true, ...parsed };
+    // Entries written by an older gateway lack the newer fields during a rolling deploy.
+    return { collectData: true, enforceCollectData: false, expiresAtMs: null, ...parsed };
   } catch (err) {
     log.warn({ err }, "Cache error in getApiKeyCache");
     return null;

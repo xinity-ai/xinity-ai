@@ -18,8 +18,12 @@ const customResourcePermissions = {
   aiApplication: ["create", "update", "delete", "read"],
 } as const;
 
-/** Resources restricted to owner/admin, kept out of full member access. */
+/**
+ * Owner/admin grants beyond full member access. An entry replaces the member's list for its resource.
+ * Without apiKey "manageAny", update and delete apply only to keys the user created.
+ */
 const restrictedResourcePermissions = {
+  apiKey: [...customResourcePermissions.apiKey, "manageAny"],
   auditLog: ["read"],
 } as const;
 

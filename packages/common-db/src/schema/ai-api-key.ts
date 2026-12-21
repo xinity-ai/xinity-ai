@@ -1,4 +1,4 @@
-import { boolean, index, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, index, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { organizationT } from "./orgSchema";
 import { aiApplicationT } from "./ai-application";
 import { userT } from "./auth";
@@ -11,6 +11,14 @@ const updatedAt = timestamp("updated_at", { withTimezone: true })
   .$onUpdate(() => new Date());
 const deletedAt = timestamp("deleted_at", { withTimezone: true });
 
+export type ApiKeySettings = {
+  enforceCollectData?: boolean;
+};
+
+export const DEFAULT_API_KEY_SETTINGS: Required<ApiKeySettings> = {
+  enforceCollectData: false,
+};
+
 export const aiApiKeyT = pgTable("ai_api_key", {
   id: uuid().primaryKey().defaultRandom(),
   specifier: text().notNull(),
@@ -21,6 +29,8 @@ export const aiApiKeyT = pgTable("ai_api_key", {
     .references(() => aiApplicationT.id, { onDelete: "set null" }),
   enabled: boolean().notNull().default(true),
   collectData: boolean("collect_data").notNull().default(true),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  settings: jsonb().notNull().$type<ApiKeySettings>().default({}),
   createdByUserId: text("created_by_user_id")
     .references(() => userT.id, { onDelete: "set null" }),
   name: text().notNull(),

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import { ownerFetch } from "./api-helpers";
+import { memberFetch, ownerFetch } from "./api-helpers";
 
 /** Subset of API key fields used across these tests. */
 type ApiKeyResponse = {
@@ -70,6 +70,66 @@ describe("API Key CRUD via /api/api-key", () => {
     expect(key.enabled).toBe(false);
   });
 
+  test("get an API key with its settings", async () => {
+    const res = await ownerFetch(`/api/api-key/${createdKeyId}`, { method: "GET" });
+
+    expect(res.status).toBe(200);
+    const key = (await res.json()) as ApiKeyResponse & { expiresAt: string | null; settings: { enforceCollectData: boolean }; lastUsedAt: string | null };
+    expect(key.id).toBe(createdKeyId);
+    expect(key.expiresAt).toBeNull();
+    expect(key.settings.enforceCollectData).toBe(false);
+    expect(key.lastUsedAt).toBeNull();
+  });
+
+  test("update expiry and logging settings", async () => {
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const res = await ownerFetch(`/api/api-key/${createdKeyId}/settings`, {
+      method: "PATCH",
+      body: JSON.stringify({ id: createdKeyId, expiresAt, collectData: false, settings: { enforceCollectData: true } }),
+    });
+    expect(res.status).toBe(200);
+
+    const key = (await (await ownerFetch(`/api/api-key/${createdKeyId}`, { method: "GET" })).json()) as { expiresAt: string; collectData: boolean; settings: { enforceCollectData: boolean } };
+    expect(new Date(key.expiresAt).toISOString()).toBe(expiresAt);
+    expect(key.collectData).toBe(false);
+    expect(key.settings.enforceCollectData).toBe(true);
+  });
+
+  test("refuses an expiry in the past", async () => {
+    const res = await ownerFetch(`/api/api-key/${createdKeyId}/settings`, {
+      method: "PATCH",
+      body: JSON.stringify({ id: createdKeyId, expiresAt: new Date(Date.now() - 60_000).toISOString() }),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  test("daily usage covers the requested days", async () => {
+    const res = await ownerFetch(`/api/api-key/${createdKeyId}/usage?days=7`, { method: "GET" });
+
+    expect(res.status).toBe(200);
+    const days = (await res.json()) as Array<{ date: string; requests: number }>;
+    expect(days).toHaveLength(7);
+    expect(days.every((day) => day.requests === 0)).toBe(true);
+  });
+
+  test("rotation replaces the secret but keeps the key", async () => {
+    const before = (await (await ownerFetch(`/api/api-key/${createdKeyId}`, { method: "GET" })).json()) as ApiKeyResponse;
+    const res = await ownerFetch(`/api/api-key/${createdKeyId}/rotate`, {
+      method: "POST",
+      body: JSON.stringify({ id: createdKeyId }),
+    });
+
+    expect(res.status).toBe(200);
+    const rotated = (await res.json()) as ApiKeyResponse;
+    expect(rotated.id).toBe(createdKeyId);
+    expect(rotated.fullKey.startsWith(rotated.specifier)).toBe(true);
+    expect(rotated.specifier).not.toBe(before.specifier);
+
+    const after = (await (await ownerFetch(`/api/api-key/${createdKeyId}`, { method: "GET" })).json()) as ApiKeyResponse & { settings: { enforceCollectData: boolean } };
+    expect(after.specifier).toBe(rotated.specifier);
+    expect(after.settings.enforceCollectData).toBe(true);
+  });
+
   test("delete API key (soft delete)", async () => {
     const res = await ownerFetch(`/api/api-key/${createdKeyId}`, {
       method: "DELETE",
@@ -83,5 +143,50 @@ describe("API Key CRUD via /api/api-key", () => {
     const keys = (await listRes.json()) as ApiKeyResponse[];
     const found = keys.find((k) => k.id === createdKeyId);
     expect(found).toBeUndefined();
+  });
+});
+
+describe("API key changes are limited to the creator and organization admins", () => {
+  async function createKey(fetchAs: typeof ownerFetch, name: string): Promise<string> {
+    const res = await fetchAs("/api/api-key/", {
+      method: "POST",
+      body: JSON.stringify({ name, enabled: true }),
+    });
+    expect(res.status).toBe(200);
+    return ((await res.json()) as ApiKeyResponse).id;
+  }
+
+  const changes = (id: string) => [
+    { name: "update", path: `/api/api-key/${id}`, method: "PATCH", body: { id, name: `Renamed ${suffix}` } },
+    { name: "updateSettings", path: `/api/api-key/${id}/settings`, method: "PATCH", body: { id, collectData: false } },
+    { name: "toggleEnabled", path: `/api/api-key/${id}/toggle-enabled`, method: "PATCH", body: { id, enabled: true } },
+    { name: "toggleCollectData", path: `/api/api-key/${id}/toggle-collect-data`, method: "PATCH", body: { id, collectData: true } },
+    { name: "rotate", path: `/api/api-key/${id}/rotate`, method: "POST", body: { id } },
+    { name: "delete", path: `/api/api-key/${id}`, method: "DELETE", body: { id } },
+  ];
+
+  test("a member cannot change a key someone else created", async () => {
+    const id = await createKey(ownerFetch, `E2E Owner Key ${suffix}`);
+    for (const change of changes(id)) {
+      const res = await memberFetch(change.path, { method: change.method, body: JSON.stringify(change.body) });
+      expect({ change: change.name, status: res.status }).toEqual({ change: change.name, status: 403 });
+    }
+    expect((await ownerFetch(`/api/api-key/${id}`, { method: "GET" })).status).toBe(200);
+  });
+
+  test("a member can change a key they created", async () => {
+    const id = await createKey(memberFetch, `E2E Member Key ${suffix}`);
+    for (const change of changes(id)) {
+      const res = await memberFetch(change.path, { method: change.method, body: JSON.stringify(change.body) });
+      expect({ change: change.name, status: res.status }).toEqual({ change: change.name, status: 200 });
+    }
+  });
+
+  test("an owner can change a key a member created", async () => {
+    const id = await createKey(memberFetch, `E2E Member Key for Owner ${suffix}`);
+    for (const change of changes(id)) {
+      const res = await ownerFetch(change.path, { method: change.method, body: JSON.stringify(change.body) });
+      expect({ change: change.name, status: res.status }).toEqual({ change: change.name, status: 200 });
+    }
   });
 });

@@ -1,12 +1,9 @@
 <script lang="ts">
 import type { ApiKeyDto } from "$lib/orpc/dtos/api-key.dto";
-import { orpc } from "$lib/orpc/orpc-client";
-import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
-import { toastState } from "$lib/state/toast.svelte";
 import type { ApplicationDto } from "$lib/orpc/dtos/application.dto";
 import { permissions } from "$lib/state/permissions.svelte";
-import { invalidate } from "$app/navigation";
 import { humanDateShort } from "$lib/util";
+import { keyBadges } from "./key-badges";
 
   // shadcn components
   import { Button } from "$lib/components/ui/button";
@@ -15,25 +12,21 @@ import { humanDateShort } from "$lib/util";
   import * as Tooltip from "$lib/components/ui/tooltip";
 
   // Icons
-  import { Plus, Pencil, KeyRound, ChevronDown, ChevronUp, Info } from "@lucide/svelte";
+  import { Plus, KeyRound, ChevronDown, ChevronRight, ChevronUp, Info } from "@lucide/svelte";
 
   const VISIBLE_KEY_COUNT = 10;
-  type EditingKey = Pick<ApiKeyDto, "name" | "specifier" | "id" | "applicationId">;
 
   let {
     apiKeys,
     applications,
     showModal = $bindable(false),
-    editingKey = $bindable(),
     userId,
   }: {
     apiKeys: ApiKeyDto[];
     applications: ApplicationDto[];
     showModal: boolean;
-    editingKey: EditingKey;
     userId: string;
   } = $props();
-  let keyToDelete: ApiKeyDto | null = $state(null);
   let showOlder = $state({ mine: false, org: false });
 
   const myKeys = $derived(apiKeys.filter((key) => key.createdByUserId === userId));
@@ -41,63 +34,7 @@ import { humanDateShort } from "$lib/util";
   const appMap = $derived(new Map(applications.map((app) => [app.id, app.name])));
 
   function generateNewKey() {
-    editingKey = {
-      name: "",
-      specifier: "",
-      id: "",
-      applicationId: null,
-    };
     showModal = true;
-  }
-
-  function editKey(key: EditingKey) {
-    editingKey = { ...key };
-    showModal = true;
-  }
-
-  function requestDelete(key: ApiKeyDto) {
-    keyToDelete = key;
-  }
-
-  function cancelDelete() {
-    keyToDelete = null;
-  }
-
-  async function confirmDelete() {
-    if (!keyToDelete) return;
-    const deletingKey = keyToDelete;
-    keyToDelete = null;
-
-    const { error } = await orpc.apiKey.delete({ id: deletingKey.id });
-    if (error) {
-      toastState.add("Error deleting API key", "error");
-    } else {
-      toastState.add(`Deleted API key "${deletingKey.name}"`, "success");
-      invalidate("resource:apikeys");
-    }
-  }
-
-  async function toggleEnabled(key: ApiKeyDto) {
-    const newState = !key.enabled;
-    const { error } = await orpc.apiKey.toggleEnabled({ id: key.id, enabled: newState });
-    if (error) {
-      toastState.add("Failed to update key status", "error");
-    } else {
-      if (!newState) {
-        toastState.add(`Deactivated API key "${key.name}". It can keep working for up to 2 minutes.`, "success");
-      }
-      invalidate("resource:apikeys");
-    }
-  }
-
-  async function toggleCollectData(key: ApiKeyDto) {
-    const newState = !key.collectData;
-    const { error } = await orpc.apiKey.toggleCollectData({ id: key.id, collectData: newState });
-    if (error) {
-      toastState.add("Failed to update key logging setting", "error");
-    } else {
-      invalidate("resource:apikeys");
-    }
   }
 </script>
 
@@ -122,33 +59,17 @@ import { humanDateShort } from "$lib/util";
         <th class="px-6 py-3 compact:px-3 compact:py-1.5 text-xs font-medium tracking-wider text-left text-muted-foreground uppercase">
           Status
         </th>
-        {#if permissions.can("apiKey", "update") || permissions.can("apiKey", "delete")}
-          <th class="px-6 py-3 compact:px-3 compact:py-1.5 text-xs font-medium tracking-wider text-left text-muted-foreground uppercase">
-            Actions
-          </th>
-        {/if}
+        <th class="w-px"><span class="sr-only">Open</span></th>
       </tr>
     </thead>
     <tbody class="divide-y">
       {#each visibleKeys as key (key.id)}
-        <tr>
+        <tr class="relative cursor-pointer transition-colors hover:bg-muted/50">
           <td class="px-6 py-4 compact:px-3 compact:py-2 whitespace-nowrap">
             <div class="flex items-center text-sm font-medium">
-              <span title={key.name} class="truncate lg:max-w-40 md:max-w-20 max-w-10">
+              <a href="/ai-api-keys/{key.id}/" title={key.name} class="truncate lg:max-w-40 md:max-w-20 max-w-10 after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring">
                 {key.name}
-              </span>
-              {#if permissions.can("apiKey", "update")}
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  class="ml-1 h-7 w-7"
-                  onclick={() => editKey(key)}
-                  aria-label="Edit key"
-                  title="Edit key"
-                >
-                  <Pencil class="w-3.5 h-3.5" />
-                </Button>
-              {/if}
+              </a>
             </div>
           </td>
           <td class="px-6 py-4 compact:px-3 compact:py-2 whitespace-nowrap">
@@ -169,7 +90,7 @@ import { humanDateShort } from "$lib/util";
               {#if section === "org" && key.createdByUserName}
                 <Tooltip.Provider>
                   <Tooltip.Root>
-                    <Tooltip.Trigger class="text-muted-foreground hover:text-foreground" aria-label="Created by {key.createdByUserName}">
+                    <Tooltip.Trigger class="relative z-10 text-muted-foreground hover:text-foreground" aria-label="Created by {key.createdByUserName}">
                       <Info class="w-3.5 h-3.5" />
                     </Tooltip.Trigger>
                     <Tooltip.Content>Created by {key.createdByUserName}</Tooltip.Content>
@@ -180,54 +101,14 @@ import { humanDateShort } from "$lib/util";
           </td>
           <td class="px-6 py-4 compact:px-3 compact:py-2 whitespace-nowrap">
             <div class="flex gap-1.5 flex-wrap">
-              {#if key.enabled}
-                <Badge variant="default" class="bg-success/15 text-success hover:bg-success/15">
-                  Active
-                </Badge>
-              {:else}
-                <Badge variant="destructive" class="bg-destructive/15 text-destructive hover:bg-destructive/15">
-                  Inactive
-                </Badge>
-              {/if}
-              {#if !key.collectData}
-                <Badge variant="outline" class="text-muted-foreground">
-                  No Logging
-                </Badge>
-              {/if}
+              {#each keyBadges(key) as badge (badge.label)}
+                <Badge variant={badge.variant} class={badge.class}>{badge.label}</Badge>
+              {/each}
             </div>
           </td>
-          {#if permissions.can("apiKey", "update") || permissions.can("apiKey", "delete")}
-            <td class="px-6 py-4 compact:px-3 compact:py-2 text-sm whitespace-nowrap">
-              <div class="flex gap-2">
-                {#if permissions.can("apiKey", "update")}
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onclick={() => toggleEnabled(key)}
-                  >
-                    {key.enabled ? "Deactivate" : "Activate"}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onclick={() => toggleCollectData(key)}
-                  >
-                    {key.collectData ? "Stop Logging" : "Start Logging"}
-                  </Button>
-                {/if}
-                {#if permissions.can("apiKey", "delete")}
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    class="text-destructive hover:text-destructive"
-                    onclick={() => requestDelete(key)}
-                  >
-                    Delete
-                  </Button>
-                {/if}
-              </div>
-            </td>
-          {/if}
+          <td class="pr-4 compact:pr-2 text-muted-foreground">
+            <ChevronRight class="w-4 h-4" aria-hidden="true" />
+          </td>
         </tr>
       {/each}
     </tbody>
@@ -303,12 +184,3 @@ import { humanDateShort } from "$lib/util";
     </div>
   </Card.Content>
 </Card.Root>
-
-<ConfirmDialog
-  open={Boolean(keyToDelete)}
-  title="Delete API Key"
-  description="Are you sure you want to delete {keyToDelete?.name ?? 'this key'}? This action cannot be undone. The key can keep working for up to 2 minutes."
-  confirmLabel="Delete"
-  onConfirm={() => void confirmDelete()}
-  onCancel={cancelDelete}
-/>

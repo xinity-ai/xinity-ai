@@ -19,7 +19,7 @@ import { detachRelease } from "../release-registry";
 import { extractText, normalizeMessages } from "../responses/input-normalize";
 import { loadResponse, loadResponseInputItems } from "../responses/persistence";
 import { newResponseId } from "../responses/response-id";
-import { callWillBeLogged, type CallLogFields } from "../usage";
+import { callWillBeLogged, requestedStore, type CallLogFields } from "../usage";
 import {
   createAndSaveInProgressResponse,
   saveFailedResponse,
@@ -69,7 +69,7 @@ async function prepareResponseRequest(req: Request): Promise<PreparedRequest | R
   if (!parseResult.success) {
     return validationError(parseResult.error);
   }
-  const body = parseResult.data;
+  const body = { ...parseResult.data, store: requestedStore(auth, parseResult.data.store) };
 
   const input = body.input ?? body.messages ?? body.prompt;
   const normalized = normalizeMessages(input);
@@ -87,9 +87,6 @@ async function prepareResponseRequest(req: Request): Promise<PreparedRequest | R
 
   if (body.background && body.stream) {
     return errorResponse("'background' and 'stream' cannot both be true", 400);
-  }
-  if (body.background && body.store === false) {
-    return errorResponse("'background' requires 'store' to be true", 400);
   }
   if (hasTools && modelLacksToolSupport(modelInfo)) {
     return errorResponse("Model does not support tool use", 400);

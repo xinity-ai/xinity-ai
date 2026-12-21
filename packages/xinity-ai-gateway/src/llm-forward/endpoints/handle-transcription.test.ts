@@ -10,6 +10,7 @@ const checkAuth = jest.fn<typeof checkAuthT>(async () => ({
   keyId: "key-1",
   applicationId: "app-1",
   collectData: true,
+  enforceCollectData: false,
 }));
 mock.module("../auth", () => ({ checkAuth }));
 

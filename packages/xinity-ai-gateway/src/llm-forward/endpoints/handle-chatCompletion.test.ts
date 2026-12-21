@@ -22,6 +22,7 @@ const checkAuth = jest.fn<typeof checkAuthT>(async () => ({
   keyId: "key-1",
   applicationId: "app-1",
   collectData: true,
+  enforceCollectData: false,
 }));
 mock.module("../auth", () => ({
   checkAuth,
@@ -210,6 +211,25 @@ describe("handleChatCompletion", () => {
     const res = await handleChatCompletion(req);
     expect(res.status).toBe(200);
     expect(mockLogChatSync).not.toHaveBeenCalled();
+  });
+
+  test("logs despite store false when the key enforces logging", async () => {
+    checkAuth.mockImplementationOnce(async () => ({
+      orgId: "org-1",
+      keyId: "key-1",
+      applicationId: "app-1",
+      collectData: true,
+      enforceCollectData: true,
+    }));
+    const req = new Request("http://localhost:4000/v1/chat/completions", {
+      method: "POST",
+      headers: { "Authorization": "Bearer test" },
+      body: JSON.stringify({ model: "test-model", messages: [{ role: "user", content: "Hi" }], store: false }),
+    });
+
+    const res = await handleChatCompletion(req);
+    expect(res.status).toBe(200);
+    expect(mockLogChatSync).toHaveBeenCalledTimes(1);
   });
 
   test("should support response_format json_schema", async () => {

@@ -110,7 +110,9 @@ Two types of API keys:
 
 AI API keys can be scoped to specific applications. The AI API Keys page includes code examples (Python, curl, Node.js).
 
-Deactivating or deleting an AI API key, or changing whether its calls are recorded, takes effect within 2 minutes with the default gateway settings.
+Each AI API key has its own page, opened from the list. It shows when the key was last used and its daily requests and input and output tokens over the last 7, 30, 90 or 365 days. There the key can be renamed, given another default application, activated or deactivated, given an expiry, deleted, and its secret rotated. Rotating replaces the secret and keeps the key's settings and history. Its logging settings decide whether calls are recorded and whether a request's `store` field may override that, see [Request Recording](gateway.md#request-recording).
+
+Deactivating, deleting or rotating an AI API key, or changing its logging settings or expiry, takes effect within 2 minutes with the default gateway settings. Once the gateway has a key's expiry, the key stops working at exactly that time.
 
 ## In-Dashboard Documentation
 

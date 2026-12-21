@@ -11,7 +11,7 @@ import type { ApiCallInputMessage } from "common-db";
 import { rootLogger } from "../../logger";
 import { config } from "../../config";
 import { processMessageMedia, mediaStore, hasImageParts } from "../../media-store";
-import { callWillBeLogged } from "../usage";
+import { callWillBeLogged, requestedStore } from "../usage";
 import { createIdleTimeout } from "../backend-fetch";
 import { acceptsStructuredOutputs, forwardPostJson, streamOptions } from "../forward-target";
 import {
@@ -239,7 +239,8 @@ export const handleChatCompletion = withEndpointGuards({
     }
 
     const callStartTime = Date.now();
-    const willLog = callWillBeLogged(auth, body.store);
+    const store = requestedStore(auth, body.store);
+    const willLog = callWillBeLogged(auth, store);
 
     const { messagesForLLM, messagesForDB } = await processMessageMedia(
       body.messages as ApiCallInputMessage[],
@@ -287,7 +288,7 @@ export const handleChatCompletion = withEndpointGuards({
       endpoint: "chat_completions" as const,
       inputMessages: messagesForDB,
       callStartTime,
-      logCalls: body.store,
+      logCalls: store,
       metadata: body.metadata ?? undefined,
     };
 
