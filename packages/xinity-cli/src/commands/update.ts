@@ -2,7 +2,7 @@ import type { CommandModule } from "yargs";
 import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
 import { existsSync, unlinkSync } from "node:fs";
-import { chmod, copyFile, mkdir, rename, unlink } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, rename, unlink } from "node:fs/promises";
 import { cancel, confirm, intro, isCancel, log, outro, spinner as clackSpinner } from "../lib/core/clack.ts";
 import { cyan, green, yellow } from "picocolors";
 import { defaultInstallDir, binaryName, IS_WINDOWS } from "../lib/core/platform.ts";
@@ -39,8 +39,7 @@ async function selfUpdate(release: Release): Promise<boolean> {
     return false;
   }
 
-  const tmpDir = join(tmpdir(), `xinity-cli-update-${Date.now()}`);
-  await mkdir(tmpDir, { recursive: true });
+  const tmpDir = await mkdtemp(join(tmpdir(), "xinity-cli-update-"));
 
   const filePath = await runSteps(downloadAndVerify(release, assetName, tmpDir));
   if (!filePath) return false;

@@ -49,10 +49,6 @@ async function waitForLoopbackPort(port: number, timeoutMs = 10_000): Promise<bo
   return false;
 }
 
-function sanitizeHost(hostname: string): string {
-  return hostname.replace(/[^a-zA-Z0-9._-]/g, "_");
-}
-
 const CTRL_C = 0x03;
 const CTRL_D = 0x04;
 const CARRIAGE_RETURN = 0x0D;
@@ -169,10 +165,6 @@ function drainStdinBuffer(): Promise<void> {
   });
 }
 
-export function socketPath(hostname: string): string {
-  return sshSocketPath(sanitizeHost(hostname));
-}
-
 const LOCALHOST_NAMES = new Set(["localhost", "127.0.0.1", "::1"]);
 
 function detectLocalhost(hostname: string): boolean {
@@ -200,7 +192,7 @@ export class RemoteHost implements Host {
   constructor(hostname: string) {
     this.hostname = hostname;
     this.isLocalhost = detectLocalhost(hostname);
-    this.socket = socketPath(hostname);
+    this.socket = sshSocketPath();
     this.ctrlArgs = SUPPORTS_SSH_MULTIPLEXING
       ? [
           "-o", "ControlMaster=auto",

@@ -1,5 +1,6 @@
 import { resolve, join, dirname, basename } from "node:path";
 import { tmpdir } from "node:os";
+import { mkdtemp } from "node:fs/promises";
 import { $ } from "bun";
 import { binaryBaseName, type Component } from "../core/component-meta.ts";
 import { isDirectory } from "../core/fs.ts";
@@ -109,7 +110,7 @@ export async function* buildLocalArtifact(
 
   yield { type: "spinner", id: "build", message: `Built ${binName}`, done: true };
 
-  const tmpArchive = join(tmpdir(), `xinity-local-${component}-${Date.now()}.tar.gz`);
+  const tmpArchive = join(await mkdtemp(join(tmpdir(), `xinity-local-${component}-`)), "archive.tar.gz");
   yield { type: "spinner", id: "package", message: "Packaging..." };
 
   const tarResult = await $`tar -czf ${tmpArchive} -C ${dirname(binPath)} ${basename(binPath)}`.nothrow().quiet();
