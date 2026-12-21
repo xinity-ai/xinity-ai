@@ -72,6 +72,11 @@ models:
     requestParams:
       template.thinking: boolean
 
+    # Values sent with every request. A client can change one only when its path is
+    # also in requestParams, so this one is fixed.
+    requestDefaults:
+      mm_processor_kwargs.crop_mode: false
+
     # What this model needs of the engine version. Nodes running an older release, or
     # one a rule blocks, are passed over when placing it.
     engineVersions:

@@ -95,6 +95,7 @@ steps.)
 | `platforms` | Set when the variant needs a specific GPU vendor (e.g. CUDA-only quant kernels → `[nvidia]`). A `wrong_platform` failure is evidence. |
 | `engineArgs` | Extra serve flags (e.g. `["--max-model-len", "8192"]`). Note the blocked-args list in `model-fields.md`; system-managed flags are stripped. Carry a flag only once you can show it does something on **this** architecture. See "Vendor-recommended flags are not all universal". |
 | `requestParams` | Allowlist for the **non-standard** request fields this model needs forwarded: `top_k`, `min_p`, `repetition_penalty`, `chat_template_kwargs.*` and the like. Standard OpenAI fields are the gateway's responsibility, so do **not** list one here just because the gateway does not forward it today. An entry states facts about the model; a gap elsewhere in the stack is a bug to fix there, and a workaround encoded here outlives the bug silently and becomes wrong data nobody re-examines. Validate anything you list ("A 200 is not proof" below). |
+| `requestDefaults` | Values the model needs on **every** request that the engine does not take as server configuration, such as processor settings a model only produces correct output with. Leave a default out of `requestParams` when another value would break the model, and list it there too only when users have a real choice. Same rules as `requestParams`: a fact about the model, never a workaround, and validated by its effect ("A 200 is not proof" below). |
 | `downloadFilter` | Globs applied after the daemon's default filter, the last matching rule winning. A plain glob excludes (`*.gguf`), and a leading `!` adds a file the defaults leave out (`!*.py`). |
 
 ## Verify it runs
@@ -242,10 +243,11 @@ A tag whose test fails, or a missing parser, means the entry is wrong. Fix it or
 
 ### A 200 is not proof that a parameter did anything
 
-Everything in `requestParams`, and every request-level control the description tells a user to
-set, needs the same treatment as a capability tag: show that it changed something. Servers accept
-and ignore unknown fields routinely, so `HTTP 200` is not evidence, and neither is a single
-side-by-side generation where the difference could be sampling noise.
+Everything in `requestParams` and `requestDefaults`, and every request-level control the
+description tells a user to set, needs the same treatment as a capability tag: show that it
+changed something. Servers accept and ignore unknown fields routinely, so `HTTP 200` is not
+evidence, and neither is a single side-by-side generation where the difference could be sampling
+noise.
 
 Two checks that give a real answer:
 
