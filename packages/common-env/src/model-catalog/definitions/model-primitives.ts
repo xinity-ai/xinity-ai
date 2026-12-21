@@ -42,6 +42,19 @@ export type EngineVersionEffect = z.infer<typeof EngineVersionEffectEnum>;
 export const RequestParamTypeEnum = z.enum(["boolean", "number", "string"]);
 export type RequestParamType = z.infer<typeof RequestParamTypeEnum>;
 
+export const RequestDefaultValue = z.union([z.boolean(), z.number(), z.string()]);
+export type RequestDefaultValue = z.infer<typeof RequestDefaultValue>;
+
+/** A default the client may override must already have the type a client value is checked against. */
+export function mistypedRequestDefaults(
+  defaults: Record<string, RequestDefaultValue>,
+  params: Record<string, RequestParamType>,
+): string[] {
+  return Object.entries(defaults)
+    .filter(([path, value]) => params[path] !== undefined && typeof value !== params[path])
+    .map(([path]) => path);
+}
+
 export function isKnownTag(value: unknown): value is Tag {
   return typeof value === "string" && (TagEnum.options as readonly string[]).includes(value);
 }

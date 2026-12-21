@@ -74,6 +74,7 @@ Dates are written `YYYY-MM-DD`.
 | `minXinityVersion` | string | - | Minimum xinity-ai version this entry requires. Older clients skip entries they are too old for. Set it only for an entry that genuinely needs a newer client: an entry naming a version nobody is running yet is invisible |
 | `engineArgs` | string[] | - | Extra CLI arguments appended to the engine's server command. Arrays are deeply flattened to support YAML anchors. Some are blocked, see below |
 | `requestParams` | Record\<string, `"boolean"` \| `"number"` \| `"string"`\> | - | Allowlist of request-level parameters the gateway may forward to the backend. Dot-notation paths (e.g. `top_p`, `repetition_penalty`). Params not listed are dropped |
+| `requestDefaults` | Record\<string, boolean \| number \| string\> | - | Values sent with every request to the model. Dot-notation paths (e.g. `mm_processor_kwargs.base_size`). A client can change one only when its path is also in `requestParams`, see "Request defaults" below |
 | `downloadFilter` | string[] | - | Gitignore-style glob patterns appended to the daemon's default HuggingFace download filter. Patterns starting with `!` re-include, and the last matching rule wins. Arrays are deeply flattened to support YAML anchors. Example: `["*.gguf", "!consolidated.safetensors"]` |
 
 ## Sizing
@@ -200,9 +201,23 @@ These arguments are system-managed and silently stripped from `engineArgs`:
 
 The underscore spellings `--tokenizer_revision` and `--code_revision` are also stripped.
 
+### Request defaults
+
+`requestDefaults` and `requestParams` together decide what reaches the engine for each path on chat completions, completions, responses and image requests:
+
+| Path is in | Client sends nothing | Client sends a value |
+|------------|----------------------|----------------------|
+| `requestDefaults` only | Default | Default. The value is fixed |
+| Both | Default | Client value |
+| `requestParams` only | Nothing | Client value |
+
+A default for a path that is also in `requestParams` must have the type declared there. Defaults
+under one parent merge with client values per key, so a default `mm_processor_kwargs.base_size`
+and a client `mm_processor_kwargs.crop_mode` both arrive.
+
 ### Blocked request parameters
 
-These prefixes are never forwarded regardless of `requestParams` configuration:
+These prefixes are never forwarded regardless of `requestParams` or `requestDefaults`:
 
 `chat_template` (CVE-2025-61620), `tokenize` (CVE-2025-62426), `prompt`, `api_key`
 

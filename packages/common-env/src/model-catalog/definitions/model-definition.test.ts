@@ -223,3 +223,29 @@ describe("image models", () => {
     expect(ModelSchema.safeParse({ ...imageModel, type: "chat", tags: [], defaultInferenceSteps: undefined, defaultGuidanceScale: 0 }).success).toBe(false);
   });
 });
+
+describe("request defaults", () => {
+  const model = {
+    name: "test", description: "test", url: "https://example.com", license: "apache-2.0",
+    createdAt: "2026-01-01", registeredAt: "2026-01-01", engine: "vllm", engineSpecifier: "org/model", sizing: base,
+  };
+
+  it("accepts fixed defaults and overridable ones of the declared type", () => {
+    const parsed = ModelSchema.parse({
+      ...model,
+      requestParams: { "mm_processor_kwargs.base_size": "number" },
+      requestDefaults: { "mm_processor_kwargs.base_size": 2048, "mm_processor_kwargs.crop_mode": false },
+    });
+    expect(parsed.requestDefaults).toEqual({ "mm_processor_kwargs.base_size": 2048, "mm_processor_kwargs.crop_mode": false });
+  });
+
+  it("rejects a default under a blocked prefix", () => {
+    expect(ModelSchema.safeParse({ ...model, requestDefaults: { chat_template: "x" } }).success).toBe(false);
+  });
+
+  it("rejects an overridable default whose type differs from the one a client value must have", () => {
+    const result = ModelSchema.safeParse({ ...model, requestParams: { temperature: "number" }, requestDefaults: { temperature: "0.2" } });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.path).toEqual(["requestDefaults", "temperature"]);
+  });
+});

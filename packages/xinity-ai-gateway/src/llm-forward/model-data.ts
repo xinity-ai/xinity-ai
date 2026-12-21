@@ -1,5 +1,5 @@
 import { sql, deploymentT } from "common-db";
-import type { ModelType } from "common-env/model-catalog";
+import type { ModelType, RequestDefaultValue } from "common-env/model-catalog";
 import { getDB } from "../db";
 import { config } from "../config";
 import { cache } from "../cache";
@@ -23,6 +23,7 @@ export type ModelInfo = {
   defaultInferenceSteps?: number;
   defaultGuidanceScale?: number;
   requestParams?: Record<string, string>;
+  requestDefaults?: Record<string, RequestDefaultValue>;
   /** Call when the request completes to release load-balancer resources. */
   release: () => void;
 }

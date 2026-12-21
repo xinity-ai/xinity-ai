@@ -23,9 +23,9 @@ mock.module("../db", () => ({
   getDB: () => db,
 }));
 
-type MockLegacyModel = Pick<LegacyModel, "type" | "tags" | "providerTags" | "requestParams" | "providers">;
+type MockLegacyModel = Pick<LegacyModel, "type" | "tags" | "providerTags" | "requestParams" | "requestDefaults" | "providers">;
 
-type MockModel = Pick<Model, "engineSpecifier" | "engine" | "type" | "tags" | "sizing" | "requestParams">;
+type MockModel = Pick<Model, "engineSpecifier" | "engine" | "type" | "tags" | "sizing" | "requestParams" | "requestDefaults">;
 
 const mockFetchModel = jest.fn<(specifier: string) => Promise<MockLegacyModel | undefined>>();
 const mockLookup = jest.fn<(specifier: string) => Promise<{ status: string; model?: MockModel; error?: string }>>();
@@ -38,6 +38,10 @@ function resolveRequestParamsForDriver(model: MockLegacyModel, driver: "vllm" | 
   return model.requestParams?.[driver] ?? {};
 }
 
+function resolveRequestDefaultsForDriver(model: MockLegacyModel, driver: "vllm" | "ollama"): Record<string, unknown> {
+  return model.requestDefaults?.[driver] ?? {};
+}
+
 mock.module("common-env/model-catalog", () => ({
   createCatalogClient: () => ({
     lookup: mockLookup,
@@ -47,6 +51,7 @@ mock.module("common-env/model-catalog", () => ({
   }),
   resolveTagsForDriver,
   resolveRequestParamsForDriver,
+  resolveRequestDefaultsForDriver,
   BLOCKED_REQUEST_PARAM_PREFIXES: ["chat_template", "tokenize", "prompt", "api_key"],
 }));
 
@@ -291,6 +296,7 @@ describe("getModelInfo", () => {
       type: "embedding",
       tags: ["vision"],
       requestParams: { ollama: { "top_k": "number" } },
+      requestDefaults: { ollama: { "top_k": 40 } },
       providers: { ollama: "llama3:latest", vllm: "llama3:latest" },
     });
 
@@ -299,6 +305,7 @@ describe("getModelInfo", () => {
     expect(result!.type).toBe("embedding");
     expect(result!.tags).toEqual(["vision"]);
     expect(result!.requestParams).toEqual({ "top_k": "number" });
+    expect(result!.requestDefaults).toEqual({ "top_k": 40 });
     expect(mockFetchModel).toHaveBeenCalledWith("llama3:latest");
   });
 
@@ -348,6 +355,7 @@ describe("getModelInfo", () => {
         tags: ["tools"],
         sizing: { weightGb: 54, minKvCacheGb: 8, maxContextLength: 8192 },
         requestParams: { "template.thinking": "boolean" },
+        requestDefaults: { "template.thinking": false },
       },
     });
 
@@ -357,6 +365,7 @@ describe("getModelInfo", () => {
     expect(result!.tags).toEqual(["tools"]);
     expect(result!.maxContextLength).toBe(8192);
     expect(result!.requestParams).toEqual({ "template.thinking": "boolean" });
+    expect(result!.requestDefaults).toEqual({ "template.thinking": false });
     expect(mockFetchModel).not.toHaveBeenCalled();
   });
 

@@ -2,7 +2,7 @@ import { sql, inArray, aiNodeT, modelInstallationT, modelInstallationStateT, ins
 import { getDB } from "../db";
 import type { ModelLookup } from "./model-data";
 import { config } from "../config";
-import { createCatalogClient, createInfoserverClient, resolveTagsForDriver, resolveRequestParamsForDriver, type ModelType } from "common-env/model-catalog";
+import { createCatalogClient, createInfoserverClient, resolveTagsForDriver, resolveRequestParamsForDriver, resolveRequestDefaultsForDriver, type ModelType, type RequestDefaultValue } from "common-env/model-catalog";
 import { admit as _admit, selectHost as _selectHost, type LoadBalanceStrategy, type HostMeta, type SelectHostResult } from "./load-balancer";
 import { rootLogger } from "../logger";
 
@@ -138,6 +138,7 @@ type CatalogMeta = {
   defaultInferenceSteps?: number;
   defaultGuidanceScale?: number;
   requestParams?: Record<string, string>;
+  requestDefaults?: Record<string, RequestDefaultValue>;
 };
 
 async function resolveCatalogMeta(specifier: string, driver: "vllm" | "ollama"): Promise<CatalogMeta> {
@@ -146,8 +147,8 @@ async function resolveCatalogMeta(specifier: string, driver: "vllm" | "ollama"):
     throw new Error(`Infoserver unavailable for "${specifier}": ${result.error}`);
   }
   if (result.status === "found") {
-    const { engineSpecifier, type, tags, sizing, requestParams, defaultInferenceSteps, defaultGuidanceScale } = result.model;
-    return { engineSpecifier, type, tags, maxContextLength: sizing.maxContextLength, audioPositionsPerSecond: sizing.audioPositionsPerSecond, requestParams, defaultInferenceSteps, defaultGuidanceScale };
+    const { engineSpecifier, type, tags, sizing, requestParams, requestDefaults, defaultInferenceSteps, defaultGuidanceScale } = result.model;
+    return { engineSpecifier, type, tags, maxContextLength: sizing.maxContextLength, audioPositionsPerSecond: sizing.audioPositionsPerSecond, requestParams, requestDefaults, defaultInferenceSteps, defaultGuidanceScale };
   }
   return legacyCatalogMeta(specifier, driver);
 }
@@ -167,6 +168,7 @@ async function legacyCatalogMeta(specifier: string, driver: "vllm" | "ollama"): 
     tags: resolveTagsForDriver(model, driver),
     maxContextLength: model.maxContextLength ?? DEFAULT_MAX_CONTEXT_LENGTH,
     requestParams: resolveRequestParamsForDriver(model, driver),
+    requestDefaults: resolveRequestDefaultsForDriver(model, driver),
   };
 }
 
@@ -250,6 +252,7 @@ export async function selectAdmittedHost({ final, early, progress, publicSpecifi
       defaultInferenceSteps: meta.defaultInferenceSteps,
       defaultGuidanceScale: meta.defaultGuidanceScale,
       requestParams: meta.requestParams,
+      requestDefaults: meta.requestDefaults,
       release: result.release,
     },
   };

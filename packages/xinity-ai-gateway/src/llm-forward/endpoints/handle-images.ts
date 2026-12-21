@@ -4,7 +4,7 @@ import { deflate, inflate } from "node:zlib";
 import { bytesDigest } from "common-env";
 import { formatMediaRef } from "common-env/media-ref";
 import type { StorableImageType } from "common-env/media-types";
-import { errorResponse, extractAllowedRequestParams, forwardBackendError, recordUsage, rethrowIfAborted } from "../util";
+import { errorResponse, forwardBackendError, recordUsage, resolveRequestParams, rethrowIfAborted } from "../util";
 import { pathParam, withEndpointGuards } from "../endpoint-guards";
 import { forwardPostForm, forwardPostJson } from "../forward-target";
 import type { ModelInfo } from "../model-data";
@@ -55,7 +55,7 @@ function engineRequestParams(body: ImageRequestBody, rawBody: Record<string, unk
     // The engine's own fallbacks ignore the model, so a distilled model would run steps and guidance it was not made for.
     ...(modelInfo.defaultInferenceSteps !== undefined ? { num_inference_steps: modelInfo.defaultInferenceSteps } : {}),
     ...(modelInfo.defaultGuidanceScale !== undefined ? { guidance_scale: modelInfo.defaultGuidanceScale } : {}),
-    ...extractAllowedRequestParams(rawBody, modelInfo.requestParams),
+    ...resolveRequestParams(rawBody, modelInfo),
     n: body.n ?? 1,
     ...(body.size && body.size !== "auto" ? { size: body.size } : {}),
     output_format: outputFormat,

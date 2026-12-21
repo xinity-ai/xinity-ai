@@ -45,9 +45,9 @@ When working through it as an agent:
   `tool_calls` response, an image description. Skip a test only when research shows no realistic
   chance, and note that you checked.
 - Do not add `custom_code` (vLLM `--trust-remote-code`) preemptively, only after a load failure shows it is needed.
-- **`HTTP 200` is not verification.** For anything in `requestParams` or promised in the
-  description, show it changed the rendered prompt or the output. Same for a flag someone
-  recommended: check the arch supports it before carrying it.
+- **`HTTP 200` is not verification.** For anything in `requestParams` or `requestDefaults`, or
+  promised in the description, show it changed the rendered prompt or the output. Same for a
+  flag someone recommended: check the arch supports it before carrying it.
 - **Write descriptions last**, after the measurements exist, for someone choosing between
   variants. Mechanics (block sizes, tensor counts, kernel names) go in the PR, not the entry.
 - **The entry states facts about the model.** Never encode a workaround for a gap elsewhere in the

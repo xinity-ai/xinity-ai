@@ -1220,3 +1220,44 @@ describe("handleResponses, backend failures", () => {
     expect(res.headers.get("Retry-After")).not.toBeNull();
   }, 15_000);
 });
+
+describe("handleResponses, request defaults", () => {
+  function responseRequest(body: Record<string, unknown>): Request {
+    return new Request("http://localhost:4000/v1/responses", {
+      method: "POST",
+      headers: { "Authorization": "Bearer test" },
+      body: JSON.stringify({ model: "test-model", input: "Hi", ...body }),
+    });
+  }
+
+  function withDefaults() {
+    getModelInfo.mockImplementationOnce(async () => modelFound({
+      target: { type: "daemon", nodeId: "node-1", host: `localhost:${server.port}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
+      specifier: "test-model",
+      model: "test-model",
+      tags: [],
+      requestParams: { top_k: "number" },
+      requestDefaults: { top_k: 20, "mm_processor_kwargs.base_size": 2048 },
+      maxContextLength: 131072,
+      release: () => {},
+    }));
+  }
+
+  test("sends the model's defaults when the client sends nothing", async () => {
+    withDefaults();
+
+    const res = await handleCreateResponseRequest(responseRequest({}));
+
+    expect(res.status).toBe(200);
+    expect(lastUpstreamBody).toMatchObject({ top_k: 20, mm_processor_kwargs: { base_size: 2048 } });
+  });
+
+  test("lets an allowlisted client value replace a default and keeps the fixed one, alongside reasoning effort", async () => {
+    withDefaults();
+
+    const res = await handleCreateResponseRequest(responseRequest({ top_k: 5, mm_processor_kwargs: { base_size: 1024 }, reasoning: { effort: "high" } }));
+
+    expect(res.status).toBe(200);
+    expect(lastUpstreamBody).toMatchObject({ top_k: 5, mm_processor_kwargs: { base_size: 2048 }, reasoning_effort: "high" });
+  });
+});

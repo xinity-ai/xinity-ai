@@ -169,6 +169,38 @@
               }
             }
           },
+          "requestDefaults": {
+            "description": "Per-driver values the gateway sends with every request to the model. Dot-notation paths mapped to a boolean, number or string. A client value replaces one only when its path is also in requestParams for that driver",
+            "type": "object",
+            "properties": {
+              "vllm": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": [
+                    "boolean",
+                    "number",
+                    "string"
+                  ]
+                }
+              },
+              "ollama": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": [
+                    "boolean",
+                    "number",
+                    "string"
+                  ]
+                }
+              }
+            }
+          },
           "providers": {
             "type": "object",
             "properties": {

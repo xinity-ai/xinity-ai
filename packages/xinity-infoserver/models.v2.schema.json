@@ -314,6 +314,20 @@
               ]
             }
           },
+          "requestDefaults": {
+            "description": "Values the gateway sends with every request to the model, as dot-notation paths mapped to a boolean, number or string. A client value replaces one only when its path is also in requestParams, so a path left out of requestParams is fixed",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "number",
+                "string"
+              ]
+            }
+          },
           "engineVersions": {
             "description": "What this model needs of the engine version, and what specific releases do. Nodes running a blocked release are passed over when placing the model",
             "type": "object",

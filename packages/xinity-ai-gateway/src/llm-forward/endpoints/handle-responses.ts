@@ -1,6 +1,6 @@
 import { streamText, isLoopFinished, stepCountIs } from "ai";
 import { resolveAuthorizedModel } from "../ai-sdk";
-import { errorResponse, logChatUsage, recordUsage, validateModelType, validateOperation, toModelMessages, sseResponse, validationError, isUpstreamError, upstreamHttpStatus, modelLacksToolSupport, modelLacksVisionSupport, unwrapRetryError, isConnectionRefused, mapBackendStatusToClient, handleEndpointError } from "../util";
+import { errorResponse, logChatUsage, recordUsage, resolveRequestParams, validateModelType, validateOperation, toModelMessages, sseResponse, validationError, isUpstreamError, upstreamHttpStatus, modelLacksToolSupport, modelLacksVisionSupport, unwrapRetryError, isConnectionRefused, mapBackendStatusToClient, handleEndpointError } from "../util";
 import { deleteResponse, getResponse, getResponseMessages, saveResponse, type ResponseCreation } from "../response-store";
 import { rootLogger } from "../../logger";
 import { processMessageMedia, restoreMediaParts, restoreMessageMedia, mediaStore, hasImageParts } from "../../media-store";
@@ -50,6 +50,7 @@ type PreparedRequest = Omit<Authorized, "body"> & {
   messagesForDB: ApiCallInputMessage[];
   include: IncludeValue[];
   outputConfig: ReturnType<typeof buildOutputConfig>;
+  engineParams: Record<string, unknown>;
   activeTools: ResolvedTools["activeTools"];
   hasTools: boolean;
   callStartTime: number;
@@ -131,6 +132,7 @@ async function prepareResponseRequest(req: Request): Promise<PreparedRequest | R
     messagesForDB,
     include: (body.include ?? []) as IncludeValue[],
     outputConfig,
+    engineParams: resolveRequestParams(rawBody, modelInfo),
     activeTools,
     hasTools,
     callStartTime,
@@ -157,7 +159,7 @@ async function prepareResponseRequest(req: Request): Promise<PreparedRequest | R
 async function runDeepResearch(req: Request, prepared: PreparedRequest): Promise<Response> {
   const {
     auth, body, modelInfo, provider, originalModel, baseModelName,
-    responseId, createdAt, input, messagesForLLM, include, outputConfig, logFields, creation, callStartTime,
+    responseId, createdAt, input, messagesForLLM, include, outputConfig, engineParams, logFields, creation, callStartTime,
   } = prepared;
 
   if (body.stream) {
@@ -188,7 +190,7 @@ async function runDeepResearch(req: Request, prepared: PreparedRequest): Promise
 
   const compactionUsage = { inputTokens: 0, outputTokens: 0 };
   const genParams = {
-    ...buildGenerationParams(body, modelInfo, provider, toModelMessages(messagesForLLM), deepTools, true, outputConfig),
+    ...buildGenerationParams(body, modelInfo, provider, toModelMessages(messagesForLLM), deepTools, true, outputConfig, engineParams),
     system: systemPrompt,
     stopWhen: [isLoopFinished(), stepCountIs(config.deepResearch.maxSteps())],
     prepareStep: createCompactionStep(
@@ -275,10 +277,10 @@ export async function handleCreateResponseRequest(req: Request): Promise<Respons
       return await runDeepResearch(req, prepared);
     }
 
-    const { body, modelInfo, provider, messagesForLLM, activeTools, hasTools, outputConfig } = prepared;
+    const { body, modelInfo, provider, messagesForLLM, activeTools, hasTools, outputConfig, engineParams } = prepared;
     const messages = toModelMessages(messagesForLLM);
     const paramsWith = (signal: AbortSignal) =>
-      buildGenerationParams(body, modelInfo, provider, messages, activeTools, hasTools, outputConfig, signal);
+      buildGenerationParams(body, modelInfo, provider, messages, activeTools, hasTools, outputConfig, engineParams, signal);
 
     // Background generation outlives the request that started it, so it takes no request-scoped deadline.
     if (body.background) {

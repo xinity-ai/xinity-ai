@@ -426,6 +426,62 @@ describe("handleChatCompletion, reasoning_effort", () => {
   });
 });
 
+describe("handleChatCompletion, request defaults", () => {
+  function withDefaults(requestParams: Record<string, string>, requestDefaults: Record<string, boolean | number | string>) {
+    getModelInfo.mockImplementationOnce(async () => modelFound({
+      target: { type: "daemon", nodeId: "node-1", host: `localhost:${mockPort}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
+      specifier: "test-model",
+      model: "test-model",
+      tags: ["tools"],
+      requestParams,
+      requestDefaults,
+      maxContextLength: 131072,
+      release: () => {},
+    }));
+  }
+
+  function chatRequest(body: Record<string, unknown>): Request {
+    return new Request("http://localhost:4000/v1/chat/completions", {
+      method: "POST",
+      headers: { "Authorization": "Bearer test" },
+      body: JSON.stringify({ model: "test-model", messages: [{ role: "user", content: "Hi" }], ...body }),
+    });
+  }
+
+  test("sends a default when the client sends nothing", async () => {
+    withDefaults({}, { "mm_processor_kwargs.base_size": 2048 });
+
+    const res = await handleChatCompletion(chatRequest({}));
+
+    expect(res.status).toBe(200);
+    expect(lastUpstreamBody?.mm_processor_kwargs).toEqual({ base_size: 2048 });
+  });
+
+  test("lets an allowlisted client value replace the default", async () => {
+    withDefaults({ top_k: "number" }, { top_k: 20 });
+
+    await handleChatCompletion(chatRequest({ top_k: 5 }));
+
+    expect(lastUpstreamBody?.top_k).toBe(5);
+  });
+
+  test("keeps a default the allowlist does not name, whatever the client sends", async () => {
+    withDefaults({}, { "mm_processor_kwargs.base_size": 2048 });
+
+    await handleChatCompletion(chatRequest({ mm_processor_kwargs: { base_size: 1024 } }));
+
+    expect(lastUpstreamBody?.mm_processor_kwargs).toEqual({ base_size: 2048 });
+  });
+
+  test("merges defaults and client values under one parent key by key", async () => {
+    withDefaults({ "mm_processor_kwargs.crop_mode": "boolean" }, { "mm_processor_kwargs.base_size": 2048 });
+
+    await handleChatCompletion(chatRequest({ mm_processor_kwargs: { crop_mode: true } }));
+
+    expect(lastUpstreamBody?.mm_processor_kwargs).toEqual({ base_size: 2048, crop_mode: true });
+  });
+});
+
 // ---------------------------------------------------------------------------
 // reasoning output
 // ---------------------------------------------------------------------------

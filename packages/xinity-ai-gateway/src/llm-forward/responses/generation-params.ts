@@ -1,4 +1,4 @@
-import { Output, jsonSchema, stepCountIs, type ToolChoice, type ModelMessage, type ToolSet } from "ai";
+import { Output, jsonSchema, stepCountIs, type JSONValue, type ToolChoice, type ModelMessage, type ToolSet } from "ai";
 import type { OpenAICompatibleProvider } from "@ai-sdk/openai-compatible";
 import type { CreateResponseBody } from "./schemas";
 
@@ -76,6 +76,18 @@ function mapToolChoice(choice: CreateResponseBody["tool_choice"]): ToolChoice<To
   return undefined;
 }
 
+// The SDK spreads the options stored under the provider's name, the part of its id before the dot, into the request body.
+function providerOptions(providerId: string, reasoningEffort: string | null | undefined, engineParams: Record<string, unknown>) {
+  const options: Record<string, Record<string, JSONValue>> = {};
+  if (Object.keys(engineParams).length > 0) {
+    options[providerId.split(".")[0] ?? providerId] = engineParams as Record<string, JSONValue>;
+  }
+  if (reasoningEffort) {
+    options.openaiCompatible = { reasoningEffort };
+  }
+  return Object.keys(options).length > 0 ? options : undefined;
+}
+
 /** Assembles the common parameters shared by `generateText` and `streamText`. */
 export function buildGenerationParams(
   body: CreateResponseBody,
@@ -85,10 +97,12 @@ export function buildGenerationParams(
   activeTools: ToolSet,
   hasTools: boolean,
   outputConfig: OutputConfig,
+  engineParams: Record<string, unknown>,
   signal?: AbortSignal,
 ) {
+  const model = provider.chatModel(modelInfo.model);
   return {
-    model: provider.chatModel(modelInfo.model),
+    model,
     system: body.instructions ?? undefined,
     messages,
     temperature: body.temperature,
@@ -98,9 +112,7 @@ export function buildGenerationParams(
     presencePenalty: body.presence_penalty,
     seed: body.seed,
     abortSignal: signal,
-    providerOptions: body.reasoning?.effort
-      ? { openaiCompatible: { reasoningEffort: body.reasoning.effort } }
-      : undefined,
+    providerOptions: providerOptions(model.provider, body.reasoning?.effort, engineParams),
     tools: hasTools ? activeTools : undefined,
     toolChoice: hasTools ? mapToolChoice(body.tool_choice) : undefined,
     stopWhen: hasTools ? stepCountIs(MAX_TOOL_STEPS) : undefined,

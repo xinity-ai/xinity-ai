@@ -11,12 +11,14 @@ import {
   HuggingFaceRevision,
   ModelDate,
   ModelTypeEnum,
+  RequestDefaultValue,
   RequestParamTypeEnum,
   TagEnum,
   type ModelType,
   type Tag,
   flatStringArray,
   hasBlockedRequestParam,
+  mistypedRequestDefaults,
   isKnownEngine,
   isKnownGpuVendor,
   isKnownModelType,
@@ -196,6 +198,7 @@ export const ModelFields = z.looseObject({
 
   engineArgs: flatStringArray.optional().describe("Extra CLI arguments appended to the engine's command line. Arrays are deeply flattened to support YAML anchors"),
   requestParams: z.record(z.string(), RequestParamTypeEnum).optional().describe("Allowlist of extra request-level parameters the gateway may forward, as dot-notation paths mapped to primitive types. All are optional at request time"),
+  requestDefaults: z.record(z.string(), RequestDefaultValue).optional().describe("Values the gateway sends with every request to the model, as dot-notation paths mapped to a boolean, number or string. A client value replaces one only when its path is also in requestParams, so a path left out of requestParams is fixed"),
   engineVersions: EngineVersions.optional().describe("What this model needs of the engine version, and what specific releases do. Nodes running a blocked release are passed over when placing the model"),
   platforms: z.array(GpuVendorEnum).optional().describe("GPU vendor requirement. Absent means any platform"),
   placement: Placement.default({ limits: [] }).describe("How an installation of this entry may be placed and split"),
@@ -235,6 +238,15 @@ function withModelRules<T extends typeof ModelFields | typeof RelayedModelFields
       model => !model.requestParams || !hasBlockedRequestParam(Object.keys(model.requestParams)),
       { message: "requestParams must not contain blocked prefixes", path: ["requestParams"] },
     )
+    .refine(
+      model => !model.requestDefaults || !hasBlockedRequestParam(Object.keys(model.requestDefaults)),
+      { message: "requestDefaults must not contain blocked prefixes", path: ["requestDefaults"] },
+    )
+    .superRefine((model, ctx) => {
+      for (const path of mistypedRequestDefaults(model.requestDefaults ?? {}, model.requestParams ?? {})) {
+        ctx.addIssue({ code: "custom", message: `the default for ${path} must be a ${model.requestParams?.[path]}, as requestParams declares`, path: ["requestDefaults", path] });
+      }
+    })
     .superRefine((model, ctx) => {
       for (const tag of model.tags) {
         const type = TAG_MODEL_TYPES[tag];
@@ -375,6 +387,15 @@ export const LegacyModelSchema = z.looseObject({
     ),
     { message: `requestParams must not contain blocked prefixes: ${BLOCKED_REQUEST_PARAM_PREFIXES.join(", ")}` },
   ).optional().describe("Per-driver allowlist of extra request-level parameters that the gateway may forward. Dot-notation paths mapped to primitive types (boolean, number, string). All are optional at request time"),
+  requestDefaults: z.object({
+    vllm: z.record(z.string(), RequestDefaultValue).optional(),
+    ollama: z.record(z.string(), RequestDefaultValue).optional(),
+  }).refine(
+    (obj) => !Object.values(obj).some(
+      driverDefaults => driverDefaults && hasBlockedRequestParam(Object.keys(driverDefaults)),
+    ),
+    { message: `requestDefaults must not contain blocked prefixes: ${BLOCKED_REQUEST_PARAM_PREFIXES.join(", ")}` },
+  ).optional().describe("Per-driver values the gateway sends with every request to the model. Dot-notation paths mapped to a boolean, number or string. A client value replaces one only when its path is also in requestParams for that driver"),
   providers: z.object({
     vllm: z.string().describe("vLLM model specifier").optional(),
     ollama: z.string().describe("Ollama model specifier").optional(),
@@ -395,6 +416,13 @@ export const LegacyModelSchema = z.looseObject({
     baseModel: z.string(),
     extraFacts: z.record(z.string(), z.unknown())
   }).optional().describe("Info for fine tuned custom models"),
+}).superRefine((model, ctx) => {
+  for (const driver of ProviderEnum.options) {
+    const params = model.requestParams?.[driver] ?? {};
+    for (const path of mistypedRequestDefaults(model.requestDefaults?.[driver] ?? {}, params)) {
+      ctx.addIssue({ code: "custom", message: `the default for ${path} must be a ${params[path]}, as requestParams declares`, path: ["requestDefaults", driver, path] });
+    }
+  }
 });
 export type LegacyModel = z.infer<typeof LegacyModelSchema>;
 export type LegacyModelWithSpecifier = LegacyModel & { publicSpecifier: string; _source: string };

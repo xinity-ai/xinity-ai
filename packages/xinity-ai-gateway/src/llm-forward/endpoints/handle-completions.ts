@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { errorResponse } from "../util";
+import { errorResponse, resolveRequestParams } from "../util";
 import { withEndpointGuards } from "../endpoint-guards";
 import { BackendCompletionChunkSchema } from "../backend-schemas";
 import type { ApiCallInputMessage } from "common-db";
@@ -90,7 +90,7 @@ export const handleCompletion = withEndpointGuards({
   bodySchema: CompletionBodySchema,
   log,
   method: "POST",
-  handler: async ({ auth, body, modelInfo, originalModel, req }) => {
+  handler: async ({ auth, body, rawBody, modelInfo, originalModel, req }) => {
     const promptText = normalizePrompt(body.prompt);
     if (!promptText) {
       return errorResponse("Missing or empty 'prompt' field", 400);
@@ -123,6 +123,8 @@ export const handleCompletion = withEndpointGuards({
       stop: body.stop,
       stream: body.stream,
     };
+    Object.assign(fetchBody, resolveRequestParams(rawBody, modelInfo));
+    // After the merge, so a model's request params cannot turn off the usage that recording needs.
     if (body.stream) {
       fetchBody.stream_options = streamOptions(modelInfo.target);
     }

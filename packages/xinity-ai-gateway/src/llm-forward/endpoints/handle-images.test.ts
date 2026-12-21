@@ -219,6 +219,16 @@ describe("handleImageGeneration", () => {
     expect(backendBodies.map((body) => body.guidance_scale)).toEqual([0, 3]);
   });
 
+  test("sends the model's request defaults, replaced only where the allowlist lets the client", async () => {
+    getModelInfo.mockImplementation(async () => modelFound(imageModel({ requestDefaults: { seed: 1, true_cfg_scale: 4 } })));
+
+    await generate({});
+    await generate({ seed: 7, true_cfg_scale: 1 });
+
+    expect(backendBodies[0]).toMatchObject({ seed: 1, true_cfg_scale: 4 });
+    expect(backendBodies[1]).toMatchObject({ seed: 7, true_cfg_scale: 4 });
+  });
+
   test("sends and counts the steps a request asked for instead of the default", async () => {
     await generate({ num_inference_steps: 4 });
 
@@ -340,6 +350,15 @@ describe("handleImageEdit", () => {
       seed: "7",
       num_inference_steps: "50",
     });
+  });
+
+  test("sends the model's request defaults as form fields, with an allowlisted field replacing its default", async () => {
+    getModelInfo.mockImplementation(async () => modelFound(imageModel({ tags: ["image_edit"], requestDefaults: { seed: 1, true_cfg_scale: 4 } })));
+
+    await edit({ seed: "7", true_cfg_scale: "1" });
+
+    expect(backendForms[0]!.get("seed")).toBe("7");
+    expect(backendForms[0]!.get("true_cfg_scale")).toBe("4");
   });
 
   test("records the input images' patches times steps as input tokens", async () => {
