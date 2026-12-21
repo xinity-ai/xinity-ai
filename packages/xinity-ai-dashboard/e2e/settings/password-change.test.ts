@@ -76,7 +76,7 @@ describe("Password change via UI", () => {
     await ensureE2EReady();
 
     // 1. Invite test user from owner so sign-up works in invite-only mode
-    await ownerFetch("/api/auth/organization/invite-member", {
+    await ownerFetch("/api/organization/invite", {
       method: "POST",
       body: JSON.stringify({ email: TEST_USER.email, role: "member" }),
     });

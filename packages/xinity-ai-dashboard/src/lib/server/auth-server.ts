@@ -68,6 +68,18 @@ function isSsoManagementPath(path: string): boolean {
   return path.startsWith("/sso/") && !ssoSignInPathPrefixes.some((prefix) => path.startsWith(prefix));
 }
 
+// Organization changes go through the organization procedures, which audit them, notify members and clean up
+// on delete. Over HTTP only reads and these browser calls stay open, so endpoints added later are closed too.
+const browserOrganizationPaths = new Set(["/organization/check-slug", "/organization/set-active", "/organization/accept-invitation"]);
+const ORGANIZATION_MANAGEMENT_MESSAGE = "Organizations are managed through the dashboard API.";
+
+function isOrganizationManagementRequest(path: string, request: Request | undefined): boolean {
+  return !!request
+    && path.startsWith("/organization/")
+    && request.method !== "GET"
+    && !browserOrganizationPaths.has(path);
+}
+
 // Password endpoints share no prefix, so this lists them one by one. lib/auth/better-auth-endpoints.test.ts
 // fails whenever Better Auth's endpoints change, which is the moment to check this list again.
 const internalSigninPaths = new Set(["/sign-in/email", "/sign-up/email", "/request-password-reset", "/reset-password", "/change-password", "/verify-password"]);
@@ -447,6 +459,10 @@ export const auth = betterAuth({
         throw new APIError("BAD_REQUEST", {
           message: "API key creation is only allowed server-side.",
         });
+      }
+
+      if (isOrganizationManagementRequest(ctx.path, ctx.request)) {
+        throw new APIError("FORBIDDEN", { message: ORGANIZATION_MANAGEMENT_MESSAGE });
       }
 
       if (isSsoManagementPath(ctx.path)) {

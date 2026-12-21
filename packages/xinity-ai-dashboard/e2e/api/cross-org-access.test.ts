@@ -48,7 +48,7 @@ async function signInToOwnOrg(user: typeof ATTACKER | typeof VICTIM): Promise<{ 
   const cookies = await signIn(user.email, user.password);
   let org = (await listOrgs(cookies)).find((o) => o.name === user.orgName);
   if (!org) {
-    const res = await fetch(`${BASE_URL}/api/auth/organization/create`, {
+    const res = await fetch(`${BASE_URL}/api/organization/`, {
       method: "POST",
       headers: { ...AUTH_HEADERS, Cookie: cookies },
       body: JSON.stringify({ name: user.orgName, slug: user.orgSlug }),
