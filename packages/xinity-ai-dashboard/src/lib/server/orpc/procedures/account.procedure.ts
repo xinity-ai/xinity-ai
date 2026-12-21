@@ -1,6 +1,6 @@
 import { rootOs, withUserSession, auditMiddleware } from "../root";
 import { z } from "zod";
-import { auth, getGreenlitCallId, INTERNAL_SIGNIN_DISABLED_MESSAGE } from "$lib/server/auth-server";
+import { auth, getGreenlitCallId, INTERNAL_SIGNIN_DISABLED_MESSAGE, SUSPENDED_MESSAGE } from "$lib/server/auth-server";
 import { config } from "$lib/server/config";
 import { rootLogger } from "$lib/server/logging";
 import { getDB } from "$lib/server/db";
@@ -114,6 +114,9 @@ const createDashboardApiKey = rootOs
       });
       return { key: apiKey.key, id: apiKey.id };
     } catch (error) {
+      if (betterAuthErrorMessage(error) === SUSPENDED_MESSAGE) {
+        throw errors.FORBIDDEN({ message: SUSPENDED_MESSAGE });
+      }
       rlog.error({ err: error }, "Error during dashboard API key creation");
       throw errors.INTERNAL_SERVER_ERROR({ message: "Failed to create API key" });
     }

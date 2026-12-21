@@ -1,6 +1,6 @@
 import { APIError, betterAuth } from "better-auth";
 import { bearer, twoFactor, organization } from "better-auth/plugins";
-import { createAuthMiddleware } from "better-auth/api";
+import { createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { apiKey } from "@better-auth/api-key";
 import { passkey } from "@better-auth/passkey";
 import { sso } from "@better-auth/sso";
@@ -48,6 +48,17 @@ function dispatchAuthEmail(args: {
 }
 
 const API_KEY_SCOPE_MESSAGE = "Dashboard API keys work on /api and /mcp only.";
+export const SUSPENDED_MESSAGE = "This account has been suspended";
+const apiKeyWritePaths = new Set(["/api-key/create", "/api-key/update"]);
+
+async function isBanned(userId: string): Promise<boolean> {
+  const [user] = await getDB()
+    .select({ banned: userT.banned, banExpires: userT.banExpires })
+    .from(userT)
+    .where(sql`${userT.id} = ${userId}`)
+    .limit(1);
+  return !!user?.banned && (!user.banExpires || user.banExpires > new Date());
+}
 
 // Everything else under /sso/ is management, only reachable through the SSO procedures, which enforce the
 // license, ssoSelfManage and instance admin rules. Denying by default keeps endpoints added by future plugin versions closed.
@@ -293,13 +304,8 @@ export const auth = betterAuth({
     session: {
       create: {
         async before(session) {
-          const [user] = await getDB()
-            .select({ banned: userT.banned, banExpires: userT.banExpires })
-            .from(userT)
-            .where(sql`${userT.id} = ${session.userId}`)
-            .limit(1);
-          if (user?.banned && (!user.banExpires || user.banExpires > new Date())) {
-            throw new APIError("FORBIDDEN", { message: "This account has been suspended" });
+          if (await isBanned(session.userId)) {
+            throw new APIError("FORBIDDEN", { message: SUSPENDED_MESSAGE });
           }
         },
       },
@@ -390,6 +396,14 @@ export const auth = betterAuth({
       // endpoint. /api and /mcp reach Better Auth through direct auth.api calls, which carry no request.
       if (ctx.request?.headers.get("x-api-key")) {
         throw new APIError("FORBIDDEN", { message: API_KEY_SCOPE_MESSAGE });
+      }
+
+      // A cookie-cached session outlives the ban for a few minutes, but a key minted in that window must not.
+      if (apiKeyWritePaths.has(ctx.path)) {
+        const userId = (await getSessionFromCtx(ctx))?.user.id ?? ctx.body?.userId;
+        if (userId && await isBanned(userId)) {
+          throw new APIError("FORBIDDEN", { message: SUSPENDED_MESSAGE });
+        }
       }
 
       if (isInternalSigninPath(ctx.path) && !config.auth.internalSigninEnabled()) {
