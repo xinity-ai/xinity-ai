@@ -3,7 +3,7 @@
  * Safe to import from both server and client code (no runtime deps).
  */
 import { type LegacyModel, type Provider, ProviderEnum } from "./definitions/model-definition";
-import type { RequestParamType } from "./definitions/model-primitives";
+import type { RequestDefaultValue, RequestParamType } from "./definitions/model-primitives";
 import { requiredFeaturesForEngine } from "./node-compat";
 
 // ---------------------------------------------------------------------------
@@ -97,4 +97,8 @@ export type RequestParamMap = Record<string, RequestParamType>;
  */
 export function resolveRequestParamsForDriver(model: LegacyModel, driver: Provider): RequestParamMap {
   return model.requestParams?.[driver] ?? {};
+}
+
+export function resolveRequestDefaultsForDriver(model: LegacyModel, driver: Provider): Record<string, RequestDefaultValue> {
+  return model.requestDefaults?.[driver] ?? {};
 }
