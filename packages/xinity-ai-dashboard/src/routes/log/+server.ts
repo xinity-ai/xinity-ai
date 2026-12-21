@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { RequestHandler } from "./$types";
 import { error } from "@sveltejs/kit";
 import { rootLogger } from "$lib/server/logging";
+import { auth } from "$lib/server/auth-server";
 
 const log = rootLogger.child({ name: "browser" });
 
@@ -17,6 +18,11 @@ const logSchema = z.object({
 });
 /** Handles log ingestion from the browser logger. */
 export const POST: RequestHandler = async ({ request }) => {
+  const session = await auth.api.getSession({ headers: request.headers });
+  if (!session) {
+    error(401, "Sign in to send logs");
+  }
+
   const body = await request.json();
   const logs = logSchema.safeParse(body);
   if (!logs.success) {
