@@ -175,7 +175,8 @@ jobs:
           done
 
   # The only job that writes to the repository: one release commit carrying the
-  # version bump, the changelog and nix/release.json, pushed together with its tag.
+  # version bump, the changelog, nix/release.json and the Compose example's VERSION,
+  # pushed together with its tag.
   # A push to main by anyone else between dispatch and here rejects the push, since
   # rebasing would publish a tree other than the one that was built and tested.
   publish:
@@ -234,6 +235,9 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: bun --bun bumpp --release "$VERSION" --no-commit --no-tag --no-push --yes --quiet
 
+      - name: Pin the Compose example to this release
+        run: sed -i "s/^VERSION=.*/VERSION=${VERSION}/" deployment/docker/example.env
+
       - name: Prepend changelog
         run: bash scripts/update-changelog.sh
 
@@ -248,7 +252,7 @@ jobs:
         run: |
           git config user.name "xinity-release-bot[bot]"
           git config user.email "4199259+xinity-release-bot[bot]@users.noreply.github.com"
-          git add package.json CHANGELOG.md nix/release.json
+          git add package.json CHANGELOG.md nix/release.json deployment/docker/example.env
           git commit -m "chore: release ${TAG}" -m "[skip ci]"
           git tag -a "${TAG}" -m "${TAG}"
 
