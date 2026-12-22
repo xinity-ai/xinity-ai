@@ -107,6 +107,8 @@ export type StreamErrorInfo = {
   errorType: string;
   logLevel: "warn" | "error";
   logMessage: string;
+  /** Present when `message` points at the log, so it has to be logged with it. */
+  reference?: string;
 };
 
 /** Classifies without logging, so each stream can log with its own context. */
@@ -128,9 +130,11 @@ export function classifyStreamError(error: unknown): StreamErrorInfo {
       logMessage: "Backend unreachable during stream",
     };
   }
-  if (isUpstreamError(e)) {
+  const failure = describeUpstreamFailure(e);
+  if (failure) {
     return {
-      message: clientFacingErrorMessage(e),
+      message: failure.message,
+      reference: failure.reference,
       errorType: "server_error",
       logLevel: "error",
       logMessage: "Upstream error during stream",
@@ -178,8 +182,8 @@ export function handleStreamError(
     return;
   }
 
-  const { message, errorType, logLevel, logMessage } = classifyStreamError(e);
-  log[logLevel]({ err: e }, logMessage);
+  const { message, errorType, logLevel, logMessage, reference } = classifyStreamError(e);
+  log[logLevel]({ err: e, reference }, logMessage);
 
   try {
     enqueueStreamErrorEvent(controller, message, errorType);
@@ -339,8 +343,16 @@ export function modelLookupFailureResponse(failure: FailedLookup): Response {
   return errorResponse(message, statusCode, headers?.(failure));
 }
 
-export function mapBackendStatusToClient(backendStatus: number): number {
-  if (backendStatus < 500) return backendStatus;
+/**
+ * The client's API key never reaches the backend, so a 401 is the backend refusing the gateway
+ * itself. Passing it through would tell the user their own key is bad.
+ */
+function mustHideFromClient(backendStatus: number): boolean {
+  return backendStatus === 401 || backendStatus >= 500;
+}
+
+function mapBackendStatusToClient(backendStatus: number): number {
+  if (!mustHideFromClient(backendStatus)) return backendStatus;
   if (backendStatus === 503) return 503;
   return 502;
 }
@@ -375,19 +387,13 @@ export async function forwardBackendError(
   recordBackendError(route.specifier, backendResponse.status);
   const status = mapBackendStatusToClient(backendResponse.status);
 
-  const failWithReference = (logMessage: string, clientStatus: number) => {
+  if (mustHideFromClient(backendResponse.status)) {
     const reference = crypto.randomUUID();
-    log.error({ ...fields, reference }, logMessage);
-    return errorResponse(backendFailureMessage(reference), clientStatus);
-  };
-
-  // The client's API key never reaches the daemon, so a 401 is the daemon refusing the
-  // gateway itself. Passing it through would tell the user their own key is bad.
-  if (backendResponse.status === 401) {
-    return failWithReference("Daemon refused the gateway's request signature", 502);
-  }
-  if (backendResponse.status >= 500) {
-    return failWithReference("Backend error", status);
+    log.error(
+      { ...fields, reference },
+      backendResponse.status === 401 ? "Daemon refused the gateway's request signature" : "Backend error",
+    );
+    return errorResponse(backendFailureMessage(reference), status);
   }
 
   log.error(fields, "Backend error");
@@ -413,28 +419,44 @@ export function unwrapRetryError(error: unknown): unknown {
   return RetryError.isInstance(error) ? error.lastError : error;
 }
 
-export function isUpstreamError(error: unknown): error is Error {
+function isUpstreamError(error: unknown): error is Error {
   return error instanceof Error && (
     "statusCode" in error || "status" in error || error.name === "APICallError"
   );
 }
 
 /** Extracts the HTTP status from an upstream SDK error, falling back to 502 when absent or out of range. */
-export function upstreamHttpStatus(error: unknown): number {
+function upstreamHttpStatus(error: unknown): number {
   if (!(error instanceof Error)) return 502;
   const raw = (error as unknown as { statusCode?: unknown; status?: unknown });
   const candidate = raw.statusCode ?? raw.status;
   return typeof candidate === "number" && candidate >= 400 && candidate < 600 ? candidate : 502;
 }
 
+export type UpstreamFailure = {
+  /** Safe to hand to the client. */
+  message: string;
+  status: number;
+  /** Present when `message` points at the log, so it has to be logged with it. */
+  reference?: string;
+};
+
 /**
- * Returns a safe message to expose to the client.
- * Upstream errors carry meaningful messages (e.g. context length exceeded); anything else
- * could leak internals so it gets a generic label.
+ * What the client may learn about an error the AI SDK raised for a backend answer, by the same rule
+ * as `forwardBackendError`. Null for anything else, an unreachable backend included.
  */
-export function clientFacingErrorMessage(error: unknown): string {
+export function describeUpstreamFailure(error: unknown): UpstreamFailure | null {
   const failure = unwrapRetryError(error);
-  return isUpstreamError(failure) ? failure.message : "Gateway error";
+  if (!isUpstreamError(failure) || isConnectionRefused(failure)) {
+    return null;
+  }
+  const backendStatus = upstreamHttpStatus(failure);
+  const status = mapBackendStatusToClient(backendStatus);
+  if (mustHideFromClient(backendStatus)) {
+    const reference = crypto.randomUUID();
+    return { message: backendFailureMessage(reference), status, reference };
+  }
+  return { message: failure.message || "Bad Gateway", status };
 }
 
 /**

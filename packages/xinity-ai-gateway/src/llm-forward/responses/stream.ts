@@ -239,8 +239,8 @@ export function createResponseStream(params: StreamResponseParams): ReadableStre
           return;
         }
 
-        const { message, logLevel, logMessage } = classifyStreamError(error);
-        log[logLevel]({ err: error, responseId }, logMessage);
+        const { message, logLevel, logMessage, reference } = classifyStreamError(error);
+        log[logLevel]({ err: error, responseId, reference }, logMessage);
 
         const failedResponse = markResponseFailed(baseResponse, message);
         await saveResponse(orgId, responseId, failedResponse)
