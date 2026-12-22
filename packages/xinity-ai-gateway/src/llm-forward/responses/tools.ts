@@ -1,5 +1,5 @@
 import { tool, jsonSchema, type ToolSet } from "ai";
-import { responseTools, type ResponseToolName, RESPONSE_TOOL_NAMES } from "../tools/response-tools";
+import { hasSearchProvider, responseTools, type ResponseToolName, RESPONSE_TOOL_NAMES } from "../tools/response-tools";
 
 // ---------------------------------------------------------------------------
 // Tool call tracking
@@ -183,7 +183,9 @@ export function resolveActiveTools(
   const activeTools: ToolSet = {};
 
   // Built-in tools (with execute functions, auto-executed by AI SDK)
-  if (builtinNames.includes("web_search")) activeTools["web_fetch"] = responseTools["web_fetch"];
+  if (builtinNames.includes("web_search") && hasSearchProvider()) {
+    activeTools["web_fetch"] = responseTools["web_fetch"];
+  }
   for (const name of builtinNames) {
     if (name in responseTools) activeTools[name] = responseTools[name];
   }

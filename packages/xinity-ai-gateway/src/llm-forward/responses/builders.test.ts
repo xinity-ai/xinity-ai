@@ -1,9 +1,10 @@
-import { describe, test, expect } from "bun:test";
+import { afterAll, beforeAll, describe, test, expect } from "bun:test";
 import { CreateResponseBodySchema, type CreateResponseBody, type MessageOutputItem, type ReasoningOutputItem } from "./schemas";
 import { createToolTracker, resolveActiveTools, parseFunctionTools, buildFunctionToolSet, type ToolCallItem, type ToolResultData } from "./tools";
 import { buildOutputConfig, resolveResponseText } from "./generation-params";
 import { formatUsage, createResponseObject, markResponseFailed, type ResponsePayloadParams } from "./response-object";
 import { extractSearchAnnotations, buildOutputItems, buildStepOutputItems, buildInputItems, inputItemId, parseInputItemCursor } from "./items";
+import { setSearchProvider } from "../tools/response-tools";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -102,6 +103,24 @@ describe("createToolTracker", () => {
 // ---------------------------------------------------------------------------
 
 describe("resolveActiveTools", () => {
+  beforeAll(() => {
+    setSearchProvider({ search: async () => [] });
+  });
+  afterAll(() => {
+    setSearchProvider(null);
+  });
+
+  test("offers no web_fetch without a search provider", () => {
+    setSearchProvider(null);
+    try {
+      const { activeTools } = resolveActiveTools([{ type: "web_search" }], "auto");
+      expect(activeTools).toHaveProperty("web_search");
+      expect(activeTools).not.toHaveProperty("web_fetch");
+    } finally {
+      setSearchProvider({ search: async () => [] });
+    }
+  });
+
   test("returns empty when toolChoice is 'none'", () => {
     const { activeTools } = resolveActiveTools([{ type: "web_search" }], "none");
     expect(Object.keys(activeTools)).toHaveLength(0);
