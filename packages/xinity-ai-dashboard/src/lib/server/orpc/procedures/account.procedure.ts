@@ -11,7 +11,7 @@ const log = rootLogger.child({ name: "account.procedure" });
 const tags = ["Auth"];
 
 const changePassword = rootOs
-  .meta({ mcp: false, allowTemporaryPassword: true, audit: { action: "account.change_password", resource: "account" } })
+  .meta({ mcp: false, audit: { action: "account.change_password", resource: "account" } })
   .use(withUserSession)
   .use(auditMiddleware)
   .route({ path: "/change-password", method: "POST", tags, summary: "Change Password" })

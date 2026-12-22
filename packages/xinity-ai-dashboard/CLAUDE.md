@@ -99,4 +99,4 @@ Two mechanisms exist for server-initiated Better Auth actions that need to skip 
 
 ### Temporary Passwords
 
-Admin-created users and admin-reset passwords set `userT.temporaryPassword = true`. Until it is cleared, the authenticated layout redirects to `/settings/auth`, oRPC refuses every procedure without `meta({ allowTemporaryPassword: true })`, and server routes and remote functions refuse through `requireSession()`. Better Auth clears it on any password change or user-initiated reset (`auth-server.ts`), but not on the admin reset that issued it.
+Admin-created users and admin-reset passwords set `userT.temporaryPassword = true`. Until it is cleared, the authenticated layout redirects to `/settings/auth`. Only the layout enforces this, API calls do not check the flag, because that would cost a database query on every call. Better Auth clears it on any password change or user-initiated reset (`auth-server.ts`), but not on the admin reset that issued it.
