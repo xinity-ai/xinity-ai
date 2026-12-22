@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, mock, spyOn, test, je
 import { deflateSync, inflateSync } from "node:zlib";
 import { mockBackendFetch, modelFound, requestWithParams } from "./test-helpers";
 import { cache, memoryCache } from "../../cache";
+import { config } from "../../config";
 
 import type { checkAuth as checkAuthT } from "../auth";
 import type { getModelInfo as getModelInfoT, ModelInfo } from "../model-data";
@@ -75,6 +76,20 @@ function uncompressedPng(width: number, height: number): Uint8Array<ArrayBuffer>
 
 function pngBlob(width: number, height: number): Blob {
   return new Blob([uncompressedPng(width, height)], { type: "image/png" });
+}
+
+/** A PNG whose image data inflates to `dataLength` zero bytes, whatever size its header states. */
+function zeroFilledPng(width: number, height: number, colorType: number, dataLength: number): Uint8Array<ArrayBuffer> {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, colorType, 0, 0, 0], 8);
+  return new Uint8Array(Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk("IHDR", header),
+    pngChunk("IDAT", deflateSync(Buffer.alloc(dataLength), { level: 1 })),
+    pngChunk("IEND", new Uint8Array()),
+  ]));
 }
 
 type MaskFormat = { colorType: 4 | 6; bitDepth: 8 | 16 };
@@ -182,6 +197,16 @@ describe("handleImageGeneration", () => {
     expect(returned.length).toBeLessThan(backendImages[0]!.length);
     expect(idatPixels(returned)).toEqual(idatPixels(backendImages[0]!));
     expect(json).toMatchObject({ size: "64x32", output_format: "png" });
+  });
+
+  test("returns an engine PNG as sent when its image data inflates past the size its header states", async () => {
+    backendImages = [zeroFilledPng(64, 32, 2, 10_000_000)];
+
+    const res = await generate({});
+
+    expect(res.status).toBe(200);
+    const json = await res.json() as { data: { b64_json: string }[] };
+    expect(Buffer.from(json.data[0]!.b64_json, "base64")).toEqual(Buffer.from(backendImages[0]!));
   });
 
   test("asks the engine for uncompressed base64 PNGs at the model's default steps and forwards only allowlisted extras", async () => {
@@ -403,6 +428,7 @@ describe("handleImageEdit", () => {
     ["a mask without an alpha channel", { mask: pngBlob(32, 32) }],
     ["a mask that is not a PNG", { mask: new Blob(["not an image"]) }],
     ["a mask of another size than the first image", { mask: alphaMaskBlob(16, 16, lowerLeftCorner) }],
+    ["a mask whose image data inflates past the size its header states", { mask: new Blob([zeroFilledPng(32, 32, 6, 10_000_000)]) }],
   ])("refuses %s before reaching the engine", async (_name, fields) => {
     getModelInfo.mockImplementation(async () => inpaintModel());
 
@@ -410,6 +436,21 @@ describe("handleImageEdit", () => {
 
     expect(res.status).toBe(400);
     expect(backendForms).toHaveLength(0);
+  });
+
+  test("refuses a mask with more pixels than MAX_IMAGE_PIXELS before reaching the engine", async () => {
+    getModelInfo.mockImplementation(async () => inpaintModel());
+    const limit = spyOn(config, "maxImagePixels").mockReturnValue(32 * 32 - 1);
+
+    try {
+      const res = await edit({ mask: alphaMaskBlob(32, 32, lowerLeftCorner) });
+
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain(`at most ${32 * 32 - 1} pixels`);
+      expect(backendForms).toHaveLength(0);
+    } finally {
+      limit.mockRestore();
+    }
   });
 
   test.each([

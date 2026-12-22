@@ -127,14 +127,33 @@ function encodePngChunk({ type, data }: PngChunk): Uint8Array {
   return chunk;
 }
 
+// Keyed by PNG colour type.
+const PNG_CHANNELS: Partial<Record<number, number>> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
+
+const pngHeaderDimensions = (header: Uint8Array): Dimensions => ({ width: viewOf(header).getUint32(0), height: viewOf(header).getUint32(4) });
+const exceedsPixelLimit = ({ width, height }: Dimensions) => width * height > config.maxImagePixels();
+
+// The size of a non-interlaced PNG's image data, so inflating stops there instead of at whatever the stream expands to.
+function pngDataLength(header: Uint8Array): number | null {
+  const channels = PNG_CHANNELS[header[9]!];
+  if (!channels || header[12] !== 0) {
+    return null;
+  }
+  const { width, height } = pngHeaderDimensions(header);
+  return height * (Math.ceil((width * channels * header[8]!) / 8) + 1);
+}
+
 async function compressPng(png: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
   const chunks = pngChunks(png);
   const imageData = chunks.filter((chunk) => chunk.type === "IDAT");
-  if (imageData.length === 0) {
+  const header = chunks[0]?.type === "IHDR" ? chunks[0].data : null;
+  const dataLength = header && !exceedsPixelLimit(pngHeaderDimensions(header)) && pngDataLength(header);
+  if (imageData.length === 0 || !dataLength) {
     return png;
   }
   try {
-    const compressed = await deflateAsync(await inflateAsync(Buffer.concat(imageData.map((chunk) => chunk.data))));
+    const data = await inflateAsync(Buffer.concat(imageData.map((chunk) => chunk.data)), { maxOutputLength: dataLength });
+    const compressed = await deflateAsync(data);
     const before = chunks.slice(0, chunks.indexOf(imageData[0]!));
     const after = chunks.slice(before.length).filter((chunk) => chunk.type !== "IDAT");
     const rebuilt = [...before, { type: "IDAT", data: compressed }, ...after].map(encodePngChunk);
@@ -229,17 +248,22 @@ async function engineMask(mask: Uint8Array<ArrayBuffer>, image: DecodedImage): P
   if (!header || !channels || !PNG_ALPHA_BIT_DEPTHS.has(header[8]!)) {
     return { error: "mask must be a PNG with an alpha channel" };
   }
-  const dimensions = { width: viewOf(header).getUint32(0), height: viewOf(header).getUint32(4) };
+  const dimensions = pngHeaderDimensions(header);
   if (image.dimensions && (image.dimensions.width !== dimensions.width || image.dimensions.height !== dimensions.height)) {
     return { error: "mask must have the same dimensions as the first image" };
   }
-  if (header[12] !== 0) {
+  if (exceedsPixelLimit(dimensions)) {
+    return { error: `mask must have at most ${config.maxImagePixels()} pixels` };
+  }
+  const dataLength = pngDataLength(header);
+  if (!dataLength) {
     return { error: "Interlaced mask PNGs are not supported" };
   }
   const sampleBytes = header[8]! / 8;
   const bytesPerPixel = channels * sampleBytes;
   try {
-    const data = await inflateAsync(Buffer.concat(chunks.filter((chunk) => chunk.type === "IDAT").map((chunk) => chunk.data)));
+    const imageData = Buffer.concat(chunks.filter((chunk) => chunk.type === "IDAT").map((chunk) => chunk.data));
+    const data = await inflateAsync(imageData, { maxOutputLength: dataLength });
     const pixels = unfilterScanlines(data, dimensions.height, dimensions.width * bytesPerPixel, bytesPerPixel);
     const repaint = new Uint8Array(dimensions.width * dimensions.height);
     for (let pixel = 0; pixel < repaint.length; pixel++) {

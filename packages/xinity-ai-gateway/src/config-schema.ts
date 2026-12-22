@@ -146,6 +146,7 @@ export type GatewayConfig = {
   maxMediaMb: number;
   maxMediaParts: () => number;
   maxMediaTotalMb: () => number;
+  maxImagePixels: () => number;
   secretKey: string;
   previousSecretKey?: string;
   egress: EgressConfig;
@@ -171,6 +172,10 @@ export const gatewayConfig = defineConfig<GatewayConfig>({
     .meta(expert())),
   maxMediaTotalMb: dynamic("MAX_MEDIA_TOTAL_MB", configInt(z.int().positive()).default(200)
     .describe("Largest combined size of all images and audio in one request, in MB, counting fetched image URLs")
+    .meta(expert())),
+  // Same default as vLLM's VLLM_MAX_IMAGE_PIXELS.
+  maxImagePixels: dynamic("MAX_IMAGE_PIXELS", configInt(z.int().positive()).default(178_956_970)
+    .describe("Largest image, in pixels, whose image data the gateway decodes, such as an edit mask")
     .meta(expert())),
   secretKey: secretKeyField(),
   previousSecretKey: previousSecretKeyField(),
