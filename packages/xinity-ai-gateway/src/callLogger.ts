@@ -1,6 +1,7 @@
 import { isUnreachableError, type ApiCallInputMessage, type InferenceEndpoint } from "common-db";
 import { recordInferenceCalls, type InferenceCallRecord } from "./inference-call-store";
 import { rootLogger } from "./logger";
+import { sanitizeForPg } from "./pg-sanitize";
 
 const log = rootLogger.child({ name: "call-logger" });
 
@@ -38,39 +39,6 @@ type ChatLogFields = {
 
 type ChatSyncInput = ChatLogFields & { data: ChatSyncData };
 type ChatStreamInput = ChatLogFields & { data: ChatStreamData };
-
-// Characters that PostgreSQL cannot store in text/jsonb columns.
-// U+0000 (null) is the only codepoint PostgreSQL categorically rejects.
-const PG_UNSAFE_CHAR = /\0/g;
-
-function containsNullByte(value: unknown): boolean {
-  if (typeof value === "string") return value.includes("\0");
-  if (Array.isArray(value)) return value.some(containsNullByte);
-  if (value !== null && typeof value === "object") {
-    return Object.values(value).some(containsNullByte);
-  }
-  return false;
-}
-
-function sanitizeForPg(value: unknown): unknown {
-  // Fast path: if no null bytes present, return value untouched without object cloning
-  if (!containsNullByte(value)) return value;
-
-  if (typeof value === "string") {
-    return value.replace(PG_UNSAFE_CHAR, "");
-  }
-  if (Array.isArray(value)) {
-    return value.map(sanitizeForPg);
-  }
-  if (value !== null && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) {
-      out[k] = sanitizeForPg(v);
-    }
-    return out;
-  }
-  return value;
-}
 
 const CALL_BATCH_SIZE = 50;
 const CALL_FLUSH_INTERVAL_MS = 200;
@@ -164,9 +132,9 @@ function buildRecord(
     servedModel: input.servedModel,
     publicSpecifier: input.publicSpecifier,
     durationMs: input.durationInMS,
-    metadata: input.metadata ? sanitizeForPg(input.metadata) as Record<string, unknown> : undefined,
-    inputMessages: sanitizeForPg(input.inputMessages) as ApiCallInputMessage[],
-    outputMessages: [sanitizeForPg(outputMessage) as ApiCallInputMessage],
+    metadata: sanitizeForPg(input.metadata),
+    inputMessages: sanitizeForPg(input.inputMessages),
+    outputMessages: [sanitizeForPg(outputMessage)],
   };
 }
 
@@ -190,11 +158,11 @@ export async function logImageCall(input: ChatLogFields & { outputMediaDigests: 
     servedModel: input.servedModel,
     publicSpecifier: input.publicSpecifier,
     durationMs: input.durationInMS,
-    metadata: input.metadata ? sanitizeForPg(input.metadata) as Record<string, unknown> : undefined,
-    inputMessages: sanitizeForPg(input.inputMessages) as ApiCallInputMessage[],
+    metadata: sanitizeForPg(input.metadata),
+    inputMessages: sanitizeForPg(input.inputMessages),
     outputMessages: [],
     outputMediaDigests: input.outputMediaDigests,
-    imageRequestParams: sanitizeForPg(input.requestParams) as Record<string, unknown>,
+    imageRequestParams: sanitizeForPg(input.requestParams),
   }]);
 }
 

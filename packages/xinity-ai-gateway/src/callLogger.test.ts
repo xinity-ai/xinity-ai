@@ -194,6 +194,18 @@ describe("callLogger", () => {
     expect(contents).toContain("Resultnull");
   });
 
+  test("replaces half of a surrogate pair, in keys as well as values, and keeps whole emoji", async () => {
+    await logChatSync({
+      ...sampleChatInput(),
+      metadata: { "cut \ud83d": "cut \ud83d" },
+      inputMessages: [{ role: "user" as const, content: "whole \ud83d\ude00, cut \ud83d" }],
+    });
+    await flushCallLog();
+
+    expect(calls()[0].metadata).toEqual({ "cut \ufffd": "cut \ufffd" });
+    expect(messagePayloads().map((m) => m.content)).toContain("whole \ud83d\ude00, cut \ufffd");
+  });
+
   test("swallows a failed write rather than breaking the request that logged it", async () => {
     failWrite = true;
 
