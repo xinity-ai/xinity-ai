@@ -19,7 +19,7 @@ mock.module("@sigstore/tuf", () => ({
 const { embeddedTrustedRoot, loadTrustedRoot, verifyChecksumSignature } = await import(
   "../../../src/lib/up/release-signature.ts"
 );
-const { fetchChecksums } = await import("../../../src/lib/up/github.ts");
+const { fetchChecksums, fetchRelease } = await import("../../../src/lib/up/github.ts");
 const { saveConfig } = await import("../../../src/lib/config/config.ts");
 
 // Signed by the release workflow on main of this repository in a real GitHub Actions run.
@@ -75,7 +75,7 @@ describe("loadTrustedRoot", () => {
   });
 });
 
-describe("fetchChecksums", () => {
+describe("signed and unsigned releases", () => {
   let tmp: TempDir;
   let restoreXdg: () => void;
   let assets: Record<string, Buffer | string>;
@@ -147,5 +147,17 @@ describe("fetchChecksums", () => {
   test("returns null for an older release without checksums", async () => {
     assets = {};
     expect(await fetchChecksums(release("v0.26.3"))).toBeNull();
+  });
+
+  test("takes a release that predates signing only by its version, never as the latest", async () => {
+    const unsigned = JSON.stringify({ tag_name: "v0.26.3", name: "v0.26.3", assets: [] });
+    assets = { latest: unsigned, "v0.26.3": unsigned };
+    await expect(fetchRelease("latest")).rejects.toThrow(/The latest release is v0\.26\.3/);
+    expect((await fetchRelease("v0.26.3")).tagName).toBe("v0.26.3");
+  });
+
+  test("takes a signed release as the latest", async () => {
+    assets = { latest: JSON.stringify({ tag_name: "v0.27.3", name: "v0.27.3", assets: [] }) };
+    expect((await fetchRelease("latest")).tagName).toBe("v0.27.3");
   });
 });

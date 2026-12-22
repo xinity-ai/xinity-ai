@@ -88,8 +88,8 @@ function requireFleet(stack: StackDefinition, fleetName: string): FleetDefinitio
 async function resolveLatestTag(): Promise<string | null> {
   try {
     return (await fetchRelease("latest")).tagName;
-  } catch {
-    log.warn("Could not reach the release registry");
+  } catch (err) {
+    log.warn(`Could not determine the latest release: ${(err as Error).message}`);
     return null;
   }
 }

@@ -16,7 +16,7 @@ The signer is identified by:
 
 ## What the CLI checks
 
-`xinity up` and `xinity update` verify the signature of `SHASUMS256.txt` before they use any checksum from it, then compare the downloaded file against its checksum. They stop if the signature is missing or invalid, if a checksum is missing, or if a file does not match. Older releases that were published without a signature are still installed after the checksum check, with a warning.
+`xinity up` and `xinity update` verify the signature of `SHASUMS256.txt` before they use any checksum from it, then compare the downloaded file against its checksum. They stop if the signature is missing or invalid, if a checksum is missing, or if a file does not match. Releases before `v0.26.4` were published without a signature. The CLI installs them only when you name the version, after the checksum check and with a warning.
 
 When installing on a remote host with `--target-host`, the signature is verified on the machine running the CLI, and the remote host checks the downloaded file against the verified checksums.
 
