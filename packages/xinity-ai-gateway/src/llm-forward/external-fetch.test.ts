@@ -21,7 +21,10 @@ beforeAll(() => {
     fetch: (req) => {
       const authorization = req.headers.get("authorization");
       received.push({ path: new URL(req.url).pathname, authorization });
-      return Response.json({}, { status: answers.get(authorization ?? "") ?? 200 });
+      const status = answers.get(authorization ?? "") ?? 200;
+      return status === 307
+        ? new Response(null, { status, headers: { Location: "/v1/elsewhere" } })
+        : Response.json({}, { status });
     },
   });
 });
@@ -81,6 +84,16 @@ describe("an external target", () => {
     const res = await post(target(credential("sk-a"), credential("sk-b")));
 
     expect(res.status).toBe(500);
+    expect(received).toHaveLength(1);
+  });
+
+  test.each(["openai-compatible", "anthropic"] as const)("refuses a redirect from an endpoint of kind %s instead of following it", async (kind) => {
+    answers.set("Bearer sk-a", 307);
+
+    const res = await post({ ...target(credential("sk-a"), credential("sk-b")), kind });
+
+    expect(res.status).toBe(502);
+    expect(((await res.json()) as { error: { message: string } }).error.message).toContain("redirect");
     expect(received).toHaveLength(1);
   });
 });

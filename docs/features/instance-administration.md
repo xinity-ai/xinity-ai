@@ -84,7 +84,7 @@ The egress policy decides which destinations outside the instance [external depl
 |---|---|
 | Off | Nowhere. No external deployment can be created or answer requests, and requests that use web search or deep research fail. |
 | Allowlist (default) | Only the listed origins, each a scheme, host and port such as `https://llm.example.com`. The list starts empty, so a fresh instance sends nothing out. |
-| Any | Any destination. |
+| Any | Any destination, including addresses inside your network. |
 
 The mode is `EGRESS_POLICY` and the list `EGRESS_ALLOWED_ORIGINS`, read by the gateway and the dashboard. Both can be [managed from the dashboard](#dynamic-configuration).
 
