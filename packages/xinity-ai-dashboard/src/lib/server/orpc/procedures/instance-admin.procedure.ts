@@ -462,7 +462,7 @@ const legacyCallStatus = rootOs
 const convertLegacyCalls = rootOs
   .use(withInstanceAdmin)
   .use(auditMiddleware)
-  .meta({ audit: { action: "instanceAdmin.convert_legacy_calls", resource: "organization" } })
+  .meta({ mcp: false, audit: { action: "instanceAdmin.convert_legacy_calls", resource: "organization" } })
   .route({ method: "POST", path: "/legacy-calls/convert", tags, summary: "Convert a chunk of legacy API calls" })
   .input(z.object({ chunkSize: z.number().int().min(1).max(1000).default(250) }))
   .handler(async ({ input, context }) => {
@@ -484,7 +484,7 @@ const mediaStorageStatus = rootOs
 const moveMedia = rootOs
   .use(withInstanceAdmin)
   .use(auditMiddleware)
-  .meta({ audit: { action: "instanceAdmin.move_media_to_s3", resource: "organization" } })
+  .meta({ mcp: false, audit: { action: "instanceAdmin.move_media_to_s3", resource: "organization" } })
   .route({ method: "POST", path: "/media-storage/move", tags, summary: "Move a chunk of media into S3" })
   .input(z.object({ chunkSize: z.number().int().min(1).max(500).default(50) }))
   .handler(async ({ input, context }) => {
