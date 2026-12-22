@@ -34,6 +34,12 @@ const NO_TABLE_CODES = new Set([
   "3F000", // invalid_schema_name
 ]);
 
+/** The database could not be reached, so a retry of the same statement now would fail too. */
+export function isUnreachableError(err: unknown): boolean {
+  const code = driverErrorCode(err);
+  return code !== null && UNREACHABLE_CODES.has(code);
+}
+
 /** Drizzle wraps driver errors, so the SQLSTATE is on `cause`, not on the error we catch. */
 export function driverErrorCode(err: unknown): string | null {
   let current: unknown = err;
@@ -65,7 +71,7 @@ export async function checkMigrations(db: PostgresJsDatabase): Promise<Migration
   } catch (err) {
     const message = String(err);
     const code = driverErrorCode(err);
-    if (code && UNREACHABLE_CODES.has(code)) {
+    if (isUnreachableError(err)) {
       return { status: "unreachable", message };
     }
     if (code && NO_TABLE_CODES.has(code)) {

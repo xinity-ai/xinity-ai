@@ -12,6 +12,7 @@ import {
   type MessageDirection,
 } from "common-db";
 import { getDB } from "./db";
+import { statementChunks } from "./statement-chunks";
 import { recordChatMessages, type ChatMessageStoreExecutor } from "./chat-message-store";
 import { rootLogger } from "./logger";
 
@@ -114,8 +115,8 @@ export async function recordInferenceCalls(calls: InferenceCallRecord[]): Promis
       })));
     }
 
-    if (rows.length > 0) {
-      await tx.insert(inferenceCallMessageT).values(rows);
+    for (const chunk of statementChunks(rows)) {
+      await tx.insert(inferenceCallMessageT).values(chunk);
     }
 
     const mediaRows = await outputMediaRows(calls, ids, tx);

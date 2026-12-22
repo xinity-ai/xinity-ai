@@ -1,7 +1,6 @@
-import type { ApiCallInputMessage, InferenceEndpoint } from "common-db";
+import { isUnreachableError, type ApiCallInputMessage, type InferenceEndpoint } from "common-db";
 import { recordInferenceCalls, type InferenceCallRecord } from "./inference-call-store";
 import { rootLogger } from "./logger";
-import { isRowRejection } from "./db-errors";
 
 const log = rootLogger.child({ name: "call-logger" });
 
@@ -99,11 +98,11 @@ async function insertCallBatch(batch: InferenceCallRecord[]): Promise<void> {
   try {
     await recordInferenceCalls(batch);
   } catch (batchErr) {
-    if (!isRowRejection(batchErr)) {
+    if (isUnreachableError(batchErr)) {
       log.error({ err: batchErr, count: batch.length }, "Inference call batch insert failed");
       return;
     }
-    log.warn({ err: batchErr, count: batch.length }, "Inference call batch rejected, falling back to individual inserts");
+    log.warn({ err: batchErr, count: batch.length }, "Inference call batch failed, falling back to individual inserts");
     for (const call of batch) {
       try {
         await recordInferenceCalls([call]);

@@ -12,6 +12,7 @@ import {
   sql,
 } from "common-db";
 import { getDB } from "../../db";
+import { statementChunks } from "../../statement-chunks";
 import { messageIdsOfResponses, pruneUnreferencedMessages, recordChatMessages } from "../../chat-message-store";
 import { formatResponseId, parseResponseId } from "./response-id";
 import { outputAsMessages } from "./input-normalize";
@@ -132,15 +133,14 @@ export async function createPersistedResponse(args: CreatePersistedResponseArgs)
     }
 
     const messageIds = await recordChatMessages(orgId, inputMessages, tx);
-    if (messageIds.length > 0) {
-      await tx.insert(apiResponseMessageT).values(
-        messageIds.map((messageId, seq) => ({
-          responseId: storedId(response.id),
-          seq,
-          messageId,
-          direction: "input" as const,
-        })),
-      );
+    const links = messageIds.map((messageId, seq) => ({
+      responseId: storedId(response.id),
+      seq,
+      messageId,
+      direction: "input" as const,
+    }));
+    for (const chunk of statementChunks(links)) {
+      await tx.insert(apiResponseMessageT).values(chunk);
     }
   });
 }
