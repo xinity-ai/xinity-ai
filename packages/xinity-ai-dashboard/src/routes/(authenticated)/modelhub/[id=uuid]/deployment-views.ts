@@ -1,5 +1,5 @@
 import type { Component } from "svelte";
-import type { ModelWithSpecifier, NodeCapability } from "common-env/model-catalog";
+import type { ModelType, ModelWithSpecifier, NodeCapability } from "common-env/model-catalog";
 import type { DeploymentOf, DeploymentOutput } from "$lib/orpc/dtos/model.dto";
 import type { ModelCompatibility } from "$lib/server/orpc/procedures/cluster.procedure";
 import { newModelServes } from "$lib/components/deployments/rollout-advance";
@@ -27,6 +27,8 @@ type DetailView<D extends DeploymentOutput> = {
   /** What replicas without a machine mean for this type, beyond not serving. */
   waitingNote?: (deployment: D, nameOf: (specifier: string) => string) => string | null;
   replicaGroupTitle?: (deployment: D, group: ReplicaGroup, nameOf: (specifier: string) => string) => string;
+  /** What the Test button tests, for a type whose model is not a catalog entry. */
+  testableType?: (deployment: D) => ModelType | null;
 };
 
 const DETAIL_VIEWS: { [T in DeploymentOutput["type"]]: DetailView<DeploymentOf<T>> } = {
@@ -56,6 +58,7 @@ const DETAIL_VIEWS: { [T in DeploymentOutput["type"]]: DetailView<DeploymentOf<T
   },
   external: {
     panel: ExternalKeysPanel,
+    testableType: ({ external }) => (external.metadata.modelType === "chat" ? "chat" : null),
   },
 };
 

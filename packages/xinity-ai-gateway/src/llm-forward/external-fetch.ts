@@ -4,10 +4,23 @@ import { queuedSocket, type BackendSocket, type BackendSocketHandlers } from "./
 import { isCredentialFailure, noteUpstreamResponse } from "./credential-cooldown";
 import { ANTHROPIC_VERSION, fromMessagesResponse, openAIError, toChatCompletionStream, toMessagesRequest } from "./anthropic-messages";
 import type { ExternalTarget } from "./forward-target";
+import { rootLogger } from "../logger";
+
+const log = rootLogger.child({ name: "external-fetch" });
 
 // Endpoints name OpenAI paths with their /v1 prefix, which an external base URL already ends in.
 export function externalUrl(baseUrl: string, path: string): string {
   return `${baseUrl.replace(/\/+$/, "")}${path.replace(/^\/v1(?=\/)/, "")}`;
+}
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+// Following one would send the request body and credential wherever it points, past the egress policy.
+async function refuseRedirect(response: Response): Promise<Response> {
+  await response.body?.cancel();
+  log.warn({ status: response.status, location: response.headers.get("location") }, "External deployment answered with a redirect, which is not followed");
+  const message = "The external deployment answered with a redirect, which the gateway does not follow. Its base URL has to name the final address.";
+  return Response.json({ error: { message, type: "server_error", param: null, code: null } }, { status: 502 });
 }
 
 /** Tries the target's credentials in turn while the upstream refuses them. Nothing has reached the client yet. */
@@ -23,7 +36,10 @@ async function upstreamFetch(target: ExternalTarget, url: string | URL | Request
       headers.set(name, value);
     }
     // A non-streaming completion stays silent until done, so Bun's idle timer would cut it before BACKEND_TIMEOUT_MS.
-    response = await fetch(url, { ...init, headers, timeout: false });
+    response = await fetch(url, { ...init, headers, timeout: false, redirect: "manual" });
+    if (REDIRECT_STATUSES.has(response.status)) {
+      return refuseRedirect(response);
+    }
     void noteUpstreamResponse(credential, response);
     if (!isCredentialFailure(response.status)) {
       return response;

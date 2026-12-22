@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { buildPrometheusConfig, buildComposeFile } from "../../../src/lib/infra/prometheus-setup.ts";
+import { buildPrometheusConfig, buildComposeFile, buildPrometheusProvisionCommands } from "../../../src/lib/infra/prometheus-setup.ts";
+import type { ComposeCmd } from "../../../src/lib/infra/docker-stack.ts";
 
 // Both files are built by string concatenation, so the only failure mode worth
 // testing is a document Prometheus or Compose would reject or silently misread.
@@ -97,5 +98,19 @@ describe("buildComposeFile", () => {
     expect(prometheus.command).toContain("--web.listen-address=127.0.0.1:9091");
     expect(prometheus.volumes).toContain(`${configPath}:/etc/prometheus/prometheus.yml:ro`);
     expect(Object.keys(compose.volumes)).toContain("xinity-prometheus-data");
+  });
+});
+
+describe("buildPrometheusProvisionCommands", () => {
+  const compose: ComposeCmd = { docker: "docker", sub: ["compose"] };
+
+  test("writes the scrape config readable only by the user the compose file runs prometheus as", () => {
+    const composeFile = buildComposeFile(9091, "/etc/xinity-ai/infra/prometheus/prometheus.yml");
+    const { user } = (Bun.YAML.parse(composeFile) as { services: Record<string, { user: string }> }).services.prometheus!;
+
+    const commands = buildPrometheusProvisionCommands({ compose, port: 9091, url: "http://localhost:9091", files: { configFile: "global: {}", composeFile } });
+
+    const configWrite = commands.find((command) => /cat > \S+\/prometheus\.yml /.test(command));
+    expect(configWrite).toMatch(new RegExp(`^touch (\\S+) && chown ${user} \\1 && chmod 600 \\1 && cat > \\1 `));
   });
 });

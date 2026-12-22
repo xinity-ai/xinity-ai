@@ -1,5 +1,5 @@
-import { homedir, tmpdir } from "node:os";
-import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const IS_WINDOWS = process.platform === "win32";
@@ -90,6 +90,8 @@ export function binaryName(): string {
   return IS_WINDOWS ? "xinity.exe" : "xinity";
 }
 
-export function sshSocketPath(hostname: string): string {
-  return join(tmpdir(), `xinity-ssh-${hostname}`);
+export function sshSocketPath(): string {
+  const dir = process.env.XDG_RUNTIME_DIR || join(homedir(), ".ssh");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return join(dir, "xinity-%C");
 }

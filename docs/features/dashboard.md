@@ -57,7 +57,7 @@ The model of a running deployment changes on the deployment's page. Switching at
 
 ### External deployments
 
-The page of an external deployment edits its name and public name, its endpoint and its upstream model. Its keys are listed by label and last characters, since a key is never shown again once saved, together with whether each one is in use or resting and why, and when it last served a request. Keys can be added, relabelled and removed there. A removed key stops being used at once. A deployment without keys sends its requests without authentication. With many keys, the list counts how many rest, puts the resting ones first and can be filtered by label.
+The page of an external deployment edits its name and public name, its endpoint and its upstream model. The endpoint has to be the final address: the gateway does not follow redirects, so an endpoint that answers with one, such as `http://` where the provider wants `https://`, fails with an error saying so. Its keys are listed by label and last characters, since a key is never shown again once saved, together with whether each one is in use or resting and why, and when it last served a request. Keys can be added, relabelled and removed there. A removed key stops being used at once. Moving the endpoint to another origin (scheme, host or port) removes all of its keys, so they are never sent to a server they were not entered for. The keys for the new endpoint have to be added again. A deployment without keys sends its requests without authentication. With many keys, the list counts how many rest, puts the resting ones first and can be filtered by label.
 
 ### Inline testing
 
@@ -67,6 +67,8 @@ While a deployment serves, its page has a Test button that opens the test fittin
 - **Embedding:** Single text input returning the vector with dimensions and token stats.
 - **Rerank:** Query plus documents, returning ranked results with relevance scores.
 - **Image:** A prompt, returning the generated image with its size and the request's duration. Models that only edit images have no test.
+
+External deployments have the test for chat models. It goes through the gateway like any other request, so it also shows an endpoint the gateway cannot use, such as one that answers with a redirect.
 
 ## Compute Dashboard
 

@@ -101,6 +101,13 @@ export const DYNAMIC_SETTINGS: DynamicSetting[] = [
       .meta(expert()),
   },
   {
+    key: "MAX_IMAGE_PIXELS",
+    components: ["gateway"],
+    schema: configInt(z.int().positive()).default(178_956_970)
+      .describe("Largest image, in pixels, whose image data the gateway decodes, such as an edit mask")
+      .meta(expert()),
+  },
+  {
     key: "EGRESS_POLICY",
     components: ["gateway", "dashboard"],
     group: "Egress",

@@ -1171,7 +1171,7 @@ describe("handleResponses, backend failures", () => {
     failing.stop(true);
   });
 
-  async function respondFrom(port: number, specifier: string): Promise<Response> {
+  async function respondFrom(port: number, specifier: string, body: Record<string, unknown> = {}): Promise<Response> {
     getModelInfo.mockImplementationOnce(async () => modelFound({
       target: { type: "daemon", nodeId: "node-1", host: `localhost:${port}`, installationId: "inst-1", driver: "vllm", authToken: null, tls: false },
       specifier,
@@ -1183,9 +1183,47 @@ describe("handleResponses, backend failures", () => {
     return handleCreateResponseRequest(new Request("http://localhost:4000/v1/responses", {
       method: "POST",
       headers: { "Authorization": "Bearer test" },
-      body: JSON.stringify({ model: "test-model", input: "Hi" }),
+      body: JSON.stringify({ model: "test-model", input: "Hi", ...body }),
     }));
   }
+
+  /** What each mode told the caller, which has to be what it stored too. */
+  const failureMessageOf: Record<string, (status: number) => Promise<string>> = {
+    blocking: async (status) => {
+      const res = await respondFrom(failing.port!, `status-${status}`);
+      const { message } = ((await res.json()) as any).error;
+      expect(saveResponse.mock.calls.at(-1)?.[2]).toMatchObject({ status: "failed", error: { message } });
+      return message;
+    },
+    streaming: async (status) => {
+      const res = await respondFrom(failing.port!, `status-${status}`, { stream: true });
+      const events = (await res.text()).split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6)));
+      const { message } = events.find((event) => event.type === "response.failed").response.error;
+      expect(saveResponse.mock.calls.at(-1)?.[2]).toMatchObject({ status: "failed", error: { message } });
+      return message;
+    },
+    background: async (status) => {
+      const res = await respondFrom(failing.port!, `status-${status}`, { background: true });
+      const { id } = (await res.json()) as { id: string };
+      const stored = await waitForResponseStatus(responseStore, id, "failed");
+      return (stored as any).error.message;
+    },
+  };
+
+  test.each(Object.keys(failureMessageOf))("%s hides a backend 5xx and 401 behind a reference and passes a 4xx on", async (mode) => {
+    const messageFor = failureMessageOf[mode]!;
+    for (const status of [500, 401]) {
+      const message = await messageFor(status);
+      expect(message).not.toContain("backend says");
+      expect(message).toMatch(/reference [0-9a-f-]{36}/);
+    }
+    expect(await messageFor(400)).toContain("backend says 400");
+  });
+
+  test("reports a backend 401 as 502, since the caller's own key is fine", async () => {
+    const res = await respondFrom(failing.port!, "status-401");
+    expect(res.status).toBe(502);
+  });
 
   test("passes a backend 4xx through with its message", async () => {
     const res = await respondFrom(failing.port!, "status-400");

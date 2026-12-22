@@ -12,6 +12,8 @@ import {
   sql,
 } from "common-db";
 import { getDB } from "../../db";
+import { sanitizeForPg } from "../../pg-sanitize";
+import { statementChunks } from "../../statement-chunks";
 import { messageIdsOfResponses, pruneUnreferencedMessages, recordChatMessages } from "../../chat-message-store";
 import { formatResponseId, parseResponseId } from "./response-id";
 import { outputAsMessages } from "./input-normalize";
@@ -118,7 +120,9 @@ export type CreatePersistedResponseArgs = ResponseOwner & {
  * visible without the messages it was built from.
  */
 export async function createPersistedResponse(args: CreatePersistedResponseArgs): Promise<void> {
-  const { response, orgId, apiKeyId, applicationId, inferenceCallId, inputMessages } = args;
+  const { orgId, apiKeyId, applicationId, inferenceCallId } = args;
+  const response = sanitizeForPg(args.response);
+  const inputMessages = sanitizeForPg(args.inputMessages);
 
   await getDB().transaction(async (tx) => {
     const inserted = await tx
@@ -132,15 +136,14 @@ export async function createPersistedResponse(args: CreatePersistedResponseArgs)
     }
 
     const messageIds = await recordChatMessages(orgId, inputMessages, tx);
-    if (messageIds.length > 0) {
-      await tx.insert(apiResponseMessageT).values(
-        messageIds.map((messageId, seq) => ({
-          responseId: storedId(response.id),
-          seq,
-          messageId,
-          direction: "input" as const,
-        })),
-      );
+    const links = messageIds.map((messageId, seq) => ({
+      responseId: storedId(response.id),
+      seq,
+      messageId,
+      direction: "input" as const,
+    }));
+    for (const chunk of statementChunks(links)) {
+      await tx.insert(apiResponseMessageT).values(chunk);
     }
   });
 }
@@ -150,7 +153,8 @@ export async function createPersistedResponse(args: CreatePersistedResponseArgs)
  * completion cannot overwrite a cancellation, and item rows cannot be inserted twice.
  * Returns false when the row was already settled or was never stored.
  */
-export async function settlePersistedResponse(orgId: string, response: ResponseObject): Promise<boolean> {
+export async function settlePersistedResponse(orgId: string, rawResponse: ResponseObject): Promise<boolean> {
+  const response = sanitizeForPg(rawResponse);
   const status = response.status;
   if (!isSettledStatus(status)) {
     throw new Error(`Refusing to settle response ${response.id} as ${status}`);

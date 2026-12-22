@@ -5,6 +5,7 @@ import { chatMessageT, inferenceCallT } from "common-db";
 const inserted = new Map<string, any[]>();
 let failWrite = false;
 let rejectedOrg: string | null = null;
+let rejectedCode = "23505";
 
 function tableName(table: unknown): string {
   if (table === chatMessageT) return "chat_message";
@@ -18,7 +19,7 @@ const dbMock = {
       const name = tableName(table);
       const list = (Array.isArray(rows) ? rows : [rows]) as any[];
       if (name === "inference_call" && list.some((row) => row.organizationId === rejectedOrg)) {
-        throw new Error("Failed query", { cause: Object.assign(new Error("duplicate key"), { code: "23505" }) });
+        throw new Error("Failed query", { cause: Object.assign(new Error("refused"), { code: rejectedCode }) });
       }
       inserted.set(name, [...(inserted.get(name) ?? []), ...list]);
       const done = Promise.resolve(undefined) as Promise<undefined> & Record<string, unknown>;
@@ -193,6 +194,18 @@ describe("callLogger", () => {
     expect(contents).toContain("Resultnull");
   });
 
+  test("replaces half of a surrogate pair, in keys as well as values, and keeps whole emoji", async () => {
+    await logChatSync({
+      ...sampleChatInput(),
+      metadata: { "cut \ud83d": "cut \ud83d" },
+      inputMessages: [{ role: "user" as const, content: "whole \ud83d\ude00, cut \ud83d" }],
+    });
+    await flushCallLog();
+
+    expect(calls()[0].metadata).toEqual({ "cut \ufffd": "cut \ufffd" });
+    expect(messagePayloads().map((m) => m.content)).toContain("whole \ud83d\ude00, cut \ufffd");
+  });
+
   test("swallows a failed write rather than breaking the request that logged it", async () => {
     failWrite = true;
 
@@ -201,7 +214,8 @@ describe("callLogger", () => {
     expect(flushCallLog()).resolves.toBeUndefined();
   });
 
-  test("a rejected call does not take the rest of its batch down", async () => {
+  test.each([["a constraint violation", "23505"], ["a statement over the parameter limit", "MAX_PARAMETERS_EXCEEDED"]])("a call failing with %s does not take the rest of its batch down", async (_, code) => {
+    rejectedCode = code;
     const rejected = sampleChatInput();
     rejectedOrg = rejected.organizationId;
     const kept = [sampleChatInput(), sampleChatInput()];

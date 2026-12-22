@@ -19,7 +19,7 @@ import {
   type ComposeStack,
   stackPaths, requireCompose, inspectStack, parsePublishedPort, promptPublishedPort,
   buildWriteFileCommand, writeStackFile, startStack, composeUpCommand,
-  composeBaseCommand, execCommand,
+  composeBaseCommand, execCommand, composeDrift, secretFileDrift, reportReuse,
 } from "./compose-service.ts";
 import type { ConnectionResult } from "../remote/connectivity.ts";
 
@@ -58,11 +58,9 @@ export function buildRedisUrl(port: number, password?: string): string {
 
 export function buildComposeFile(port: number, password: string): string {
   return [
-    "# Managed by `xinity up infra-redis`. This stack is yours: the data lives in",
-    "# the named volume below. Edit and `docker compose up -d` to apply, or",
+    "# Written once by `xinity up infra-redis`, yours from here on. The data lives",
+    "# in the named volume below. Edit and `docker compose up -d` to apply, or",
     "# `docker compose down` to stop (add -v to also delete the data).",
-    "#",
-    "# Change the password below and re-run `xinity up infra-redis` so the stored URL follows.",
     "services:",
     `  ${REDIS.name}:`,
     `    image: ${REDIS.image}`,
@@ -116,8 +114,13 @@ export async function planRedisProvision(host: Host): Promise<RedisProvision | u
   const existing = await inspectStack(host, REDIS);
   if (existing.composeFile) {
     const port = parsePublishedPort(existing.composeFile, REDIS);
-    info("Redis", `Reusing the existing stack in ${STACK_DIR}.`);
-    return { compose, port, url: buildRedisUrl(port, parseRequirePass(existing.composeFile)) };
+    const password = parseRequirePass(existing.composeFile);
+    reportReuse(REDIS, [
+      ...composeDrift(REDIS, existing.composeFile),
+      ...(password ? [] : ["Runs without a password"]),
+      ...await secretFileDrift(host, [COMPOSE_PATH]),
+    ]);
+    return { compose, port, url: buildRedisUrl(port, password) };
   }
 
   const port = await promptPublishedPort(host, REDIS);

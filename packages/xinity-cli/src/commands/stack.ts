@@ -2,7 +2,8 @@ import type { CommandModule } from "yargs";
 import { intro, outro, cancel, note, log, confirm, text, multiselect } from "../lib/core/clack.ts";
 import { bold, cyan, dim, green, red, yellow } from "picocolors";
 import { promptOrExit, promptOrUndefined, fail, warn, heading } from "../lib/core/output.ts";
-import type { Component } from "../lib/core/component-meta.ts";
+import { COMPONENTS, type Component } from "../lib/core/component-meta.ts";
+import { componentFields } from "../lib/config/env-prompt.ts";
 import {
   type StackDefinition,
   type StackHost,
@@ -88,25 +89,33 @@ function requireFleet(stack: StackDefinition, fleetName: string): FleetDefinitio
 async function resolveLatestTag(): Promise<string | null> {
   try {
     return (await fetchRelease("latest")).tagName;
-  } catch {
-    log.warn("Could not reach the release registry");
+  } catch (err) {
+    log.warn(`Could not determine the latest release: ${(err as Error).message}`);
     return null;
   }
 }
 
+function secretKeysOfAllComponents(): Set<string> {
+  return new Set(COMPONENTS.flatMap(componentFields).filter((field) => field.isSecret).map((field) => field.key));
+}
+
 function printStackSummary(stack: StackDefinition): void {
+  const secretKeys = secretKeysOfAllComponents();
+  const masked = "••••••";
+  const displayValue = (key: string, value: string) => (secretKeys.has(key) ? dim(masked) : cyan(value));
+
   log.step(bold(`Stack: ${stack.name}`));
   log.info(`Version: ${cyan(versionLabel(stack.pinnedVersion))}`);
 
-  const envKeys = Object.keys(stack.env);
-  const secretKeys = Object.keys(stack.secrets);
-  if (envKeys.length > 0 || secretKeys.length > 0) {
+  const sharedEnv = Object.entries(stack.env);
+  const sharedSecretKeys = Object.keys(stack.secrets);
+  if (sharedEnv.length > 0 || sharedSecretKeys.length > 0) {
     log.info(bold("Shared"));
-    for (const key of envKeys) {
-      log.info(`  ${key} = ${cyan(stack.env[key])}`);
+    for (const [key, value] of sharedEnv) {
+      log.info(`  ${key} = ${displayValue(key, value)}`);
     }
-    for (const key of secretKeys) {
-      log.info(`  ${key} = ${dim("••••••")}`);
+    for (const key of sharedSecretKeys) {
+      log.info(`  ${key} = ${dim(masked)}`);
     }
   }
 
@@ -116,13 +125,13 @@ function printStackSummary(stack: StackDefinition): void {
     }
     log.info(bold(component));
     for (const [k, v] of Object.entries(values)) {
-      log.info(`  ${k} = ${cyan(v)}`);
+      log.info(`  ${k} = ${displayValue(k, v)}`);
     }
   }
 
   const printOverrides = (overrides?: Record<string, string>) => {
     for (const [k, v] of Object.entries(overrides ?? {})) {
-      log.info(`    ${dim(`${k} = ${v}`)}`);
+      log.info(`    ${dim(`${k} = ${secretKeys.has(k) ? masked : v}`)}`);
     }
   };
 

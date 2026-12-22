@@ -88,7 +88,7 @@ xinity up all
 | `infra-ollama` | Detects/installs Ollama; the daemon picks it up on its own and deletes every model in it that is not deployed to the node |
 | `infra-redis` | Detects/installs Redis or Valkey |
 | `infra-postgres` | Provisions PostgreSQL via Docker |
-| `infra-seaweedfs` | Downloads and configures SeaweedFS for S3 storage |
+| `infra-seaweedfs` | Provisions SeaweedFS via Docker for S3 storage |
 | `infra-prometheus` | Provisions Prometheus via Docker with auto-generated scrape config |
 | `infra-vllm` | (coming soon) |
 | `infra-searxng` | Provisions SearXNG via Docker with the JSON output format the gateway needs |

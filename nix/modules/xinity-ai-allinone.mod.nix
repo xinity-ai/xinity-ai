@@ -285,7 +285,13 @@
       derivedDir = "/run/xinity";
       generatedDir = "/var/lib/xinity";
 
-      redisAuthed = cfg.redisUrl.enable && cfg.redisUrl.passwordFile != null;
+      # A given password file arrives as a credential. A created one is read in place, since it is
+      # written by the same run and so does not exist yet when the credentials are loaded.
+      redisPasswordSource =
+        if cfg.redisUrl.passwordFile != null then "$CREDENTIALS_DIRECTORY/redis-password"
+        else if cfg.redisPassword.enable then cfg.paths.redisPassword
+        else null;
+      redisAuthed = cfg.redisUrl.enable && redisPasswordSource != null;
 
       # A switched-off branch of the script still has to evaluate, so values that only
       # exist when their branch is on are read through this rather than directly.
@@ -350,7 +356,7 @@
       options.services.xinity-ai-secrets = {
         enable = lib.mkOption {
           type = lib.types.bool;
-          default = cfg.dbConnectionUrl.enable || cfg.redisUrl.enable
+          default = cfg.dbConnectionUrl.enable || cfg.redisUrl.enable || cfg.redisPassword.enable
             || cfg.metricsAuth.enable || cfg.grafanaSecretKey.enable
             || cfg.tetherSecret.enable || cfg.betterAuthSecret.enable
             || cfg.secretKey.enable || cfg.daemonOnboarding.enable;
@@ -380,7 +386,7 @@
           passwordFile = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
             default = null;
-            description = "File holding the Redis password. Null composes a URL without credentials, which is what an unauthenticated local Redis needs.";
+            description = "File holding the Redis password. Null composes the URL with the created password when redisPassword is on, and without credentials otherwise.";
           };
         };
 
@@ -398,6 +404,16 @@
           type = lib.types.bool;
           default = false;
           description = "Create Grafana's secret_key once and keep it. It has no upstream to be composed from and only has to stay the same, because replacing it makes everything Grafana encrypted with it unreadable.";
+        };
+
+        redisPassword.enable = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = ''
+            Create the password of the local Redis once and keep it. Without one, any process
+            on the host can write the gateway's cache, including the entries it authenticates
+            API keys from. The composed Redis URL carries it unless redisUrl.passwordFile is set.
+          '';
         };
 
         tetherSecret.enable = lib.mkOption {
@@ -505,6 +521,12 @@
             default = "${generatedDir}/grafana-secret-key";
             description = "Where the created Grafana secret_key is kept.";
           };
+          redisPassword = lib.mkOption {
+            type = lib.types.str;
+            readOnly = true;
+            default = "${generatedDir}/redis-password";
+            description = "Where the created Redis password is kept.";
+          };
           tetherSecret = lib.mkOption {
             type = lib.types.str;
             readOnly = true;
@@ -551,7 +573,8 @@
             LoadCredential =
               lib.optional cfg.dbConnectionUrl.enable
                 "pg-password:${cfg.dbConnectionUrl.passwordFile}"
-              ++ lib.optional redisAuthed "redis-password:${cfg.redisUrl.passwordFile}"
+              ++ lib.optional (cfg.redisUrl.enable && cfg.redisUrl.passwordFile != null)
+                "redis-password:${cfg.redisUrl.passwordFile}"
               ++ lib.optional cfg.metricsAuth.enable
                 "metrics-password:${cfg.metricsAuth.passwordFile}";
           };
@@ -573,9 +596,18 @@
                 > ${cfg.paths.dbConnectionUrl}
             fi
 
+            # Before the Redis URL, which is composed from it.
+            if ${lib.boolToString cfg.redisPassword.enable}; then
+              if [ ! -s ${cfg.paths.redisPassword} ]; then
+                printf '%s' "$(${pkgs.openssl}/bin/openssl rand -hex 32)" \
+                  > ${cfg.paths.redisPassword}
+              fi
+              chmod 0400 ${cfg.paths.redisPassword}
+            fi
+
             if ${lib.boolToString redisAuthed}; then
               printf 'redis://:%s@127.0.0.1:%d' \
-                "$(encode "$CREDENTIALS_DIRECTORY/redis-password")" \
+                "$(encode "${whenOn redisAuthed redisPasswordSource}")" \
                 ${toString cfg.redisUrl.port} \
                 > ${cfg.paths.redisUrl}
             elif ${lib.boolToString cfg.redisUrl.enable}; then
@@ -1008,6 +1040,7 @@
 
               Created once and kept under /var/lib/xinity, having nothing to be composed from:
 
+              - `redis.redisPasswordFile`, only where the local Redis is provisioned
               - `betterAuthSecretFile`
               - `tetherSecretFile`, only on the host running the tether
               - `monitoring.grafana.secretKeyFile`
@@ -1141,6 +1174,8 @@
           # is simply what is left when nothing was composed for them.
           deriveDb = cfg.secrets.derive && cfg.secrets.dbConnectionUrlFile == null
             && cfg.database.enable && cfg.database.pgPasswordFile != null;
+          # Only with the composed URL: one the operator supplied could not carry a password created here.
+          generateRedisPassword = deriveRedis && cfg.redis.redisPasswordFile == null;
           deriveRedis = cfg.secrets.derive && cfg.secrets.redisUrlFile == null
             && cfg.redis.enable;
           deriveMetricsAuth = cfg.secrets.derive && cfg.secrets.metricsAuthFile == null
@@ -1166,6 +1201,8 @@
           dbConnectionUrlFile =
             pick cfg.secrets.dbConnectionUrlFile deriveDb managed.dbConnectionUrl;
           redisUrlFile = pick cfg.secrets.redisUrlFile deriveRedis managed.redisUrl;
+          redisPasswordFile =
+            pick cfg.redis.redisPasswordFile generateRedisPassword managed.redisPassword;
           metricsAuthFile =
             pick cfg.secrets.metricsAuthFile deriveMetricsAuth managed.metricsAuth;
           grafanaSecretKeyFile = pick cfg.monitoring.grafana.secretKeyFile
@@ -1278,6 +1315,7 @@
               passwordFile = cfg.monitoring.basicAuthPasswordFile;
             };
             grafanaSecretKey.enable = generateGrafanaKey;
+            redisPassword.enable = generateRedisPassword;
             betterAuthSecret.enable = generateBetterAuthSecret;
             tetherSecret.enable = generateTetherSecret;
             secretKey.enable = generateSecretKey;
@@ -1292,7 +1330,8 @@
               ++ lib.optional cfg.dashboard.enable "xinity-ai-dashboard"
               ++ lib.optional cfg.tether.enable "xinity-tether"
               ++ lib.optional cfg.daemon.enable "xinity-ai-daemon"
-              ++ lib.optional generateGrafanaKey "grafana";
+              ++ lib.optional generateGrafanaKey "grafana"
+              ++ lib.optional generateRedisPassword "redis-xinity";
           };
 
           # --- Delegate to database module ---
@@ -1305,7 +1344,7 @@
             listenMode = lib.mkDefault cfg.listenMode;
             redis.port = lib.mkDefault cfg.redis.port;
             pgPasswordFile = lib.mkDefault cfg.database.pgPasswordFile;
-            redisPasswordFile = lib.mkDefault cfg.redis.redisPasswordFile;
+            redisPasswordFile = lib.mkDefault redisPasswordFile;
           };
 
           # --- Database initialization (password setup + migrations) ---

@@ -83,6 +83,13 @@ export async function removeCredential(externalId: string, id: string): Promise<
   return removed.length > 0;
 }
 
+/** Discards every live key of a deployment, for when its endpoint moves to another origin. */
+export async function discardCredentials(tx: Transaction, externalId: string): Promise<void> {
+  await tx.update(deploymentExternalCredentialT)
+    .set({ deletedAt: new Date(), sealedKey: null })
+    .where(live(externalId));
+}
+
 export type CredentialHealth = { live: number; usable: number };
 
 /** A credential is usable while the gateway is not cooling it down and its key opens. */

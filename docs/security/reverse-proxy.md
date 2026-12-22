@@ -31,7 +31,7 @@ The dashboard uses the client IP for audit log entries, session records, and aut
 
 A third, `HTTP_TRUSTED_PROXIES`, is optional: listing addresses or CIDR ranges (`10.0.0.0/8`, or `10.0.0.4,10.0.0.5`) restricts the header to connections coming from them, and anything else is read from its socket address. Left unset, the header is read from whatever sends it, which is what you want when the proxy is the only route in.
 
-In `xinity configure dashboard`, these appear under advanced/expert settings.
+In `xinity configure dashboard`, these appear under advanced/expert settings. With Docker Compose, `setup.sh` sets `HTTP_IP_HEADER` when you configure the `caddy` profile. Without it every request arrives from the Caddy container, so all clients share one sign-in rate limit and a single client can lock everyone out.
 
 Only trust forwarded headers when a proxy you control is the sole path to the dashboard. `X-Forwarded-For` is client-settable: a dashboard reachable directly will believe whatever it is told.
 

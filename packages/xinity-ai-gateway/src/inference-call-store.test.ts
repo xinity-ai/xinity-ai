@@ -161,6 +161,17 @@ describe("recordInferenceCalls", () => {
     expect(params).toEqual([reserved, JSON.stringify({ seed: 7 })]);
   });
 
+  test("keeps every statement under the driver's limit of 65,534 parameters, however long the conversation", async () => {
+    const orgId = freshOrg();
+    const input = Array.from({ length: 20_000 }, (_, index) => user(`m${index}`));
+    resolveTo(...input, assistant("Hello"));
+
+    await recordInferenceCalls([call(orgId, { inputMessages: input })]);
+
+    expect(Math.max(...capturedQueries.map((q) => q.params.length))).toBeLessThan(65_534);
+    expect(insertsInto("inference_call_message").flatMap((q) => q.params).filter((p) => p === "input")).toHaveLength(20_000);
+  });
+
   test("touches the database not at all for an empty batch", async () => {
     expect(await recordInferenceCalls([])).toEqual([]);
     expect(capturedQueries).toHaveLength(0);

@@ -6,7 +6,7 @@ import { betterAuthErrorBody } from "$lib/server/lib/auth/better-auth-errors";
 import { hasOrgPermission } from "$lib/server/lib/auth/permissions";
 import { isInstanceAdmin } from "$lib/server/roles";
 import { getDB } from "$lib/server/db";
-import { ssoProviderT, organizationT, sql } from "common-db";
+import { accountOfMissingSsoProvider, accountT, ssoProviderT, organizationT, sql } from "common-db";
 import { hasFeature } from "$lib/server/license";
 import { config } from "$lib/server/config";
 
@@ -362,7 +362,10 @@ const deleteProvider = rootOs
     const provider = await findProviderOrThrow(input.providerId, errors);
     await requireSsoAccess(context.session.user.email, provider.organizationId, context.request.headers, errors);
 
-    await getDB().delete(ssoProviderT).where(sql`${ssoProviderT.providerId} = ${input.providerId}`);
+    await getDB().transaction(async (tx) => {
+      await tx.delete(ssoProviderT).where(sql`${ssoProviderT.providerId} = ${input.providerId}`);
+      await tx.delete(accountT).where(accountOfMissingSsoProvider);
+    });
     log.info({ providerId: input.providerId, traceId: context.traceId }, "SSO provider deleted");
     return { success: true };
   });

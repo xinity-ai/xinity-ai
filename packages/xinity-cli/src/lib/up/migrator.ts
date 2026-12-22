@@ -9,7 +9,7 @@
  */
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { mkdir } from "node:fs/promises";
+import { mkdir, mkdtemp } from "node:fs/promises";
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
@@ -258,8 +258,7 @@ async function resolveReleaseMigrations(targetVersion: string): Promise<Migratio
   }
 
   const assetName = pickReleaseAsset(release, "db");
-  const tmpDir = join(tmpdir(), `xinity-db-migrate-${Date.now()}`);
-  await mkdir(tmpDir, { recursive: true });
+  const tmpDir = await mkdtemp(join(tmpdir(), "xinity-db-migrate-"));
 
   const archivePath = await runSteps(downloadAndVerify(release, assetName, tmpDir));
   if (!archivePath) {

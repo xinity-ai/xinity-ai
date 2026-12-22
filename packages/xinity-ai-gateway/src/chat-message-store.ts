@@ -2,6 +2,7 @@
 import { apiResponseMessageT, chatMessageT, inArray, inferenceCallMessageT, sql, type ApiCallInputMessage } from "common-db";
 import { jsonDigest } from "common-env";
 import { getDB } from "./db";
+import { statementChunks } from "./statement-chunks";
 import { configStore } from "./config";
 
 
@@ -75,10 +76,10 @@ export async function recordChatMessages(
     pending.set(sha256, messages[index]!);
   }
 
-  if (pending.size > 0) {
+  for (const chunk of statementChunks([...pending])) {
     const inserted = await executor
       .insert(chatMessageT)
-      .values([...pending].map(([sha256, body]) => ({
+      .values(chunk.map(([sha256, body]) => ({
         organizationId: orgId,
         sha256,
         body,
@@ -90,22 +91,22 @@ export async function recordChatMessages(
     for (const row of inserted) {
       resolved.set(row.sha256, row.id);
     }
+  }
 
-    const conflicted = [...pending.keys()].filter((sha256) => !resolved.has(sha256));
-    if (conflicted.length > 0) {
-      const existing = await executor
-        .select({ id: chatMessageT.id, sha256: chatMessageT.sha256 })
-        .from(chatMessageT)
-        .where(
-          sql`
-            ${chatMessageT.organizationId} = ${orgId}
-          AND
-            ${inArray(chatMessageT.sha256, conflicted)}
-          `,
-        );
-      for (const row of existing) {
-        resolved.set(row.sha256, row.id);
-      }
+  const conflicted = [...pending.keys()].filter((sha256) => !resolved.has(sha256));
+  for (const chunk of statementChunks(conflicted)) {
+    const existing = await executor
+      .select({ id: chatMessageT.id, sha256: chatMessageT.sha256 })
+      .from(chatMessageT)
+      .where(
+        sql`
+          ${chatMessageT.organizationId} = ${orgId}
+        AND
+          ${inArray(chatMessageT.sha256, chunk)}
+        `,
+      );
+    for (const row of existing) {
+      resolved.set(row.sha256, row.id);
     }
   }
 

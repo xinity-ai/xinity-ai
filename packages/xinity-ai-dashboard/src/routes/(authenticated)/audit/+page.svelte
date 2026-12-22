@@ -179,7 +179,9 @@
           if (typeof val === "object") {
             return `"${JSON.stringify(val).replace(/"/g, '""')}"`;
           }
-          const s = String(val);
+          const raw = String(val);
+          // Spreadsheets evaluate these as formulas even inside quotes. The leading quote makes them text.
+          const s = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
           if (s.includes(",") || s.includes('"') || s.includes("\n")) {
             return `"${s.replace(/"/g, '""')}"`;
           }

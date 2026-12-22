@@ -1,13 +1,13 @@
 import { APIError, betterAuth } from "better-auth";
 import { bearer, twoFactor, organization } from "better-auth/plugins";
-import { createAuthMiddleware } from "better-auth/api";
+import { createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { apiKey } from "@better-auth/api-key";
 import { passkey } from "@better-auth/passkey";
 import { sso } from "@better-auth/sso";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { sveltekitCookies } from "better-auth/svelte-kit";
 import { getRequestEvent } from "$app/server";
-import { twoFactorT, userT, accountT, verificationT, sessionT, passkeyT, dashboardApiKeyT, ssoProviderT, organizationT, memberT, invitationT, sql } from "common-db";
+import { twoFactorT, userT, accountT, verificationT, sessionT, passkeyT, dashboardApiKeyT, ssoProviderT, organizationT, memberT, invitationT, sql, accountOfMissingSsoProvider } from "common-db";
 import { rootLogger } from "./logging";
 import { omit, pick } from "$lib/util";
 import { config } from "./config";
@@ -47,7 +47,18 @@ function dispatchAuthEmail(args: {
   }).catch(() => log.warn({ user: pick(args.user, "email", "id") }, `${args.logLabel} failed`));
 }
 
-const apiKeyManagementPaths = new Set(["/api-key/get", "/api-key/list", "/api-key/update", "/api-key/delete"]);
+const API_KEY_SCOPE_MESSAGE = "Dashboard API keys work on /api and /mcp only.";
+export const SUSPENDED_MESSAGE = "This account has been suspended";
+const apiKeyWritePaths = new Set(["/api-key/create", "/api-key/update"]);
+
+async function isBanned(userId: string): Promise<boolean> {
+  const [user] = await getDB()
+    .select({ banned: userT.banned, banExpires: userT.banExpires })
+    .from(userT)
+    .where(sql`${userT.id} = ${userId}`)
+    .limit(1);
+  return !!user?.banned && (!user.banExpires || user.banExpires > new Date());
+}
 
 // Everything else under /sso/ is management, only reachable through the SSO procedures, which enforce the
 // license, ssoSelfManage and instance admin rules. Denying by default keeps endpoints added by future plugin versions closed.
@@ -55,6 +66,18 @@ const ssoSignInPathPrefixes = ["/sso/callback", "/sso/saml2/"];
 
 function isSsoManagementPath(path: string): boolean {
   return path.startsWith("/sso/") && !ssoSignInPathPrefixes.some((prefix) => path.startsWith(prefix));
+}
+
+// Organization changes go through the organization procedures, which audit them, notify members and clean up
+// on delete. Over HTTP only reads and these browser calls stay open, so endpoints added later are closed too.
+const browserOrganizationPaths = new Set(["/organization/check-slug", "/organization/set-active", "/organization/accept-invitation"]);
+const ORGANIZATION_MANAGEMENT_MESSAGE = "Organizations are managed through the dashboard API.";
+
+function isOrganizationManagementRequest(path: string, request: Request | undefined): boolean {
+  return !!request
+    && path.startsWith("/organization/")
+    && request.method !== "GET"
+    && !browserOrganizationPaths.has(path);
 }
 
 // Password endpoints share no prefix, so this lists them one by one. lib/auth/better-auth-endpoints.test.ts
@@ -207,7 +230,7 @@ const AUTH_AUDIT_PATHS: Record<string, AuthAuditPath> = {
   "/sign-in/email": { action: "account.sign_in", recordFailure: true },
   "/sign-out": { action: "account.sign_out" },
   "/sign-up/email": { action: "account.sign_up" },
-  "/forgot-password": { action: "account.request_password_reset" },
+  "/request-password-reset": { action: "account.request_password_reset" },
   "/verify-email": { action: "account.verify_email" },
 };
 
@@ -257,13 +280,15 @@ const recordAuthAudit = createAuthMiddleware(async (ctx) => {
   const { actorId, actorLabel, resourceId } = resolveAuthUser(ctx as any);
   if (!actorId && !actorLabel) return;
   const headers = ctx.headers ?? ctx.request?.headers;
+  const isServerInitiated = !headers;
+  if (isServerInitiated) return;
   emitAuthAuditEvent({
     action: config.action,
     resource: "account",
     actorId,
     actorLabel,
     ipAddress: readClientAddress(headers),
-    userAgent: headers?.get("user-agent") ?? null,
+    userAgent: headers.get("user-agent"),
     resourceId,
     result: isSuccess ? "success" : "failure",
   });
@@ -293,13 +318,8 @@ export const auth = betterAuth({
     session: {
       create: {
         async before(session) {
-          const [user] = await getDB()
-            .select({ banned: userT.banned, banExpires: userT.banExpires })
-            .from(userT)
-            .where(sql`${userT.id} = ${session.userId}`)
-            .limit(1);
-          if (user?.banned && (!user.banExpires || user.banExpires > new Date())) {
-            throw new APIError("FORBIDDEN", { message: "This account has been suspended" });
+          if (await isBanned(session.userId)) {
+            throw new APIError("FORBIDDEN", { message: SUSPENDED_MESSAGE });
           }
         },
       },
@@ -386,6 +406,20 @@ export const auth = betterAuth({
   },
   hooks: {
     before: createAuthMiddleware(async (ctx) => {
+      // On an HTTP request the api-key plugin would turn the key into a fresh session of its user on every
+      // endpoint. /api and /mcp reach Better Auth through direct auth.api calls, which carry no request.
+      if (ctx.request?.headers.get("x-api-key")) {
+        throw new APIError("FORBIDDEN", { message: API_KEY_SCOPE_MESSAGE });
+      }
+
+      // A cookie-cached session outlives the ban for a few minutes, but a key minted in that window must not.
+      if (apiKeyWritePaths.has(ctx.path)) {
+        const userId = (await getSessionFromCtx(ctx))?.user.id ?? ctx.body?.userId;
+        if (userId && await isBanned(userId)) {
+          throw new APIError("FORBIDDEN", { message: SUSPENDED_MESSAGE });
+        }
+      }
+
       if (isInternalSigninPath(ctx.path) && !config.auth.internalSigninEnabled()) {
         throw new APIError("FORBIDDEN", { message: INTERNAL_SIGNIN_DISABLED_MESSAGE });
       }
@@ -429,10 +463,8 @@ export const auth = betterAuth({
         });
       }
 
-      if (apiKeyManagementPaths.has(ctx.path) && ctx.headers?.get("x-api-key")) {
-        throw new APIError("FORBIDDEN", {
-          message: "This action requires a signed-in user, not an API key",
-        });
+      if (isOrganizationManagementRequest(ctx.path, ctx.request)) {
+        throw new APIError("FORBIDDEN", { message: ORGANIZATION_MANAGEMENT_MESSAGE });
       }
 
       if (isSsoManagementPath(ctx.path)) {
@@ -520,6 +552,10 @@ export const auth = betterAuth({
       cancelPendingInvitationsOnReInvite: true,
       requireEmailVerificationOnInvitation: !!config.mail,
       organizationHooks: {
+        // Deleting an organization cascades to its SSO providers, but not to the accounts that sign in through them.
+        async afterDeleteOrganization() {
+          await getDB().delete(accountT).where(accountOfMissingSsoProvider);
+        },
         async afterAcceptInvitation({ member, user, organization }) {
           void notifyOrgMembers({
             type: NotificationType.member_joined,

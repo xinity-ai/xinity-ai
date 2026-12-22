@@ -14,8 +14,8 @@ import { pass, warn, promptOrUndefined, reportDryRunCommands } from "../core/out
 import { tcpPortInUse, type ComposeCmd } from "./docker-stack.ts";
 import {
   type ComposeStack,
-  stackPaths, requireCompose, buildWriteFileCommand, writeStackFile,
-  startStack, composeUpCommand, composeBaseCommand, localEndpoint,
+  stackPaths, requireCompose, inspectStack, buildWriteFileCommand, writeStackFile,
+  startStack, composeUpCommand, composeBaseCommand, localEndpoint, composeDrift, reportReuse,
 } from "./compose-service.ts";
 import { DASHBOARD_DEFAULT_PORT, GATEWAY_DEFAULT_PORT, TETHER_DEFAULT_PORT } from "../core/component-meta.ts";
 
@@ -36,6 +36,8 @@ const PROMETHEUS: ComposeStack = {
 
 const { dir: STACK_DIR, composePath: COMPOSE_PATH } = stackPaths(PROMETHEUS);
 const CONFIG_PATH = `${STACK_DIR}/prometheus.yml`;
+// The image's own user (nobody). The scrape config holds METRICS_AUTH, so only it may read the file.
+const PROMETHEUS_USER = "65534:65534";
 
 // How often Prometheus re-discovers the daemon set (membership only; metric
 // resolution is governed by scrape_interval). The node set changes on the order of
@@ -138,9 +140,9 @@ export function buildPrometheusConfig(opts: {
 
 export function buildComposeFile(port: number, configPath: string): string {
   return [
-    "# Managed by `xinity up infra-prometheus`. This stack is yours: edit",
+    "# Written once by `xinity up infra-prometheus`, yours from here on. Edit",
     "# prometheus.yml in this directory and run `docker compose restart`, or",
-    "# `docker compose down` to remove it. Recreate it any time with the CLI.",
+    "# `docker compose down` to remove it.",
     "#",
     "# Host networking lets Prometheus scrape the gateway/dashboard/daemon that",
     "# run as host processes on localhost. This assumes a Linux host.",
@@ -148,6 +150,7 @@ export function buildComposeFile(port: number, configPath: string): string {
     `  ${PROMETHEUS.name}:`,
     `    image: ${PROMETHEUS.image}`,
     `    container_name: ${PROMETHEUS.containerName}`,
+    `    user: "${PROMETHEUS_USER}"`,
     "    restart: unless-stopped",
     "    network_mode: host",
     "    command:",
@@ -171,9 +174,13 @@ export type PrometheusProvision = {
   compose: ComposeCmd;
   port: number;
   url: string;
-  daemonSdUrl: string;
-  configFile: string;
-  composeFile: string;
+  daemonSdUrl?: string;
+  files?: { configFile: string; composeFile: string };
+}
+
+export function parseListenPort(composeFile: string): number {
+  const port = composeFile.match(/--web\.listen-address=[^\s'"]*:(\d+)/)?.[1];
+  return port ? Number(port) : PROMETHEUS.defaultPort;
 }
 
 const validateUrl = (value: string | undefined): string | undefined => {
@@ -199,6 +206,13 @@ export async function planPrometheusProvision(host: Host): Promise<PrometheusPro
   });
   if (!compose) return undefined;
 
+  const existing = await inspectStack(host, PROMETHEUS);
+  if (existing.composeFile) {
+    const port = parseListenPort(existing.composeFile);
+    reportReuse(PROMETHEUS, composeDrift(PROMETHEUS, existing.composeFile));
+    return { compose, port, url: localEndpoint(port) };
+  }
+
   log.step(bold("Configure Prometheus"));
 
   const portStr = await promptOrUndefined(text({
@@ -209,8 +223,7 @@ export async function planPrometheusProvision(host: Host): Promise<PrometheusPro
   if (portStr === undefined) return undefined;
   const port = Number(portStr) || PROMETHEUS.defaultPort;
 
-  // An already-running Prometheus on this port is a re-run, not a clash.
-  if (!(await isPrometheusRunning(host, port)) && (await tcpPortInUse(host, port))) {
+  if (await tcpPortInUse(host, port)) {
     warn("Port", `Port ${port} is already in use. Prometheus may fail to start; choose a different port or stop the process using it.`);
   }
 
@@ -254,30 +267,34 @@ export async function planPrometheusProvision(host: Host): Promise<PrometheusPro
     port,
     url: localEndpoint(port),
     daemonSdUrl,
-    configFile: buildPrometheusConfig({
-      scrapeInterval: "30s",
-      gatewayTarget: gateway.target,
-      gatewayScheme: gateway.scheme,
-      dashboardTarget: dashboard.target,
-      dashboardScheme: dashboard.scheme,
-      tetherTarget: tether.target,
-      tetherScheme: tether.scheme,
-      infoserverTarget: infoserver?.target,
-      infoserverScheme: infoserver?.scheme,
-      daemonSdUrl,
-      serviceAuth: parseBasicAuth(serviceAuthRaw),
-      daemonAuth: parseBasicAuth(daemonAuthRaw),
-    }),
-    composeFile: buildComposeFile(port, CONFIG_PATH),
+    files: {
+      configFile: buildPrometheusConfig({
+        scrapeInterval: "30s",
+        gatewayTarget: gateway.target,
+        gatewayScheme: gateway.scheme,
+        dashboardTarget: dashboard.target,
+        dashboardScheme: dashboard.scheme,
+        tetherTarget: tether.target,
+        tetherScheme: tether.scheme,
+        infoserverTarget: infoserver?.target,
+        infoserverScheme: infoserver?.scheme,
+        daemonSdUrl,
+        serviceAuth: parseBasicAuth(serviceAuthRaw),
+        daemonAuth: parseBasicAuth(daemonAuthRaw),
+      }),
+      composeFile: buildComposeFile(port, CONFIG_PATH),
+    },
   };
 }
 
 export function buildPrometheusProvisionCommands(prov: PrometheusProvision): string[] {
+  const up = composeUpCommand(prov.compose, PROMETHEUS);
+  if (!prov.files) return [up];
   return [
     `mkdir -p ${STACK_DIR}`,
-    buildWriteFileCommand(PROMETHEUS, CONFIG_PATH, prov.configFile),
-    buildWriteFileCommand(PROMETHEUS, COMPOSE_PATH, prov.composeFile),
-    composeUpCommand(prov.compose, PROMETHEUS),
+    buildWriteFileCommand(PROMETHEUS, CONFIG_PATH, prov.files.configFile, "600", PROMETHEUS_USER),
+    buildWriteFileCommand(PROMETHEUS, COMPOSE_PATH, prov.files.composeFile),
+    up,
   ];
 }
 
@@ -289,17 +306,21 @@ function reportSuccess(prov: PrometheusProvision): void {
     `  ${cyan(`${manageCmd} restart`)}   (after editing ${CONFIG_PATH})\n` +
     `  ${cyan(`${manageCmd} down`)}      (stop and remove the container)`,
   );
-  log.info(
-    `Daemon targets are discovered from ${cyan(prov.daemonSdUrl)} and refresh automatically\n` +
-    `as nodes register or drop out, no edits or reloads needed.`,
-  );
+  if (prov.daemonSdUrl) {
+    log.info(
+      `Daemon targets are discovered from ${cyan(prov.daemonSdUrl)} and refresh automatically\n` +
+      `as nodes register or drop out, no edits or reloads needed.`,
+    );
+  }
 }
 
 export async function applyPrometheusProvision(prov: PrometheusProvision, host: Host): Promise<boolean> {
-  await host.withElevation(`mkdir -p ${STACK_DIR}`, "Create stack directory");
-  if (!(await writeStackFile(host, PROMETHEUS, CONFIG_PATH, prov.configFile, "Prometheus scrape config"))) return false;
-  if (!(await writeStackFile(host, PROMETHEUS, COMPOSE_PATH, prov.composeFile, "monitoring compose file"))) return false;
-  pass("Config", `Wrote ${CONFIG_PATH} and ${COMPOSE_PATH}`);
+  if (prov.files) {
+    await host.withElevation(`mkdir -p ${STACK_DIR}`, "Create stack directory");
+    if (!(await writeStackFile(host, PROMETHEUS, CONFIG_PATH, prov.files.configFile, "Prometheus scrape config", "600", PROMETHEUS_USER))) return false;
+    if (!(await writeStackFile(host, PROMETHEUS, COMPOSE_PATH, prov.files.composeFile, "monitoring compose file"))) return false;
+    pass("Config", `Wrote ${CONFIG_PATH} and ${COMPOSE_PATH}`);
+  }
 
   const started = await startStack(host, prov.compose, PROMETHEUS, {
     reachableAt: prov.url,
@@ -325,7 +346,7 @@ export async function prometheusSetup(host: Host, dryRun: boolean): Promise<stri
 
   if (dryRun) {
     reportDryRunCommands(buildPrometheusProvisionCommands(prov));
-    note(`PROMETHEUS_URL=${prov.url}`, "Endpoint (not yet created)");
+    note(`PROMETHEUS_URL=${prov.url}`, prov.files ? "Endpoint (not yet created)" : "Existing endpoint");
     return prov.url;
   }
 

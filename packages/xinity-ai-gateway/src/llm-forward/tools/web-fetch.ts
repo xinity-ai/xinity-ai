@@ -1,8 +1,5 @@
 import { safeFetch } from "./url-safety";
 import TurndownService from "turndown";
-// @ts-expect-error no published types
-import { gfm } from "turndown-plugin-gfm";
-import { load as cheerioLoad } from "cheerio";
 import { rootLogger } from "../../logger";
 
 const log = rootLogger.child({ name: "web-fetch" });
@@ -31,12 +28,51 @@ async function readCappedText(response: Response, maxBytes: number = MAX_RESPONS
   return result.slice(0, maxBytes);
 }
 
+const UNESCAPED_PIPE = /(?<!\\)\|/;
+
+function markdownTables(service: TurndownService): void {
+  service.addRule("tableCell", {
+    filter: ["th", "td"],
+    replacement: (content, node) => {
+      const cell = ` ${content.trim().replace(/\s*\n\s*/g, " ").replaceAll("|", "\\|")} |`;
+      return node.previousElementSibling ? cell : `|${cell}`;
+    },
+  });
+  service.addRule("tableRow", {
+    filter: "tr",
+    replacement: (content) => `\n${content}`,
+  });
+  service.addRule("tableSection", {
+    filter: ["thead", "tbody", "tfoot"],
+    replacement: (content) => content,
+  });
+  service.addRule("table", {
+    filter: "table",
+    replacement: (content) => {
+      const [header, ...rows] = content.trim().split("\n");
+      if (!header) {
+        return "";
+      }
+      const columns = header.split(UNESCAPED_PIPE).length - 2;
+      const separator = `|${" --- |".repeat(columns)}`;
+      return `\n\n${[header, separator, ...rows].join("\n")}\n\n`;
+    },
+  });
+}
+
 const turndownService = new TurndownService({
   headingStyle: "atx",
   codeBlockStyle: "fenced",
 });
 
-turndownService.use(gfm);
+turndownService.use(markdownTables);
+
+const htmlTextDecoder = new TurndownService();
+htmlTextDecoder.escape = (text) => text;
+
+function decodeHtmlText(text: string): string {
+  return htmlTextDecoder.turndown(text).trim();
+}
 
 export type WebFetchResult = {
   url: string;
@@ -54,24 +90,24 @@ function parseHtml(html: string): {
   description?: string;
   cleanedHtml: string;
 } {
-  const $ = cheerioLoad(html);
+  let title = "";
+  let metaDescription: string | null = null;
+  let ogDescription: string | null = null;
 
-  const result: { title?: string; description?: string; cleanedHtml: string } = { cleanedHtml: "" };
+  const cleanedHtml = new HTMLRewriter()
+    .on("title", { text: (chunk) => { title += chunk.text; } })
+    .on('meta[name="description"]', { element: (el) => { metaDescription ??= el.getAttribute("content"); } })
+    .on('meta[property="og:description"]', { element: (el) => { ogDescription ??= el.getAttribute("content"); } })
+    .on("script, style, noscript", { element: (el) => { el.remove(); } })
+    .transform(html);
 
-  const title = $("title").text().trim();
-  if (title) result.title = title;
-
-  const description =
-    $('meta[name="description"]').attr("content") ??
-    $('meta[property="og:description"]').attr("content");
-  if (description?.trim()) {
-    result.description = description.trim();
-  }
-
-  $("script, style, noscript").remove();
-  result.cleanedHtml = $.html();
-
-  return result;
+  const decodedTitle = decodeHtmlText(title);
+  const description = decodeHtmlText(metaDescription ?? ogDescription ?? "");
+  return {
+    cleanedHtml,
+    ...(decodedTitle && { title: decodedTitle }),
+    ...(description && { description }),
+  };
 }
 
 function convertToMarkdown(html: string): string | null {

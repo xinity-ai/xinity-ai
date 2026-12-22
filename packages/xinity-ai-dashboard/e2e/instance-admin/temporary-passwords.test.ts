@@ -140,12 +140,6 @@ describe("Temporary password flow", () => {
     }
   });
 
-  test("the API refuses a user with a temporary password", async () => {
-    const res = await fetchAs(STORAGE_PATH, "/api/account/passkeys");
-    expect(res.status).toBe(403);
-    expect(await res.text()).toContain("temporary password");
-  });
-
   test("changing password clears the temporary password flag and stops the redirect", async () => {
     const { page, context } = await pageWithState(STORAGE_PATH);
     try {
@@ -197,7 +191,8 @@ describe("Temporary password flow", () => {
   });
 
   test("changing the password through Better Auth directly also clears the flag", async () => {
-    expect((await fetchAs(postResetStoragePath, "/api/account/passkeys")).status).toBe(403);
+    const homeRedirect = async () => (await fetchAs(postResetStoragePath, "/", { redirect: "manual" })).headers.get("location") ?? "";
+    expect(await homeRedirect()).toContain("/settings/auth");
 
     const res = await fetchAs(postResetStoragePath, "/api/auth/change-password", {
       method: "POST",
@@ -205,7 +200,7 @@ describe("Temporary password flow", () => {
     });
     expect(res.status).toBe(200);
 
-    expect((await fetchAs(postResetStoragePath, "/api/account/passkeys")).status).toBe(200);
+    expect(await homeRedirect()).not.toContain("/settings/auth");
   });
 
   test("createUser does not set session cookies on the admin response", async () => {

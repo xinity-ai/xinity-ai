@@ -134,7 +134,7 @@ async function fetchReleaseFromApi(version: string): Promise<Release> {
     assets: { name: string; url: string; browser_download_url: string; size: number }[];
   };
 
-  return {
+  const release: Release = {
     tagName: data.tag_name,
     name: data.name,
     assets: data.assets.map((a) => ({
@@ -144,6 +144,13 @@ async function fetchReleaseFromApi(version: string): Promise<Release> {
       size: a.size,
     })),
   };
+  if (version === "latest" && !isSignedRelease(release)) {
+    throw new Error(
+      `The latest release is ${release.tagName}, which is older than the first signed release (v${FIRST_SIGNED_RELEASE}). ` +
+      "Name the version to install it anyway.",
+    );
+  }
+  return release;
 }
 
 /**

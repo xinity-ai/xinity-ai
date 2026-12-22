@@ -23,7 +23,9 @@ async function licenseKeyOrigin() {
   }
 }
 
-export const load: PageServerLoad = async () => {
+export const load: PageServerLoad = async ({ parent }) => {
+  await parent();
+
   // If the startup warmup failed (transient DB error), recover on demand so the
   // page can show the instance ID instead of a permanent "not initialised" state.
   let instanceId = getDeploymentId();

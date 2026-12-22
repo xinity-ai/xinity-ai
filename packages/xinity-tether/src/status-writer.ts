@@ -6,12 +6,15 @@ import { rootLogger } from "./logger";
 
 const log = rootLogger.child({ name: "status-writer" });
 
-export type RegistrationOutcome = "written" | "identity_mismatch";
+export type RegistrationOutcome = "written" | "identity_mismatch" | "address_in_use";
+
+const UNIQUE_VIOLATION = "23505";
 
 /**
  * The pin is enforced by the upsert itself rather than a read followed by a write, so two daemons
- * racing to claim one id cannot both pass the check. The old node on the host is retired first
- * because the live host:port index would reject the insert, and a refused claim rolls that back.
+ * racing to claim one id cannot both pass the check. An unavailable node left on the host is retired
+ * first because the live host:port index would reject the insert, and a refused claim rolls that back.
+ * An available one is never retired, so the index refuses the claim instead.
  */
 export async function writeRegistration(reg: NodeRegistration): Promise<RegistrationOutcome> {
   const { nodeId, host, port, protocolFingerprint: _fingerprint, signature: _signature, ...rest } = reg;
@@ -22,7 +25,7 @@ export async function writeRegistration(reg: NodeRegistration): Promise<Registra
     await tx
       .update(aiNodeT)
       .set({ available: false, deletedAt: new Date() })
-      .where(sql`${aiNodeT.host} = ${host} AND ${aiNodeT.port} = ${port} AND ${aiNodeT.deletedAt} IS NULL AND ${aiNodeT.id} <> ${nodeId}`);
+      .where(sql`${aiNodeT.host} = ${host} AND ${aiNodeT.port} = ${port} AND ${aiNodeT.deletedAt} IS NULL AND NOT ${aiNodeT.available} AND ${aiNodeT.id} <> ${nodeId}`);
 
     const written = await tx
       .insert(aiNodeT)
@@ -43,8 +46,16 @@ export async function writeRegistration(reg: NodeRegistration): Promise<Registra
     if (err instanceof TransactionRollbackError) {
       return "identity_mismatch";
     }
+    if (driverErrorCode(err) === UNIQUE_VIOLATION) {
+      return "address_in_use";
+    }
     throw err;
   });
+
+  if (outcome === "address_in_use") {
+    log.error({ nodeId, host, port }, "Registration refused, another available node uses this host and port");
+    return outcome;
+  }
 
   if (outcome === "identity_mismatch") {
     const [pinned] = await getDB()

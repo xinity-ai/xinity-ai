@@ -272,6 +272,7 @@ export const tetherRefusalReasonSchema = z.enum([
   "protocol_mismatch",
   "registration_failed",
   "identity_mismatch",
+  "address_in_use",
   "invalid_signature",
   "installation_not_owned",
   "database_unavailable",

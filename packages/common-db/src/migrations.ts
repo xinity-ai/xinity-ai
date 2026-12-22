@@ -13,6 +13,7 @@ export const expectedMigrationCount = journal.entries.length;
 export type MigrationState =
   | { status: "ok" }
   | { status: "pending"; applied: number; expected: number }
+  | { status: "newer"; applied: number; expected: number }
   | { status: "no_table" }
   | { status: "unreachable"; message: string }
   | { status: "error"; message: string };
@@ -39,6 +40,13 @@ export function logMigrationFailureFatal(
     log.fatal(`Database is not reachable, ${serviceName} cannot start.`);
     log.fatal(state.message);
     log.fatal("Check that PostgreSQL is running and that DB_CONNECTION_URL points at it.");
+    return;
+  }
+
+  if (state.status === "newer") {
+    log.fatal(`The database belongs to a newer Xinity version, ${serviceName} cannot start.`);
+    log.fatal(`${state.applied} migrations applied, this version knows ${state.expected}.`);
+    log.fatal("Run the version the database was migrated by, or restore a backup taken before it.");
     return;
   }
 

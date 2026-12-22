@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { FakeHost } from "../../helpers/fake-host.ts";
 import {
-  type ComposeStack, stackPaths, inspectStack, parsePublishedPort,
+  type ComposeStack, stackPaths, inspectStack, parsePublishedPort, readStackFile, composeDrift, secretFileDrift,
   buildWriteFileCommand,
 } from "../../../src/lib/infra/compose-service.ts";
 
@@ -53,6 +53,11 @@ describe("buildWriteFileCommand", () => {
     expect(buildWriteFileCommand(PUBLISHED, "/tmp/x.env", "K=v", "600"))
       .toStartWith("touch /tmp/x.env && chmod 600 /tmp/x.env && cat > /tmp/x.env << ");
   });
+
+  test("hands the file to its owner before restricting the mode", () => {
+    expect(buildWriteFileCommand(PUBLISHED, "/tmp/x.yml", "a: 1", "600", "65534:65534"))
+      .toStartWith("touch /tmp/x.yml && chown 65534:65534 /tmp/x.yml && chmod 600 /tmp/x.yml && cat > /tmp/x.yml << ");
+  });
 });
 
 describe("inspectStack", () => {
@@ -78,5 +83,72 @@ describe("inspectStack", () => {
     const existing = await inspectStack(host, HOST_NETWORKED);
     expect(existing.volumeExists).toBe(false);
     expect(host.calls.some((c) => c.includes("volume inspect"))).toBe(false);
+  });
+});
+
+describe("readStackFile", () => {
+  test("reads a root-only file through elevation when a plain read fails", async () => {
+    const path = "/etc/xinity-ai/infra/redis/docker-compose.yml";
+    const host = new FakeHost({ withElevation: (c) => (c === `cat ${path}` ? { output: "services: {}\n" } : undefined) });
+    host.fileExists = async () => true;
+    expect(await readStackFile(host, path)).toBe("services: {}\n");
+  });
+
+  test("does not elevate for a file that does not exist", async () => {
+    const host = new FakeHost();
+    expect(await readStackFile(host, "/nope")).toBeNull();
+    expect(host.calls).toHaveLength(0);
+  });
+});
+
+describe("composeDrift", () => {
+  const written = [
+    `    image: ${PUBLISHED.image}`,
+    "    ports:",
+    '      - "127.0.0.1:5432:5432"',
+    "    volumes:",
+    "      - xinity-postgres-data:/var/lib/postgresql/data",
+  ].join("\n");
+
+  test("finds nothing in the stack as it was written", () => {
+    expect(composeDrift(PUBLISHED, written)).toEqual([]);
+  });
+
+  test("points out an image other than the pinned one", () => {
+    expect(composeDrift(PUBLISHED, written.replace("17.4-alpine", "16"))).toEqual([
+      "Runs postgres:16, this CLI sets up postgres:17.4-alpine",
+    ]);
+  });
+
+  test("points out a port published beyond localhost, with or without an address", () => {
+    expect(composeDrift(PUBLISHED, written.replace('"127.0.0.1:5432:5432"', '"5432:5432"'))).toEqual([
+      "Publishes port 5432 on every interface, not only on 127.0.0.1",
+    ]);
+    expect(composeDrift(PUBLISHED, written.replace("127.0.0.1:", "0.0.0.0:"))).toEqual([
+      "Publishes port 5432 on 0.0.0.0, not only on 127.0.0.1",
+    ]);
+  });
+
+  test("points out a host-networked listener moved off localhost", () => {
+    const file = `    image: ${HOST_NETWORKED.image}\n      - '--web.listen-address=0.0.0.0:9090'`;
+    expect(composeDrift(HOST_NETWORKED, file)).toEqual(["Listens on 0.0.0.0:9090, not only on 127.0.0.1"]);
+  });
+});
+
+describe("secretFileDrift", () => {
+  const modeHost = (mode: string) => new FakeHost({ run: (a) => (a[0] === "stat" ? { ok: true, output: `${mode}\n` } : undefined) });
+
+  test("accepts a file only its owner can read", async () => {
+    expect(await secretFileDrift(modeHost("600"), ["/x.env"])).toEqual([]);
+  });
+
+  test("points out a file others can read", async () => {
+    expect(await secretFileDrift(modeHost("644"), ["/x.env"])).toEqual([
+      "/x.env is readable by other users (mode 644), the default is 600",
+    ]);
+  });
+
+  test("stays quiet when the mode cannot be read", async () => {
+    expect(await secretFileDrift(new FakeHost(), ["/x.env"])).toEqual([]);
   });
 });

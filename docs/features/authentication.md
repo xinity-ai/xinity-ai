@@ -10,6 +10,8 @@ The dashboard supports multiple authentication methods, all managed through [Bet
 
 The default method. Email verification is required when an SMTP server is configured (`MAIL_URL`). Signup can be restricted to invite-only via the `SIGNUP_ENABLED` environment variable. In invite-only mode, only users with a pending organization invitation can register.
 
+Invitations are listed on the Organizations page only once the email address is verified, so registering someone else's address shows nothing. Without mail, the invited person joins by opening the invitation link, which the inviter copies from the organization's pending invitations and sends them. With mail, an invitation can be accepted only after the address is verified.
+
 Admin-created users receive a temporary password and are redirected to change it on first login.
 
 ### SSO (OIDC)
@@ -47,7 +49,7 @@ Two types of API keys serve different purposes:
 | **AI API keys** | Gateway (inference) | Calling the OpenAI-compatible API |
 | **Dashboard API keys** | Dashboard REST API | Programmatic access to all dashboard operations, MCP server |
 
-Both are managed in the dashboard. AI API keys can be scoped to specific applications.
+Both are managed in the dashboard. AI API keys can be scoped to specific applications. Dashboard API keys work on the REST API and the MCP server only. The sign-in and account endpoints refuse them, so a key cannot reach sessions, passkeys or passwords.
 
 ## Session Configuration
 

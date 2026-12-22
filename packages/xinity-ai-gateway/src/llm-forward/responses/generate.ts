@@ -2,7 +2,7 @@
 import { generateText } from "ai";
 import type { CallLogFields } from "../usage";
 import { getResponse, saveResponse, type ResponseCreation } from "../response-store";
-import { logChatUsage, isUpstreamError, clientFacingErrorMessage } from "../util";
+import { logChatUsage, describeUpstreamFailure, type UpstreamFailure } from "../util";
 import { rootLogger } from "../../logger";
 import { createIdleTimeout } from "../backend-fetch";
 import type { CreateResponseBody, OutputItem, ResponseObject } from "./schemas";
@@ -40,11 +40,11 @@ export async function saveFailedResponse(
   createdAt: number,
   originalModel: string,
   body: CreateResponseBody,
-  error: unknown,
+  failure: UpstreamFailure | null,
 ): Promise<void> {
   const failedResponse = markResponseFailed(
     createResponseObject({ responseId, createdAt, model: originalModel, status: "failed", body }),
-    clientFacingErrorMessage(error),
+    failure?.message ?? "Gateway error",
   );
   try {
     if (await checkCancelled(orgId, responseId)) {
@@ -239,9 +239,8 @@ export async function runBackground(args: GeneratePersistArgs) {
   try {
     await generateAndPersistCompletedResponse(args, true);
   } catch (error) {
-    if (!isUpstreamError(error)) {
-      log.error({ err: error, responseId }, "Background response generation failed");
-    }
-    await saveFailedResponse(orgId, responseId, createdAt, originalModel, body, error);
+    const failure = describeUpstreamFailure(error);
+    log.error({ err: error, responseId, reference: failure?.reference }, "Background response generation failed");
+    await saveFailedResponse(orgId, responseId, createdAt, originalModel, body, failure);
   }
 }

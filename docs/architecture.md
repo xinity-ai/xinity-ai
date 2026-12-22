@@ -189,7 +189,7 @@ The package also provides `preconfigureDB()`, which returns lazy database access
 
 ### Object storage
 
-**External service** | **Managed by:** `xinity up infra-seaweedfs`
+**External service** | **Set up by:** `xinity up infra-seaweedfs`
 
 An optional S3-compatible object store used for multimodal image storage. It replaces the alternative of embedding base64 image data directly in the PostgreSQL `apiCall.inputMessages` JSONB column, which would cause significant database bloat.
 
@@ -204,7 +204,7 @@ The dashboard resolves `xinity-media://` references:
 - **Display:** A server-side `/data/media/[sha256]` endpoint generates a short-lived presigned URL (15 minutes) and returns a 302 redirect.
 - **Export:** The `/data/export/[callId]` endpoint resolves references to data URIs before serializing, producing fully self-contained JSON downloads.
 
-Any S3-compatible endpoint works. To self-host one, `xinity up infra-seaweedfs` installs SeaweedFS, which ships as a single static `weed` binary with no external dependencies: it downloads the binary, writes an S3 identity config to `/etc/xinity-ai/seaweedfs-s3.json`, installs a systemd unit, and starts the service. The gateway also functions with no object storage at all, in which case data URIs are stripped from call logs entirely and external URLs are stored as-is.
+Any S3-compatible endpoint works. To self-host one, `xinity up infra-seaweedfs` provisions SeaweedFS as a Docker Compose stack in `/etc/xinity-ai/infra/seaweedfs`, with only the S3 port published on localhost and access limited to a generated key pair, then creates the bucket. The gateway also functions with no object storage at all, in which case data URIs are stripped from call logs entirely and external URLs are stored as-is.
 
 ### Info Server
 

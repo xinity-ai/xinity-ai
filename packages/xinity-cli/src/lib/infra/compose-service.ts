@@ -9,7 +9,7 @@
 import { log, spinner as clackSpinner, text } from "../core/clack.ts";
 import { cyan, dim } from "picocolors";
 import { type Host, waitForReady } from "../core/host.ts";
-import { pass, fail, warn, promptOrUndefined } from "../core/output.ts";
+import { pass, fail, info, warn, promptOrUndefined } from "../core/output.ts";
 import { heredoc } from "../up/service.ts";
 import {
   resolveComposeCmd, composeArgs, composeName, stackDir,
@@ -63,14 +63,71 @@ export type ExistingStack = {
   composeFile: string | null;
 }
 
+export async function readStackFile(host: Host, path: string): Promise<string | null> {
+  const plain = await host.readFile(path);
+  if (plain !== null) return plain;
+  // Stack files holding secrets are root-only, so a plain read fails on them.
+  if (!(await host.fileExists(path))) return null;
+  const elevated = await host.withElevation(`cat ${path}`, `Read ${path}`);
+  return elevated.success ? elevated.output : null;
+}
+
 export async function inspectStack(host: Host, stack: ComposeStack): Promise<ExistingStack> {
   const volume = stack.volumeName
     ? await host.run(["docker", "volume", "inspect", stack.volumeName])
     : undefined;
   return {
     volumeExists: volume?.ok ?? false,
-    composeFile: await host.readFile(stackPaths(stack).composePath),
+    composeFile: await readStackFile(host, stackPaths(stack).composePath),
   };
+}
+
+const PORT_MAPPING = /^\s*-\s*["']?(?:([\d.]+|\[[^\]]*\]):)?(\d+):(\d+)(?:\/\w+)?["']?\s*$/gm;
+const LISTEN_ADDRESS = /--web\.listen-address=([^\s'"]+)/;
+
+export function composeDrift(stack: ComposeStack, composeFile: string): string[] {
+  const findings: string[] = [];
+
+  const image = composeFile.match(/^\s+image:\s*["']?([^\s"']+)/m)?.[1];
+  if (image && image !== stack.image) {
+    findings.push(`Runs ${image}, this CLI sets up ${stack.image}`);
+  }
+
+  for (const [, hostIp, hostPort] of composeFile.matchAll(PORT_MAPPING)) {
+    if (hostIp !== "127.0.0.1") {
+      findings.push(`Publishes port ${hostPort} on ${hostIp ?? "every interface"}, not only on 127.0.0.1`);
+    }
+  }
+
+  const listen = composeFile.match(LISTEN_ADDRESS)?.[1];
+  if (listen && !listen.startsWith("127.0.0.1:")) {
+    findings.push(`Listens on ${listen}, not only on 127.0.0.1`);
+  }
+
+  return findings;
+}
+
+export async function secretFileDrift(host: Host, paths: string[]): Promise<string[]> {
+  const findings: string[] = [];
+  for (const path of paths) {
+    const stat = await host.run(["stat", "-c", "%a", path]);
+    const mode = stat.ok ? parseInt(stat.output.trim(), 8) : NaN;
+    if (!Number.isNaN(mode) && (mode & 0o077) !== 0) {
+      findings.push(`${path} is readable by other users (mode ${mode.toString(8)}), the default is 600`);
+    }
+  }
+  return findings;
+}
+
+export function reportReuse(stack: ComposeStack, findings: string[]): void {
+  const { dir } = stackPaths(stack);
+  info(stack.displayName, `Reusing the existing stack in ${dir} as it is.`);
+  for (const finding of findings) {
+    warn(stack.displayName, finding);
+  }
+  if (findings.length > 0) {
+    log.info(dim(`  Nothing was changed. Edit the files in ${dir} if this is not intended.`));
+  }
 }
 
 export function localEndpoint(port: number): string {
@@ -107,8 +164,10 @@ export function buildWriteFileCommand(
   path: string,
   content: string,
   mode?: string,
+  owner?: string,
 ): string {
-  const restrict = mode ? `touch ${path} && chmod ${mode} ${path} && ` : "";
+  const steps = [owner && `chown ${owner} ${path}`, mode && `chmod ${mode} ${path}`].filter(Boolean);
+  const restrict = steps.length > 0 ? `touch ${path} && ${steps.join(" && ")} && ` : "";
   const tag = `XINITY_${stack.name.toUpperCase()}_EOF`;
   return `${restrict}cat > ${path} ${heredoc(tag, content)}`;
 }
@@ -120,9 +179,10 @@ export async function writeStackFile(
   content: string,
   label: string,
   mode?: string,
+  owner?: string,
 ): Promise<boolean> {
   const result = await host.withElevation(
-    buildWriteFileCommand(stack, path, content, mode),
+    buildWriteFileCommand(stack, path, content, mode, owner),
     `Write ${label}`,
   );
   if (!result.success) {

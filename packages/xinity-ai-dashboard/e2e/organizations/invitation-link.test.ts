@@ -4,7 +4,7 @@ import { freshPage } from "../utils/browser";
 import { expectURL, expectVisible } from "../utils/helpers";
 import { TEST_ORG } from "../utils/test-data";
 import { ensureSignedUp, findMailLink } from "../utils/sign-up";
-import { getSetupState, ownerFetch } from "../api/api-helpers";
+import { ownerFetch } from "../api/api-helpers";
 
 const PASSWORD = "TestPassword123!";
 
@@ -13,10 +13,9 @@ function uniqueEmail(label: string): string {
 }
 
 async function inviteAndReadLink(email: string): Promise<string> {
-  const { orgId } = await getSetupState();
-  const res = await ownerFetch("/api/auth/organization/invite-member", {
+  const res = await ownerFetch("/api/organization/invite", {
     method: "POST",
-    body: JSON.stringify({ email, role: "member", organizationId: orgId }),
+    body: JSON.stringify({ email, role: "member" }),
   });
   expect(res.ok).toBe(true);
   const link = await findMailLink(email, "accept-invitation-");
@@ -26,18 +25,24 @@ async function inviteAndReadLink(email: string): Promise<string> {
   return link;
 }
 
-async function memberEmails(): Promise<string[]> {
+async function members(): Promise<Array<{ id: string; user: { email: string } }>> {
   const res = await ownerFetch("/api/auth/organization/get-full-organization");
-  const org = (await res.json()) as { members: Array<{ user: { email: string } }> };
-  return org.members.map((member) => member.user.email);
+  const org = (await res.json()) as { members: Array<{ id: string; user: { email: string } }> };
+  return org.members;
+}
+
+async function memberEmails(): Promise<string[]> {
+  return (await members()).map((member) => member.user.email);
 }
 
 async function removeMember(email: string): Promise<void> {
-  const { orgId } = await getSetupState();
-  await ownerFetch("/api/auth/organization/remove-member", {
-    method: "POST",
-    body: JSON.stringify({ memberIdOrEmail: email, organizationId: orgId }),
-  });
+  const member = (await members()).find((candidate) => candidate.user.email === email);
+  if (member) {
+    await ownerFetch("/api/organization/member", {
+      method: "DELETE",
+      body: JSON.stringify({ memberId: member.id }),
+    });
+  }
 }
 
 async function acceptAndExpectLandedInTestOrg(page: Page): Promise<void> {

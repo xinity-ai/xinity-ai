@@ -151,6 +151,12 @@ describe("writeRegistration", () => {
     expect(txCommitted).toBe(true);
   });
 
+  test("refuses the address when the host:port index rejects the claim, because the node there is still available", async () => {
+    mockReturning.mockImplementation(() => Promise.reject(Object.assign(new Error("duplicate key"), { code: "23505" })));
+    expect(await writeRegistration(registration)).toBe("address_in_use");
+    expect(txCommitted).toBe(false);
+  });
+
   test("passes through database errors other than a refused claim", async () => {
     mockReturning.mockImplementation(() => Promise.reject(new Error("connection lost")));
 

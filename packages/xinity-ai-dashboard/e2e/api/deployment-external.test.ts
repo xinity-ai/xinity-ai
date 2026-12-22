@@ -3,8 +3,9 @@ import { randomUUID } from "node:crypto";
 import { preconfigureDB, usageEventT } from "common-db";
 import { getSetupState, ownerFetch } from "./api-helpers";
 
-// The test run's egress policy allows this origin and no other.
+// The test run's egress policy allows these two origins and no other.
 const ALLOWED_BASE_URL = "http://llm.e2e.test:8000/v1";
+const MOVED_BASE_URL = "http://moved.e2e.test:8000/v1";
 const UNLISTED_BASE_URL = "https://unlisted.e2e.test/v1";
 
 type ExternalDeployment = {
@@ -117,6 +118,24 @@ describe("External deployments", () => {
 
       const read = (await (await ownerFetch(`/api/deployments/${deployment.id}`)).json()) as ExternalDeployment;
       expect(read.external.connection).toEqual({ kind: "openai-compatible", version: 1, baseUrl: "http://llm.e2e.test:8000/v2" });
+    });
+  });
+
+  test("keep their keys on a new path, and discard them on a new origin", async () => {
+    await withExternalDeployment(async (deployment) => {
+      const credentials = `/api/deployments/${deployment.id}/credentials`;
+      await ownerFetch(credentials, { method: "POST", body: JSON.stringify({ label: "team a", key: "sk-e2e-0123456789" }) });
+      const move = (baseUrl: string) => ownerFetch(`/api/deployments/${deployment.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ external: { connection: { kind: "openai-compatible", version: 1, baseUrl } } }),
+      });
+      const labels = async () => ((await (await ownerFetch(credentials)).json()) as ExternalCredential[]).map(({ label }) => label);
+
+      expect((await move("http://llm.e2e.test:8000/v2")).status).toBe(200);
+      expect(await labels()).toEqual(["team a"]);
+
+      expect((await move(MOVED_BASE_URL)).status).toBe(200);
+      expect(await labels()).toEqual([]);
     });
   });
 

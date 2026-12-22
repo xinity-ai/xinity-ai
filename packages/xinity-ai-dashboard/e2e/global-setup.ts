@@ -247,17 +247,16 @@ function parseCookiesFromString(cookieStr: string): ReturnType<typeof parseCooki
   });
 }
 
-/** Invite a user to an organization via Better Auth. */
+/** Invite a user to the owner's active organization. */
 async function inviteMember(
   email: string,
   role: string,
-  orgId: string,
   cookies: string,
 ): Promise<void> {
-  const res = await fetch(apiUrl("/api/auth/organization/invite-member"), {
+  const res = await fetch(apiUrl("/api/organization/invite"), {
     method: "POST",
     headers: { ...AUTH_HEADERS, Cookie: cookies },
-    body: JSON.stringify({ email, role, organizationId: orgId }),
+    body: JSON.stringify({ email, role }),
     redirect: "manual",
   });
 
@@ -306,7 +305,7 @@ type TestUser = { name: string; email: string; password: string };
 
 async function joinOwnerOrg(user: TestUser, role: string, orgId: string, ownerCookieStr: string, storagePath: string): Promise<void> {
   console.log(`  Inviting ${user.email} to org as ${role}...`);
-  await inviteMember(user.email, role, orgId, ownerCookieStr);
+  await inviteMember(user.email, role, ownerCookieStr);
   await ensureSignedUp(user);
 
   const signInRes = await signIn(user);
@@ -325,7 +324,7 @@ async function joinOwnerOrg(user: TestUser, role: string, orgId: string, ownerCo
     let pending = await findPending();
     if (!pending) {
       console.log("  No pending invitation found. Sending a new invite...");
-      await inviteMember(user.email, role, orgId, ownerCookieStr);
+      await inviteMember(user.email, role, ownerCookieStr);
       pending = await findPending();
     }
     if (pending) {

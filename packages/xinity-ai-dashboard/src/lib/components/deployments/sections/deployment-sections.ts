@@ -56,7 +56,8 @@ export type SectionContext = {
 
 // `changed`: the draft differs from what is saved, as a new deployment always does.
 // `blocked`: the section holds input that cannot be saved, or would be refused.
-export type SectionProps<D extends SectionDraft = SectionDraft> = { draft: D; context: SectionContext; editing: boolean; changed: boolean; blocked?: boolean };
+// `saved`: what is stored, absent while creating.
+export type SectionProps<D extends SectionDraft = SectionDraft> = { draft: D; saved?: D; context: SectionContext; editing: boolean; changed: boolean; blocked?: boolean };
 export type SectionComponent<D extends SectionDraft = SectionDraft> = Component<SectionProps<D>, object, "draft" | "blocked">;
 
 type Section<T extends SectionType> = {

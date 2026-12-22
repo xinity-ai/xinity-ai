@@ -3,7 +3,7 @@ import { egressAllowed } from "common-env";
 import { getDB } from "$lib/server/db";
 import { config } from "$lib/server/config";
 import type { DeploymentOutput, DeploymentStatus, ExternalDeploymentInput } from "$lib/orpc/dtos/model.dto";
-import { credentialHealth, type CredentialHealth } from "./external-credentials";
+import { credentialHealth, discardCredentials, type CredentialHealth } from "./external-credentials";
 import type { DashboardDeploymentType, Transaction, UpdateReview } from "./deployment-types";
 import { hasChanges } from "./managed-deployment";
 
@@ -90,6 +90,14 @@ export const externalDeployment: DashboardDeploymentType = {
   async update(tx, entry, input) {
     if (!entry.externalId || !hasChanges(input.external)) {
       return;
+    }
+    const baseUrl = input.external.connection?.baseUrl;
+    if (baseUrl !== undefined) {
+      const [stored] = await tx.select({ connection: deploymentExternalT.connection }).from(deploymentExternalT)
+        .where(sql`${deploymentExternalT.id} = ${entry.externalId}`);
+      if (stored && new URL(stored.connection.baseUrl).origin !== new URL(baseUrl).origin) {
+        await discardCredentials(tx, entry.externalId);
+      }
     }
     await tx.update(deploymentExternalT).set(input.external).where(sql`${deploymentExternalT.id} = ${entry.externalId}`);
   },

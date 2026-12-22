@@ -108,7 +108,7 @@ Completed responses are cached with a configurable TTL (default: 1 hour). A resp
 The gateway serves image models in the OpenAI format: `/v1/images/generations` creates images from a prompt, and `/v1/images/edits` changes input images by a prompt. Each model runs at the steps and guidance its publisher recommends. The settings a model lets requests change, such as `seed` or `num_inference_steps`, are listed with the model in the catalog.
 
 - `response_format`: `b64_json` (default) returns the image in the response. `url` returns a link to the gateway, which serves the image for one hour.
-- `mask` (edits only): a PNG with an alpha channel, the size of the first input image. Its fully transparent pixels mark the area to change. Only models that support masks accept it.
+- `mask` (edits only): a PNG with an alpha channel, the size of the first input image and at most `MAX_IMAGE_PIXELS` pixels (default 178,956,970, the same as vLLM). Its fully transparent pixels mark the area to change. Only models that support masks accept it.
 - `n`: up to 10 images per request. Some models generate only one.
 - Streaming (`stream`, `partial_images`) is not supported.
 

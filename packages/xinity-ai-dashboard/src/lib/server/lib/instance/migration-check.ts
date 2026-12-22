@@ -53,6 +53,12 @@ export async function checkMigrationState(): Promise<MigrationState> {
         "Database migrations are outdated, dashboard will be blocked",
       );
       break;
+    case "newer":
+      log.error(
+        { applied: state.applied, expected: state.expected },
+        "Database belongs to a newer Xinity version, dashboard will be blocked",
+      );
+      break;
     case "no_table":
       log.error("Drizzle migrations table not found, database not initialized");
       break;

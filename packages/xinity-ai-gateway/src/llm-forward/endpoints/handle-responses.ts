@@ -1,6 +1,6 @@
 import { streamText, isLoopFinished, stepCountIs } from "ai";
 import { resolveAuthorizedModel } from "../ai-sdk";
-import { errorResponse, logChatUsage, recordUsage, resolveRequestParams, validateModelType, validateOperation, toModelMessages, sseResponse, validationError, isUpstreamError, upstreamHttpStatus, modelLacksToolSupport, modelLacksVisionSupport, unwrapRetryError, isConnectionRefused, mapBackendStatusToClient, handleEndpointError } from "../util";
+import { errorResponse, logChatUsage, recordUsage, resolveRequestParams, validateModelType, validateOperation, toModelMessages, sseResponse, validationError, describeUpstreamFailure, modelLacksToolSupport, modelLacksVisionSupport, unwrapRetryError, handleEndpointError, type UpstreamFailure } from "../util";
 import { deleteResponse, getResponse, getResponseMessages, saveResponse, type ResponseCreation } from "../response-store";
 import { rootLogger } from "../../logger";
 import { processMessageMedia, restoreMediaParts, restoreMessageMedia, mediaStore, hasImageParts } from "../../media-store";
@@ -261,9 +261,19 @@ async function runBlocking(prepared: PreparedRequest, genParams: GenerationParam
     });
     return Response.json(responseBody);
   } catch (error) {
-    await saveFailedResponse(auth.orgId, responseId, createdAt, originalModel, body, error);
+    const failure = describeUpstreamFailure(error);
+    await saveFailedResponse(auth.orgId, responseId, createdAt, originalModel, body, failure);
+    // Answered here so that the caller and the stored response carry the same reference.
+    if (failure) {
+      return upstreamFailureResponse(error, failure);
+    }
     throw error;
   }
+}
+
+function upstreamFailureResponse(error: unknown, failure: UpstreamFailure): Response {
+  log.error({ err: unwrapRetryError(error), reference: failure.reference }, "Upstream error");
+  return errorResponse(failure.message, failure.status);
 }
 
 export async function handleCreateResponseRequest(req: Request): Promise<Response> {
@@ -296,12 +306,8 @@ export async function handleCreateResponseRequest(req: Request): Promise<Respons
     }
     return await runBlocking(prepared, genParams);
   } catch (error) {
-    const failure = unwrapRetryError(error);
-    if (isUpstreamError(failure) && !isConnectionRefused(failure)) {
-      log.error({ err: failure }, "Upstream error");
-      return errorResponse(failure.message || "Bad Gateway", mapBackendStatusToClient(upstreamHttpStatus(failure)));
-    }
-    return handleEndpointError(failure, log);
+    const failure = describeUpstreamFailure(error);
+    return failure ? upstreamFailureResponse(error, failure) : handleEndpointError(unwrapRetryError(error), log);
   }
 }
 
