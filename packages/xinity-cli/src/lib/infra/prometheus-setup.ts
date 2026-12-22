@@ -36,6 +36,8 @@ const PROMETHEUS: ComposeStack = {
 
 const { dir: STACK_DIR, composePath: COMPOSE_PATH } = stackPaths(PROMETHEUS);
 const CONFIG_PATH = `${STACK_DIR}/prometheus.yml`;
+// The image's own user (nobody). The scrape config holds METRICS_AUTH, so only it may read the file.
+const PROMETHEUS_USER = "65534:65534";
 
 // How often Prometheus re-discovers the daemon set (membership only; metric
 // resolution is governed by scrape_interval). The node set changes on the order of
@@ -148,6 +150,7 @@ export function buildComposeFile(port: number, configPath: string): string {
     `  ${PROMETHEUS.name}:`,
     `    image: ${PROMETHEUS.image}`,
     `    container_name: ${PROMETHEUS.containerName}`,
+    `    user: "${PROMETHEUS_USER}"`,
     "    restart: unless-stopped",
     "    network_mode: host",
     "    command:",
@@ -289,7 +292,7 @@ export function buildPrometheusProvisionCommands(prov: PrometheusProvision): str
   if (!prov.files) return [up];
   return [
     `mkdir -p ${STACK_DIR}`,
-    buildWriteFileCommand(PROMETHEUS, CONFIG_PATH, prov.files.configFile),
+    buildWriteFileCommand(PROMETHEUS, CONFIG_PATH, prov.files.configFile, "600", PROMETHEUS_USER),
     buildWriteFileCommand(PROMETHEUS, COMPOSE_PATH, prov.files.composeFile),
     up,
   ];
@@ -314,7 +317,7 @@ function reportSuccess(prov: PrometheusProvision): void {
 export async function applyPrometheusProvision(prov: PrometheusProvision, host: Host): Promise<boolean> {
   if (prov.files) {
     await host.withElevation(`mkdir -p ${STACK_DIR}`, "Create stack directory");
-    if (!(await writeStackFile(host, PROMETHEUS, CONFIG_PATH, prov.files.configFile, "Prometheus scrape config"))) return false;
+    if (!(await writeStackFile(host, PROMETHEUS, CONFIG_PATH, prov.files.configFile, "Prometheus scrape config", "600", PROMETHEUS_USER))) return false;
     if (!(await writeStackFile(host, PROMETHEUS, COMPOSE_PATH, prov.files.composeFile, "monitoring compose file"))) return false;
     pass("Config", `Wrote ${CONFIG_PATH} and ${COMPOSE_PATH}`);
   }

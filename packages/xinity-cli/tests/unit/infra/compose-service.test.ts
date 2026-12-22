@@ -53,6 +53,11 @@ describe("buildWriteFileCommand", () => {
     expect(buildWriteFileCommand(PUBLISHED, "/tmp/x.env", "K=v", "600"))
       .toStartWith("touch /tmp/x.env && chmod 600 /tmp/x.env && cat > /tmp/x.env << ");
   });
+
+  test("hands the file to its owner before restricting the mode", () => {
+    expect(buildWriteFileCommand(PUBLISHED, "/tmp/x.yml", "a: 1", "600", "65534:65534"))
+      .toStartWith("touch /tmp/x.yml && chown 65534:65534 /tmp/x.yml && chmod 600 /tmp/x.yml && cat > /tmp/x.yml << ");
+  });
 });
 
 describe("inspectStack", () => {

@@ -164,8 +164,10 @@ export function buildWriteFileCommand(
   path: string,
   content: string,
   mode?: string,
+  owner?: string,
 ): string {
-  const restrict = mode ? `touch ${path} && chmod ${mode} ${path} && ` : "";
+  const steps = [owner && `chown ${owner} ${path}`, mode && `chmod ${mode} ${path}`].filter(Boolean);
+  const restrict = steps.length > 0 ? `touch ${path} && ${steps.join(" && ")} && ` : "";
   const tag = `XINITY_${stack.name.toUpperCase()}_EOF`;
   return `${restrict}cat > ${path} ${heredoc(tag, content)}`;
 }
@@ -177,9 +179,10 @@ export async function writeStackFile(
   content: string,
   label: string,
   mode?: string,
+  owner?: string,
 ): Promise<boolean> {
   const result = await host.withElevation(
-    buildWriteFileCommand(stack, path, content, mode),
+    buildWriteFileCommand(stack, path, content, mode, owner),
     `Write ${label}`,
   );
   if (!result.success) {
