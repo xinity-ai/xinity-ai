@@ -74,7 +74,7 @@ When `stack up` plans, it also refuses any component but the daemon on a macOS h
 
 ## Checking a File
 
-1. `xinity stack show <name>` loads and validates the file and prints it, with the shared secrets masked. A problem is reported with the field it concerns.
+1. `xinity stack show <name>` loads and validates the file and prints it, with secrets masked. A problem is reported with the field it concerns.
 2. `xinity stack up <name> --dry-run` connects to every host, asks for missing required values, plans and stops before changing any host. Values it asks for are saved to the file.
 3. `xinity stack up <name>` plans again, shows the review and applies after a confirmation. Leave this step to a person.
 
