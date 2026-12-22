@@ -226,7 +226,7 @@ jobs:
           MULTI_TENANT_MODE: "true"
           INSTANCE_ADMIN_EMAILS: "e2e-owner@xinity-test.local"
           EGRESS_POLICY: allowlist
-          EGRESS_ALLOWED_ORIGINS: http://llm.e2e.test:8000
+          EGRESS_ALLOWED_ORIGINS: http://llm.e2e.test:8000,http://moved.e2e.test:8000
 
       - name: Wait for dashboard to be ready
         run: |

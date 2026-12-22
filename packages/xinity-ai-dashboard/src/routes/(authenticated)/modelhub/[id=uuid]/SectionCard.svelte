@@ -103,7 +103,7 @@
   <!-- Escape leaves edit mode from any field inside, as it closes a dialog. -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div bind:this={form} class="space-y-4 compact:space-y-3" onkeydown={cancelOnEscape}>
-    <Section bind:draft bind:blocked {context} {editing} changed={changed.length > 0} />
+    <Section bind:draft bind:blocked saved={base} {context} {editing} changed={changed.length > 0} />
     {#if editing}
       <div class="flex flex-wrap items-center justify-end gap-3 pt-3 border-t">
         {#if error}

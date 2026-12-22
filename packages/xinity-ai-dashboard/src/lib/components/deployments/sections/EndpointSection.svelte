@@ -8,7 +8,7 @@
   import type { SectionProps } from "./deployment-sections";
   import SummaryList from "./SummaryList.svelte";
 
-  let { draft = $bindable(), context, editing, blocked = $bindable() }: SectionProps<DeploymentOf<"external">> = $props();
+  let { draft = $bindable(), saved, context, editing, blocked = $bindable() }: SectionProps<DeploymentOf<"external">> = $props();
 
   const connection = $derived(draft.external.connection);
   const kind = $derived(PROVIDER_KINDS[connection.kind]);
@@ -27,6 +27,11 @@
 
   // An untouched field gets no error yet, though it still blocks saving.
   const shownError = $derived(connection.baseUrl ? baseUrlError : null);
+
+  // Keys are only ever sent to the origin they were entered for.
+  const discardsKeys = $derived(
+    saved !== undefined && !baseUrlError && new URL(saved.external.connection.baseUrl).origin !== new URL(connection.baseUrl).origin,
+  );
 
   $effect(() => {
     blocked = Boolean(baseUrlError);
@@ -68,6 +73,9 @@
       <p id="external-base-url-hint" class="text-xs {shownError ? 'text-destructive' : 'text-muted-foreground'}">
         {shownError ?? `The base URL of the ${kind.label} API, ${kind.baseUrlHint}.`}
       </p>
+      {#if discardsKeys}
+        <p class="text-xs text-warning">Saving a different origin also removes all of this deployment's keys. Add the keys for the new endpoint afterwards.</p>
+      {/if}
       {#if context.egress.mode === "allowlist"}
         <p class="text-xs text-muted-foreground">This instance sends requests only to {context.egress.allowedOrigins.join(", ")}.</p>
       {/if}

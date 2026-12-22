@@ -44,6 +44,7 @@
 
   $effect(() => {
     void deployment.id;
+    void deployment.external.connection.baseUrl;
     void load();
   });
 

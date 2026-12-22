@@ -260,7 +260,7 @@ const updateDeployment = rootOs
   .use(withOrganization)
   .use(requirePermission({ modelDeployment: ["update"] }))
   .use(auditMiddleware)
-  .meta({ audit: { action: "modelDeployment.update", resource: "modelDeployment", resourceId: { fromInput: "id" } } })
+  .meta({ audit: { action: "modelDeployment.update", resource: "modelDeployment", resourceId: { fromInput: "id" }, captureInput: ["external"] } })
   .route({
     path: "/{id}", method: "PATCH", tags, summary: "Update Deployment",
   })
