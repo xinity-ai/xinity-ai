@@ -68,6 +68,8 @@ While a deployment serves, its page has a Test button that opens the test fittin
 - **Rerank:** Query plus documents, returning ranked results with relevance scores.
 - **Image:** A prompt, returning the generated image with its size and the request's duration. Models that only edit images have no test.
 
+External deployments have the test for chat models. It goes through the gateway like any other request, so it also shows an endpoint the gateway cannot use, such as one that answers with a redirect.
+
 ## Compute Dashboard
 
 Real-time view of all GPU compute nodes (under Instance Settings > Compute). Shows summary stats: machines online, GPU count, compute load, tokens processed, energy consumption, and success rate. Per-node cards display GPU utilization rings, model badges with lifecycle states, and token/energy/success metrics. Auto-polls every 12 seconds.

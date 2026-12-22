@@ -102,7 +102,13 @@
     rerank: () => true,
     image: (model) => model.tags.includes("image_gen"),
   };
-  const testableType = $derived(servedModel && TESTABLE[servedModel.type]?.(servedModel) ? servedModel.type : null);
+  const ownTestableType = $derived(deployment && detailViewOf(deployment).testableType);
+  const testableType = $derived.by(() => {
+    if (deployment && ownTestableType) {
+      return ownTestableType(deployment);
+    }
+    return servedModel && TESTABLE[servedModel.type]?.(servedModel) ? servedModel.type : null;
+  });
 
   // Public names are unique in an organization, so the General section can say so before saving.
   // Narrowed to the id, so a refresh of the same deployment does not ask again.
