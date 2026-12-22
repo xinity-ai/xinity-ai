@@ -230,7 +230,7 @@ const AUTH_AUDIT_PATHS: Record<string, AuthAuditPath> = {
   "/sign-in/email": { action: "account.sign_in", recordFailure: true },
   "/sign-out": { action: "account.sign_out" },
   "/sign-up/email": { action: "account.sign_up" },
-  "/forgot-password": { action: "account.request_password_reset" },
+  "/request-password-reset": { action: "account.request_password_reset" },
   "/verify-email": { action: "account.verify_email" },
 };
 
@@ -280,13 +280,15 @@ const recordAuthAudit = createAuthMiddleware(async (ctx) => {
   const { actorId, actorLabel, resourceId } = resolveAuthUser(ctx as any);
   if (!actorId && !actorLabel) return;
   const headers = ctx.headers ?? ctx.request?.headers;
+  const isServerInitiated = !headers;
+  if (isServerInitiated) return;
   emitAuthAuditEvent({
     action: config.action,
     resource: "account",
     actorId,
     actorLabel,
     ipAddress: readClientAddress(headers),
-    userAgent: headers?.get("user-agent") ?? null,
+    userAgent: headers.get("user-agent"),
     resourceId,
     result: isSuccess ? "success" : "failure",
   });
