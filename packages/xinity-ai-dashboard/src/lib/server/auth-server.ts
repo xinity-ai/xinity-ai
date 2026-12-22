@@ -7,7 +7,7 @@ import { sso } from "@better-auth/sso";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { sveltekitCookies } from "better-auth/svelte-kit";
 import { getRequestEvent } from "$app/server";
-import { twoFactorT, userT, accountT, verificationT, sessionT, passkeyT, dashboardApiKeyT, ssoProviderT, organizationT, memberT, invitationT, sql } from "common-db";
+import { twoFactorT, userT, accountT, verificationT, sessionT, passkeyT, dashboardApiKeyT, ssoProviderT, organizationT, memberT, invitationT, sql, accountOfMissingSsoProvider } from "common-db";
 import { rootLogger } from "./logging";
 import { omit, pick } from "$lib/util";
 import { config } from "./config";
@@ -550,6 +550,10 @@ export const auth = betterAuth({
       cancelPendingInvitationsOnReInvite: true,
       requireEmailVerificationOnInvitation: !!config.mail,
       organizationHooks: {
+        // Deleting an organization cascades to its SSO providers, but not to the accounts that sign in through them.
+        async afterDeleteOrganization() {
+          await getDB().delete(accountT).where(accountOfMissingSsoProvider);
+        },
         async afterAcceptInvitation({ member, user, organization }) {
           void notifyOrgMembers({
             type: NotificationType.member_joined,
