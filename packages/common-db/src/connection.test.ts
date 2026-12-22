@@ -16,13 +16,26 @@ function failingDb(err: unknown): PostgresJsDatabase {
 }
 
 describe("checkMigrations", () => {
-  it("returns 'ok' when applied count equals or exceeds expected count", async () => {
+  it("returns 'ok' when applied count equals expected count", async () => {
     const fakeDb = {
       execute: async () => [{ count: expectedMigrationCount }],
     } as unknown as PostgresJsDatabase;
 
     const result = await checkMigrations(fakeDb);
     expect(result).toEqual({ status: "ok" });
+  });
+
+  it("returns 'newer' when a newer version applied more migrations than this one knows", async () => {
+    const fakeDb = {
+      execute: async () => [{ count: expectedMigrationCount + 2 }],
+    } as unknown as PostgresJsDatabase;
+
+    const result = await checkMigrations(fakeDb);
+    expect(result).toEqual({
+      status: "newer",
+      applied: expectedMigrationCount + 2,
+      expected: expectedMigrationCount,
+    });
   });
 
   it("returns 'pending' with applied and expected counts when fewer migrations are applied", async () => {

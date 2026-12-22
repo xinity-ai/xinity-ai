@@ -58,10 +58,10 @@ export async function checkMigrations(db: PostgresJsDatabase): Promise<Migration
     );
     const applied = rows[0]?.count ?? 0;
 
-    if (applied >= expectedMigrationCount) {
+    if (applied === expectedMigrationCount) {
       return { status: "ok" };
     }
-    return { status: "pending", applied, expected: expectedMigrationCount };
+    return { status: applied > expectedMigrationCount ? "newer" : "pending", applied, expected: expectedMigrationCount };
   } catch (err) {
     const message = String(err);
     const code = driverErrorCode(err);
