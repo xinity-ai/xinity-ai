@@ -27,6 +27,16 @@ const dummyLogger: Record<string, unknown> = {
 // ── Server module stubs ──────────────────────────────────────────────────
 
 export const serverStubs: Record<string, Record<string, unknown>> = {
+  "$lib/server/config": {
+    config: { infoserver: { url: "", cacheTtlMs: 0 } },
+    configStore: {},
+  },
+  "$lib/server/db": {
+    getDB: noop,
+    checkMigrations: asyncNoop,
+    getMigrationState: asyncNoop,
+    subscribe: asyncNoop,
+  },
   "$lib/server/logging": {
     rootLogger: dummyLogger,
   },
@@ -36,6 +46,7 @@ export const serverStubs: Record<string, Record<string, unknown>> = {
     adminCreateUser: asyncNoop,
     adminResetPassword: asyncNoop,
     INTERNAL_SIGNIN_DISABLED_MESSAGE: "",
+    SUSPENDED_MESSAGE: "",
   },
   "$lib/server/roles": {
     ac: { statements: {} },
