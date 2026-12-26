@@ -18,8 +18,8 @@
 		"simulate:compute": "bun run scripts/simulate-compute.ts"
 	},
 	"devDependencies": {
-		"@better-auth/core": "1.7.14",
-		"@better-auth/passkey": "^1.7.14",
+		"@better-auth/core": "1.7.16",
+		"@better-auth/passkey": "^1.7.16",
 		"@internationalized/date": "^3.12.1",
 		"@lucide/svelte": "^1.16.0",
 		"@orpc/client": "catalog:orpc",
@@ -32,7 +32,7 @@
 		"@tailwindcss/vite": "^4.3.0",
 		"@types/nodemailer": "^8.0.2",
 		"@types/prismjs": "^1.26.6",
-		"better-auth": "^1.7.14",
+		"better-auth": "^1.7.16",
 		"bits-ui": "^2.18.1",
 		"bun-plugin-svelte": "^0.0.6",
 		"chart.js": "^4.5.1",
@@ -53,8 +53,8 @@
 		"zod": "catalog:"
 	},
 	"dependencies": {
-		"@better-auth/api-key": "^1.7.14",
-		"@better-auth/sso": "^1.7.14",
+		"@better-auth/api-key": "^1.7.16",
+		"@better-auth/sso": "^1.7.16",
 		"@types/bun": "catalog:",
 		"common-log": "workspace:*",
 		"nodemailer": "^10.1.7",
