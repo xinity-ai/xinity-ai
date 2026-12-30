@@ -404,7 +404,7 @@ describe("handleResponses", () => {
       [undefined, false, true, false],
     ];
 
-    test.each(cases)("store %p with collectData %p, enforced %p, logs %p", async (store, collectData, enforceCollectData, logged) => {
+    test.each(cases)("store %p with collectData %p, enforced %p, logs and stores %p", async (store, collectData, enforceCollectData, logged) => {
       checkAuth.mockImplementationOnce(async () => ({
         orgId: "org-1",
         keyId: "key-1",
@@ -422,6 +422,8 @@ describe("handleResponses", () => {
       const res = await handleCreateResponseRequest(req);
       expect(res.status).toBe(200);
       expect(logChatSync).toHaveBeenCalledTimes(logged ? 1 : 0);
+      const body = (await res.json()) as any;
+      expect(body.store).toBe(logged);
     });
   });
 
@@ -493,6 +495,20 @@ describe("handleResponses", () => {
   test("should return 404 for unknown previous_response_id", async () => {
     const res = await handleCreateResponseRequest(chainedRequest("resp_99999999-9999-4999-8999-999999999999"));
     expect(res.status).toBe(404);
+  });
+
+  test("refuses to continue a response that was not stored", async () => {
+    const first = await handleCreateResponseRequest(new Request("http://localhost:4000/v1/responses", {
+      method: "POST",
+      headers: { "Authorization": "Bearer test" },
+      body: JSON.stringify({ model: "test-model", input: "Hi", store: false }),
+    }));
+    const { id } = (await first.json()) as any;
+
+    const res = await handleCreateResponseRequest(chainedRequest(id));
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as any;
+    expect(body.error.code).toBe("previous_response_not_found");
   });
 
   test("rejects a malformed previous_response_id rather than looking it up", async () => {
