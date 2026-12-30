@@ -51,13 +51,23 @@ const API_KEY_SCOPE_MESSAGE = "Dashboard API keys work on /api and /mcp only.";
 export const SUSPENDED_MESSAGE = "This account has been suspended";
 const apiKeyWritePaths = new Set(["/api-key/create", "/api-key/update"]);
 
-async function isBanned(userId: string): Promise<boolean> {
+type UserLike = { id?: string; email?: string };
+
+const refusedUserByRequest = new WeakMap<Request, UserLike>();
+
+async function findBannedUser(userId: string): Promise<UserLike | null> {
   const [user] = await getDB()
-    .select({ banned: userT.banned, banExpires: userT.banExpires })
+    .select({ id: userT.id, email: userT.email, banned: userT.banned, banExpires: userT.banExpires })
     .from(userT)
     .where(sql`${userT.id} = ${userId}`)
     .limit(1);
-  return !!user?.banned && (!user.banExpires || user.banExpires > new Date());
+  const isBanned = !!user?.banned && (!user.banExpires || user.banExpires > new Date());
+  return isBanned ? pick(user, "id", "email") : null;
+}
+
+function accountSuspendedError(): APIError {
+  // The sso plugin returns to the login page only for errors with a code, any other error ends on a bare 403.
+  return APIError.from("FORBIDDEN", { code: "ACCOUNT_SUSPENDED", message: SUSPENDED_MESSAGE });
 }
 
 // Everything else under /sso/ is management, only reachable through the SSO procedures, which enforce the
@@ -237,6 +247,14 @@ function wasAccepted({ returned }: AuthResult): boolean {
   return !isAPIError(returned);
 }
 
+function refusalReason({ returned }: AuthResult): string | null {
+  const redirect = redirectTarget(returned);
+  if (redirect) {
+    return redirect.searchParams.get("error_description") ?? redirect.searchParams.get("error");
+  }
+  return isAPIError(returned) ? returned.message : null;
+}
+
 function openedSession({ newSession }: AuthResult): boolean {
   return !!newSession;
 }
@@ -244,20 +262,20 @@ function openedSession({ newSession }: AuthResult): boolean {
 type AuthAuditPath = {
   action: AuditAction;
   succeeded: (result: AuthResult) => boolean;
-  recordFailure?: boolean;
+  recordRefusal?: boolean;
 };
 
 const AUTH_AUDIT_PATHS: Record<string, AuthAuditPath> = {
   "/two-factor/enable": { action: "account.enable_2fa", succeeded: wasAccepted },
   "/two-factor/disable": { action: "account.disable_2fa", succeeded: wasAccepted },
-  "/sign-in/email": { action: "account.sign_in", succeeded: wasAccepted, recordFailure: true },
+  "/sign-in/email": { action: "account.sign_in", succeeded: wasAccepted, recordRefusal: true },
   "/sign-out": { action: "account.sign_out", succeeded: wasAccepted },
   "/sign-up/email": { action: "account.sign_up", succeeded: wasAccepted },
   "/request-password-reset": { action: "account.request_password_reset", succeeded: wasAccepted },
   "/verify-email": { action: "account.verify_email", succeeded: wasAccepted },
 };
 
-const ssoSignIn: AuthAuditPath = { action: "account.sign_in_sso", succeeded: openedSession };
+const ssoSignIn: AuthAuditPath = { action: "account.sign_in_sso", succeeded: openedSession, recordRefusal: true };
 
 const AUTH_AUDIT_PREFIXES: Array<{ prefix: string; config: AuthAuditPath }> = [
   { prefix: "/sso/callback", config: ssoSignIn },
@@ -278,15 +296,15 @@ function matchAuditPath(path: string): AuthAuditPath | undefined {
   return undefined;
 }
 
-type UserLike = { id?: string; email?: string };
-
 function resolveAuthUser(ctx: {
+  request?: Request;
   context?: { session?: { user?: UserLike }; newSession?: { user?: UserLike } };
   body?: { email?: string };
 }): { actorId: string | null; actorLabel: string | null; resourceId: string | null } {
-  const sessionUser = ctx.context?.newSession?.user ?? ctx.context?.session?.user;
-  if (sessionUser?.id) {
-    return { actorId: sessionUser.id, actorLabel: sessionUser.email ?? null, resourceId: sessionUser.id };
+  const refusedUser = ctx.request && refusedUserByRequest.get(ctx.request);
+  const user = refusedUser ?? ctx.context?.newSession?.user ?? ctx.context?.session?.user;
+  if (user?.id) {
+    return { actorId: user.id, actorLabel: user.email ?? null, resourceId: user.id };
   }
   const email = ctx.body?.email;
   if (typeof email === "string") {
@@ -303,21 +321,26 @@ type AccountEvent = {
   actorLabel: string | null;
   resourceId: string | null;
   result: "success" | "failure";
+  error?: string | null;
 };
 
-function emitAccountEvent({ headers, request, params }: AuthRequest, event: AccountEvent): void {
+function emitAccountEvent({ headers, request, params }: AuthRequest, { error, ...event }: AccountEvent): void {
   const requestHeaders = headers ?? request?.headers;
   const isServerInitiated = !requestHeaders;
   if (isServerInitiated) {
     return;
   }
   const ssoProviderId = params?.providerId;
+  const context = {
+    ...(ssoProviderId && { providerId: ssoProviderId }),
+    ...(error && { error }),
+  };
   emitAuthAuditEvent({
     ...event,
     resource: "account",
     ipAddress: readClientAddress(requestHeaders),
     userAgent: requestHeaders.get("user-agent"),
-    context: ssoProviderId ? { providerId: ssoProviderId } : null,
+    context: Object.keys(context).length > 0 ? context : null,
   });
 }
 
@@ -327,17 +350,23 @@ const recordAuthAudit = createAuthMiddleware(async (ctx) => {
     return;
   }
   const succeeded = auditPath.succeeded(ctx.context);
-  if (!succeeded && !auditPath.recordFailure) {
+  const refused = !succeeded && !wasAccepted(ctx.context);
+  if (!succeeded && !(refused && auditPath.recordRefusal)) {
     return;
   }
   const { actorId, actorLabel, resourceId } = resolveAuthUser(ctx as any);
-  if (!actorId && !actorLabel) return;
+  const isUserKnown = !!actorId || !!actorLabel;
+  const isRefusedSsoSignIn = refused && auditPath === ssoSignIn;
+  if (!isUserKnown && !isRefusedSsoSignIn) {
+    return;
+  }
   emitAccountEvent(ctx, {
     action: auditPath.action,
     actorId,
     actorLabel,
     resourceId,
     result: succeeded ? "success" : "failure",
+    error: refusalReason(ctx.context),
   });
 });
 
@@ -386,9 +415,13 @@ export const auth = betterAuth({
     },
     session: {
       create: {
-        async before(session) {
-          if (await isBanned(session.userId)) {
-            throw new APIError("FORBIDDEN", { message: SUSPENDED_MESSAGE });
+        async before(session, ctx) {
+          const bannedUser = await findBannedUser(session.userId);
+          if (bannedUser) {
+            if (ctx?.request) {
+              refusedUserByRequest.set(ctx.request, bannedUser);
+            }
+            throw accountSuspendedError();
           }
         },
       },
@@ -484,8 +517,8 @@ export const auth = betterAuth({
       // A cookie-cached session outlives the ban for a few minutes, but a key minted in that window must not.
       if (apiKeyWritePaths.has(ctx.path)) {
         const userId = (await getSessionFromCtx(ctx))?.user.id ?? ctx.body?.userId;
-        if (userId && await isBanned(userId)) {
-          throw new APIError("FORBIDDEN", { message: SUSPENDED_MESSAGE });
+        if (userId && await findBannedUser(userId)) {
+          throw accountSuspendedError();
         }
       }
 
