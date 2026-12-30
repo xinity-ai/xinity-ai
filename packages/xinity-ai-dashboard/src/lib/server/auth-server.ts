@@ -1,6 +1,6 @@
 import { APIError, betterAuth } from "better-auth";
 import { bearer, twoFactor, organization } from "better-auth/plugins";
-import { createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
+import { createAuthMiddleware, getSessionFromCtx, isAPIError } from "better-auth/api";
 import { apiKey } from "@better-auth/api-key";
 import { passkey } from "@better-auth/passkey";
 import { sso } from "@better-auth/sso";
@@ -222,22 +222,47 @@ const sendWelcomeNotification = createAuthMiddleware(async (ctx) => {
   });
 });
 
-type AuthAuditPath = { action: AuditAction; recordFailure?: boolean };
+type AuthResult = { returned?: unknown; newSession?: unknown };
 
-const AUTH_AUDIT_PATHS: Record<string, AuthAuditPath> = {
-  "/two-factor/enable": { action: "account.enable_2fa" },
-  "/two-factor/disable": { action: "account.disable_2fa" },
-  "/sign-in/email": { action: "account.sign_in", recordFailure: true },
-  "/sign-out": { action: "account.sign_out" },
-  "/sign-up/email": { action: "account.sign_up" },
-  "/request-password-reset": { action: "account.request_password_reset" },
-  "/verify-email": { action: "account.verify_email" },
+function redirectTarget(returned: unknown): URL | null {
+  const location = isAPIError(returned) ? new Headers(returned.headers).get("location") : null;
+  return location === null ? null : new URL(location, config.origin);
+}
+
+function wasAccepted({ returned }: AuthResult): boolean {
+  const redirect = redirectTarget(returned);
+  if (redirect) {
+    return !redirect.searchParams.has("error");
+  }
+  return !isAPIError(returned);
+}
+
+function openedSession({ newSession }: AuthResult): boolean {
+  return !!newSession;
+}
+
+type AuthAuditPath = {
+  action: AuditAction;
+  succeeded: (result: AuthResult) => boolean;
+  recordFailure?: boolean;
 };
 
+const AUTH_AUDIT_PATHS: Record<string, AuthAuditPath> = {
+  "/two-factor/enable": { action: "account.enable_2fa", succeeded: wasAccepted },
+  "/two-factor/disable": { action: "account.disable_2fa", succeeded: wasAccepted },
+  "/sign-in/email": { action: "account.sign_in", succeeded: wasAccepted, recordFailure: true },
+  "/sign-out": { action: "account.sign_out", succeeded: wasAccepted },
+  "/sign-up/email": { action: "account.sign_up", succeeded: wasAccepted },
+  "/request-password-reset": { action: "account.request_password_reset", succeeded: wasAccepted },
+  "/verify-email": { action: "account.verify_email", succeeded: wasAccepted },
+};
+
+const ssoSignIn: AuthAuditPath = { action: "account.sign_in_sso", succeeded: openedSession };
+
 const AUTH_AUDIT_PREFIXES: Array<{ prefix: string; config: AuthAuditPath }> = [
-  { prefix: "/sso/callback", config: { action: "account.sign_in_sso" } },
-  { prefix: "/sso/saml2/callback", config: { action: "account.sign_in_sso" } },
-  { prefix: "/sso/saml2/sp/acs", config: { action: "account.sign_in_sso" } },
+  { prefix: "/sso/callback", config: ssoSignIn },
+  { prefix: "/sso/saml2/callback", config: ssoSignIn },
+  { prefix: "/sso/saml2/sp/acs", config: ssoSignIn },
 ];
 
 function matchAuditPath(path: string): AuthAuditPath | undefined {
@@ -259,7 +284,7 @@ function resolveAuthUser(ctx: {
   context?: { session?: { user?: UserLike }; newSession?: { user?: UserLike } };
   body?: { email?: string };
 }): { actorId: string | null; actorLabel: string | null; resourceId: string | null } {
-  const sessionUser = ctx.context?.session?.user ?? ctx.context?.newSession?.user;
+  const sessionUser = ctx.context?.newSession?.user ?? ctx.context?.session?.user;
   if (sessionUser?.id) {
     return { actorId: sessionUser.id, actorLabel: sessionUser.email ?? null, resourceId: sessionUser.id };
   }
@@ -270,29 +295,64 @@ function resolveAuthUser(ctx: {
   return { actorId: null, actorLabel: null, resourceId: null };
 }
 
+type AuthRequest = { headers?: Headers; request?: Request; params?: Record<string, string | undefined> };
+
+type AccountEvent = {
+  action: AuditAction;
+  actorId: string | null;
+  actorLabel: string | null;
+  resourceId: string | null;
+  result: "success" | "failure";
+};
+
+function emitAccountEvent({ headers, request, params }: AuthRequest, event: AccountEvent): void {
+  const requestHeaders = headers ?? request?.headers;
+  const isServerInitiated = !requestHeaders;
+  if (isServerInitiated) {
+    return;
+  }
+  const ssoProviderId = params?.providerId;
+  emitAuthAuditEvent({
+    ...event,
+    resource: "account",
+    ipAddress: readClientAddress(requestHeaders),
+    userAgent: requestHeaders.get("user-agent"),
+    context: ssoProviderId ? { providerId: ssoProviderId } : null,
+  });
+}
+
 const recordAuthAudit = createAuthMiddleware(async (ctx) => {
-  const config = matchAuditPath(ctx.path);
-  if (!config) return;
-  const response = ctx.context?.returned as { status?: number } | undefined;
-  const status = response?.status;
-  const isSuccess = !status || (status >= 200 && status < 300);
-  if (!isSuccess && !config.recordFailure) return;
+  const auditPath = matchAuditPath(ctx.path);
+  if (!auditPath) {
+    return;
+  }
+  const succeeded = auditPath.succeeded(ctx.context);
+  if (!succeeded && !auditPath.recordFailure) {
+    return;
+  }
   const { actorId, actorLabel, resourceId } = resolveAuthUser(ctx as any);
   if (!actorId && !actorLabel) return;
-  const headers = ctx.headers ?? ctx.request?.headers;
-  const isServerInitiated = !headers;
-  if (isServerInitiated) return;
-  emitAuthAuditEvent({
-    action: config.action,
-    resource: "account",
+  emitAccountEvent(ctx, {
+    action: auditPath.action,
     actorId,
     actorLabel,
-    ipAddress: readClientAddress(headers),
-    userAgent: headers.get("user-agent"),
     resourceId,
-    result: isSuccess ? "success" : "failure",
+    result: succeeded ? "success" : "failure",
   });
 });
+
+function recordSsoSignUp(user: { id: string; email: string }, ctx: AuthRequest & { path: string }): void {
+  if (matchAuditPath(ctx.path) !== ssoSignIn) {
+    return;
+  }
+  emitAccountEvent(ctx, {
+    action: "account.sign_up",
+    actorId: user.id,
+    actorLabel: user.email,
+    resourceId: user.id,
+    result: "success",
+  });
+}
 
 export const auth = betterAuth({
   appName: config.appName,
@@ -315,6 +375,15 @@ export const auth = betterAuth({
     },
   },
   databaseHooks: {
+    user: {
+      create: {
+        async after(user, ctx) {
+          if (ctx) {
+            recordSsoSignUp(user, ctx);
+          }
+        },
+      },
+    },
     session: {
       create: {
         async before(session) {
