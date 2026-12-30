@@ -98,7 +98,7 @@ export function preconfigureDB(
   const drizzleLogger: Logger | undefined = pinoLogger
     ? {
         logQuery(query: string, params: unknown[]) {
-          pinoLogger.debug({ query, params }, "query");
+          pinoLogger.trace({ query, params }, "query");
         },
       }
     : undefined;

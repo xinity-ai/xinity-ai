@@ -6,7 +6,7 @@ import type { PinoLike } from "./pino-like";
 const basic = (user: string, pass: string) => `Basic ${btoa(`${user}:${pass}`)}`;
 const request = (authorization?: string) =>
   new Request("http://localhost/health", { headers: authorization ? { authorization } : {} });
-const silent: PinoLike = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
+const silent: PinoLike = { trace: () => {}, debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
 
 describe("createHealthHandler", () => {
   const credentials = parseMetricsAuth("ops:secret");
