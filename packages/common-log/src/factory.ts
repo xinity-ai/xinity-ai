@@ -48,8 +48,8 @@ export function createLogger(opts: LoggerOptions): pino.Logger {
   }
 
   const streams: StreamEntry[] = [
-    { stream: stdoutStream() },
-    { stream: dailyFileStream(opts.logDir) },
+    { level: opts.level, stream: stdoutStream() },
+    { level: opts.level, stream: dailyFileStream(opts.logDir) },
   ];
 
   return pino(pinoOpts, pino.multistream(streams));
