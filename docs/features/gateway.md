@@ -101,7 +101,7 @@ The gateway implements the OpenAI Responses API at `/v1/responses`:
 - Structured output via `text.format` (json_object, json_schema).
 - Reasoning effort control via `reasoning.effort`.
 
-Completed responses are cached with a configurable TTL (default: 1 hour). A response that is not recorded, whether by `"store": false` or by its key, exists only in this cache. This includes background and deep research responses. It can be retrieved, or continued with `previous_response_id`, only until the TTL runs out.
+Completed responses are cached with a configurable TTL (default: 1 hour). A response that is not recorded, whether by `"store": false` or by its key, exists only in this cache. This includes background and deep research responses. It can be retrieved until the TTL runs out, but not continued with `previous_response_id`. The client sends the full conversation instead.
 
 ## Image Generation
 

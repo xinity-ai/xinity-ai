@@ -314,13 +314,13 @@ function errorTypeFromStatus(status: number): string {
   return "invalid_request_error";
 }
 
-export function errorResponse(message: string, statusCode = 500, headers?: Record<string, string>) {
+export function errorResponse(message: string, statusCode = 500, headers?: Record<string, string>, code: string | null = null) {
   return new Response(JSON.stringify({
     error: {
       message,
       type: errorTypeFromStatus(statusCode),
       param: null,
-      code: null,
+      code,
     },
   }), {
     status: statusCode,

@@ -37,6 +37,15 @@ function webResearchBlocked(): boolean {
   return config.egress.mode() === "off";
 }
 
+function unstoredHistoryResponse(): Response {
+  return errorResponse(
+    "The response in 'previous_response_id' was not stored, so it cannot be continued. Send the full conversation in 'input' instead.",
+    400,
+    undefined,
+    "previous_response_not_found",
+  );
+}
+
 type Authorized = Exclude<Awaited<ReturnType<typeof resolveAuthorizedModel>>, Response>;
 type GenerationParams = ReturnType<typeof buildGenerationParams>;
 
@@ -70,7 +79,8 @@ async function prepareResponseRequest(req: Request): Promise<PreparedRequest | R
   if (!parseResult.success) {
     return validationError(parseResult.error);
   }
-  const body = { ...parseResult.data, store: requestedStore(auth, parseResult.data.store) };
+  const store = callWillBeLogged(auth, requestedStore(auth, parseResult.data.store));
+  const body = { ...parseResult.data, store };
 
   const input = body.input ?? body.messages ?? body.prompt;
   const normalized = normalizeMessages(input);
@@ -104,8 +114,11 @@ async function prepareResponseRequest(req: Request): Promise<PreparedRequest | R
   let historyForModel: ApiCallInputMessage[] = [];
   let historyForLog: ApiCallInputMessage[] = [];
   if (body.previous_response_id) {
-    const previousResponse = await getResponse(auth.orgId, body.previous_response_id);
+    const previousResponse = await getResponse(auth.orgId, body.previous_response_id) as ResponseObject | null;
     if (!previousResponse) return errorResponse("Not found", 404);
+    if (!previousResponse.store) {
+      return unstoredHistoryResponse();
+    }
     // A stored response keeps the whole conversation it was part of, answer included, so
     // reading one hop back carries all of it however long the exchange has run.
     historyForLog = await getResponseMessages(auth.orgId, body.previous_response_id);
@@ -113,14 +126,13 @@ async function prepareResponseRequest(req: Request): Promise<PreparedRequest | R
     historyForModel = await restoreMessageMedia(historyForLog, auth.orgId, mediaStore);
   }
 
-  const willLog = callWillBeLogged(auth, body.store);
-  const processed = await processMessageMedia(messages, auth.orgId, mediaStore, willLog);
+  const processed = await processMessageMedia(messages, auth.orgId, mediaStore, store);
   const messagesForLLM = [...historyForModel, ...processed.messagesForLLM];
   const messagesForDB = [...historyForLog, ...processed.messagesForDB];
 
   // Reserved up front because the response settles before the log is flushed, and only when
   // the call will be logged, so the column never names a row that was never written.
-  const inferenceCallId = willLog ? crypto.randomUUID() : null;
+  const inferenceCallId = store ? crypto.randomUUID() : null;
 
   return {
     ...authorized,
@@ -144,7 +156,7 @@ async function prepareResponseRequest(req: Request): Promise<PreparedRequest | R
       inferenceCallId,
       inputMessages: messagesForDB,
       callStartTime,
-      logCalls: body.store,
+      logCalls: store,
       metadata: body.metadata as Record<string, unknown> | undefined,
     },
     creation: {
