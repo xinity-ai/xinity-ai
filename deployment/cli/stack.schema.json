@@ -247,6 +247,11 @@
               "description": "Largest combined size of all images and audio in one request, in MB, counting fetched image URLs. Can be set to `@dynamic` to take its value from the dashboard.",
               "default": "200"
             },
+            "MAX_IMAGE_PIXELS": {
+              "type": "string",
+              "description": "Largest image, in pixels, whose image data the gateway decodes, such as an edit mask. Can be set to `@dynamic` to take its value from the dashboard.",
+              "default": "178956970"
+            },
             "EGRESS_POLICY": {
               "type": "string",
               "description": "Where requests may leave the instance for: off (nowhere), allowlist (only the origins in EGRESS_ALLOWED_ORIGINS) or any (anywhere). One of `off`, `allowlist`, `any`. Can be set to `@dynamic` to take its value from the dashboard.",
@@ -314,6 +319,11 @@
             "INSTANCE_ADMIN_EMAILS": {
               "type": "string",
               "description": "Emails of users who get instance-wide admin privileges (can manage all orgs). Required."
+            },
+            "SIGN_IN_RATE_LIMIT": {
+              "type": "string",
+              "description": "Sign-in requests one client address may make to the same endpoint within 10 seconds (password, two-factor code, passkey, SSO).",
+              "default": "3"
             },
             "MAIL_URL": {
               "type": "string",
@@ -983,6 +993,11 @@
                 "description": "Largest combined size of all images and audio in one request, in MB, counting fetched image URLs. Can be set to `@dynamic` to take its value from the dashboard.",
                 "default": "200"
               },
+              "MAX_IMAGE_PIXELS": {
+                "type": "string",
+                "description": "Largest image, in pixels, whose image data the gateway decodes, such as an edit mask. Can be set to `@dynamic` to take its value from the dashboard.",
+                "default": "178956970"
+              },
               "EGRESS_POLICY": {
                 "type": "string",
                 "description": "Where requests may leave the instance for: off (nowhere), allowlist (only the origins in EGRESS_ALLOWED_ORIGINS) or any (anywhere). One of `off`, `allowlist`, `any`. Can be set to `@dynamic` to take its value from the dashboard. Used by gateway, dashboard, each with its own default.",
@@ -1023,6 +1038,11 @@
               "INSTANCE_ADMIN_EMAILS": {
                 "type": "string",
                 "description": "Emails of users who get instance-wide admin privileges (can manage all orgs). Required."
+              },
+              "SIGN_IN_RATE_LIMIT": {
+                "type": "string",
+                "description": "Sign-in requests one client address may make to the same endpoint within 10 seconds (password, two-factor code, passkey, SSO).",
+                "default": "3"
               },
               "MAIL_URL": {
                 "type": "string",

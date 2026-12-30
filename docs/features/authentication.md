@@ -40,6 +40,10 @@ When 2FA is enabled, the login flow prompts for a 6-digit code after entering cr
 
 2FA applies to email/password sign-in only. SSO and passkey logins bypass it.
 
+### Rate limiting
+
+Each client address may make 3 sign-in requests to the same endpoint within 10 seconds. Raise `SIGN_IN_RATE_LIMIT` if many users sign in at the same time from behind one shared address.
+
 ### API keys
 
 Two types of API keys serve different purposes:
