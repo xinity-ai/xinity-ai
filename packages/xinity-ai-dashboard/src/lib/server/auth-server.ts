@@ -404,9 +404,16 @@ const recordAuthAudit = createAuthMiddleware(async (ctx) => {
   });
 });
 
+const loadSessionBeforeSignOutDeletesIt = createAuthMiddleware(async (ctx) => {
+  await getSessionFromCtx(ctx, { disableRefresh: true, disableCookieCache: true });
+});
+
 const authAuditPlugin = {
   id: "auth-audit",
-  hooks: { after: [{ matcher: () => true, handler: recordAuthAudit }] },
+  hooks: {
+    before: [{ matcher: ({ path }) => path === "/sign-out", handler: loadSessionBeforeSignOutDeletesIt }],
+    after: [{ matcher: () => true, handler: recordAuthAudit }],
+  },
 } satisfies BetterAuthPlugin;
 
 function recordSsoSignUp(user: { id: string; email: string }, ctx: AuthRequest & { path: string }): void {
