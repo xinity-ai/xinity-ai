@@ -19,7 +19,7 @@ const ssoErrors: Record<string, string> = {
     "Could not reach the SSO provider. Please try again later or contact an administrator.",
   "provider domain has not been verified":
     "Sign-in with this SSO provider is not available yet because its domain has not been verified. An administrator of the organization that set it up needs to complete domain verification.",
-  "this account has been suspended":
+  "account suspended":
     "This account has been suspended. Contact an instance administrator if you think this is a mistake.",
 };
 

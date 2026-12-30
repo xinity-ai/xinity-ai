@@ -47,7 +47,7 @@ A failed action is recorded as well as a successful one, with `result: "failure"
 
 ### Authentication flows
 
-Sign-in, sign-up, sign-out, email verification, password reset and 2FA changes are recorded as `account.*` events. They are always personal scope, with no organization, and only SSO events carry `context` detail, the `providerId`. Among them only `account.sign_in` records failures, which is what makes failed login attempts visible.
+Sign-in, sign-up, sign-out, email verification, password reset and 2FA changes are recorded as `account.*` events. They are always personal scope, with no organization, and SSO events carry the `providerId` in `context`. Among them only `account.sign_in` and `account.sign_in_sso` record failures, which is what makes failed login attempts visible. A refused SSO sign-in names the user only when the account is suspended.
 
 ## Transport channel
 
