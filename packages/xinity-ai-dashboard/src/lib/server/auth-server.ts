@@ -211,26 +211,18 @@ export async function adminCreateUser(
   return { created: true, userId: user.id };
 }
 
-const sendWelcomeNotification = createAuthMiddleware(async (ctx) => {
-  if (ctx.path !== "/verify-email") return;
-
-  const response = ctx.context?.returned as { status?: number; body?: Record<string, any> } | undefined;
-  if (response?.status !== 200) return;
-
-  const user = response.body?.user as { id?: string; name?: string } | undefined;
-  if (!user?.id) return;
-
+function sendWelcomeNotification(user: { id: string; name: string }): void {
   log.info({ userId: user.id }, "Sending welcome notification after email verification");
   void notify({
     type: NotificationType.welcome,
     userId: user.id,
     data: {
-      userName: user.name || "",
+      userName: user.name,
       appName: config.appName,
       appUrl: config.origin,
     },
   });
-});
+}
 
 type AuthResult = { returned?: unknown; newSession?: unknown };
 
@@ -504,7 +496,9 @@ export const auth = betterAuth({
         template: EmailVerificationTemplate,
       });
     },
-
+    async afterEmailVerification(user) {
+      sendWelcomeNotification(user);
+    },
   },
   hooks: {
     before: createAuthMiddleware(async (ctx) => {
@@ -593,7 +587,6 @@ export const auth = betterAuth({
       if (ctx.path === "/change-password" && changedUser && !(ctx.context.returned instanceof APIError)) {
         await clearTemporaryPassword(changedUser.id);
       }
-      await sendWelcomeNotification(ctx);
       await recordAuthAudit(ctx);
     }),
   },
