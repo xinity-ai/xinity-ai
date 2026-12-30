@@ -33,6 +33,7 @@ mockBackendFetch();
 mock.module("../../callLogger", () => ({
   logChatStream: mock(() => Promise.resolve()),
   logChatSync: mock(() => Promise.resolve()),
+  logImageCall: mock(() => Promise.resolve()),
 }));
 const recordUsageEvent = mock((_event: { inputTokens: number; outputTokens: number; success?: boolean }) => {});
 mock.module("../../usageRecorder", () => ({ recordUsageEvent }));

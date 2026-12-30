@@ -363,7 +363,8 @@ export function setupResponseTestMocks() {
 
   const logChatSync = jest.fn(async () => {});
   const logChatStream = jest.fn(async () => {});
-  mock.module("../../callLogger", () => ({ logChatSync, logChatStream }));
+  const logImageCall = jest.fn(async () => {});
+  mock.module("../../callLogger", () => ({ logChatSync, logChatStream, logImageCall }));
   const recordUsageEvent = jest.fn((_record: Record<string, unknown>) => {});
   mock.module("../../usageRecorder", () => ({ recordUsageEvent }));
 

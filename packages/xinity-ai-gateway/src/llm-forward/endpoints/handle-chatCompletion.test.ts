@@ -53,6 +53,7 @@ const mockLogChatSync = mock(() => Promise.resolve());
 mock.module("../../callLogger", () => ({
   logChatStream: mockLogChatStream,
   logChatSync: mockLogChatSync,
+  logImageCall: mock(() => Promise.resolve()),
 }));
 
 const recordUsageEvent = mock((_record: Record<string, unknown>) => {});
