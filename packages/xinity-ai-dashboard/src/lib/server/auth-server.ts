@@ -1,4 +1,4 @@
-import { APIError, betterAuth } from "better-auth";
+import { APIError, betterAuth, type BetterAuthPlugin, type GenericEndpointContext } from "better-auth";
 import { bearer, twoFactor, organization } from "better-auth/plugins";
 import { createAuthMiddleware, getSessionFromCtx, isAPIError } from "better-auth/api";
 import { apiKey } from "@better-auth/api-key";
@@ -53,7 +53,7 @@ const apiKeyWritePaths = new Set(["/api-key/create", "/api-key/update"]);
 
 type UserLike = { id?: string; email?: string };
 
-const refusedUserByRequest = new WeakMap<Request, UserLike>();
+const suspendedUserByRequest = new WeakMap<Request, UserLike>();
 
 async function findBannedUser(userId: string): Promise<UserLike | null> {
   const [user] = await getDB()
@@ -251,16 +251,46 @@ function openedSession({ newSession }: AuthResult): boolean {
   return !!newSession;
 }
 
+async function findUserOfTwoFactorChallenge(ctx: GenericEndpointContext): Promise<UserLike | null> {
+  const challengeCookie = ctx.context.createAuthCookie("two_factor");
+  const challengeId = await ctx.getSignedCookie(challengeCookie.name, ctx.context.secret);
+  const challenge = challengeId ? await ctx.context.internalAdapter.findVerificationValue(challengeId) : null;
+  return challenge ? ctx.context.internalAdapter.findUserById(challenge.value) : null;
+}
+
+async function findUserOfPasskey(ctx: GenericEndpointContext): Promise<UserLike | null> {
+  const credentialID = ctx.body?.response?.id;
+  if (typeof credentialID !== "string") {
+    return null;
+  }
+  const usedPasskey = await ctx.context.adapter.findOne<{ userId: string }>({
+    model: "passkey",
+    where: [{ field: "credentialID", value: credentialID }],
+  });
+  return usedPasskey ? ctx.context.internalAdapter.findUserById(usedPasskey.userId) : null;
+}
+
+type SignInMethod = "password" | "totp" | "backup_code" | "passkey";
+
 type AuthAuditPath = {
   action: AuditAction;
   succeeded: (result: AuthResult) => boolean;
   recordRefusal?: boolean;
+  findRefusedUser?: (ctx: GenericEndpointContext) => Promise<UserLike | null>;
+  signInMethod?: SignInMethod;
+  sharedWithTwoFactorSetup?: boolean;
 };
+
+const signIn = { action: "account.sign_in", succeeded: openedSession, recordRefusal: true } as const;
+const twoFactorSignIn = { ...signIn, findRefusedUser: findUserOfTwoFactorChallenge, sharedWithTwoFactorSetup: true } as const;
 
 const AUTH_AUDIT_PATHS: Record<string, AuthAuditPath> = {
   "/two-factor/enable": { action: "account.enable_2fa", succeeded: wasAccepted },
   "/two-factor/disable": { action: "account.disable_2fa", succeeded: wasAccepted },
-  "/sign-in/email": { action: "account.sign_in", succeeded: wasAccepted, recordRefusal: true },
+  "/sign-in/email": { ...signIn, signInMethod: "password" },
+  "/two-factor/verify-totp": { ...twoFactorSignIn, signInMethod: "totp" },
+  "/two-factor/verify-backup-code": { ...twoFactorSignIn, signInMethod: "backup_code" },
+  "/passkey/verify-authentication": { ...signIn, findRefusedUser: findUserOfPasskey, signInMethod: "passkey" },
   "/sign-out": { action: "account.sign_out", succeeded: wasAccepted },
   "/sign-up/email": { action: "account.sign_up", succeeded: wasAccepted },
   "/request-password-reset": { action: "account.request_password_reset", succeeded: wasAccepted },
@@ -289,11 +319,9 @@ function matchAuditPath(path: string): AuthAuditPath | undefined {
 }
 
 function resolveAuthUser(ctx: {
-  request?: Request;
   context?: { session?: { user?: UserLike }; newSession?: { user?: UserLike } };
   body?: { email?: string };
-}): { actorId: string | null; actorLabel: string | null; resourceId: string | null } {
-  const refusedUser = ctx.request && refusedUserByRequest.get(ctx.request);
+}, refusedUser: UserLike | null): { actorId: string | null; actorLabel: string | null; resourceId: string | null } {
   const user = refusedUser ?? ctx.context?.newSession?.user ?? ctx.context?.session?.user;
   if (user?.id) {
     return { actorId: user.id, actorLabel: user.email ?? null, resourceId: user.id };
@@ -313,10 +341,11 @@ type AccountEvent = {
   actorLabel: string | null;
   resourceId: string | null;
   result: "success" | "failure";
+  signInMethod?: SignInMethod;
   error?: string | null;
 };
 
-function emitAccountEvent({ headers, request, params }: AuthRequest, { error, ...event }: AccountEvent): void {
+function emitAccountEvent({ headers, request, params }: AuthRequest, { signInMethod, error, ...event }: AccountEvent): void {
   const requestHeaders = headers ?? request?.headers;
   const isServerInitiated = !requestHeaders;
   if (isServerInitiated) {
@@ -325,6 +354,7 @@ function emitAccountEvent({ headers, request, params }: AuthRequest, { error, ..
   const ssoProviderId = params?.providerId;
   const context = {
     ...(ssoProviderId && { providerId: ssoProviderId }),
+    ...(signInMethod && { method: signInMethod }),
     ...(error && { error }),
   };
   emitAuthAuditEvent({
@@ -336,20 +366,31 @@ function emitAccountEvent({ headers, request, params }: AuthRequest, { error, ..
   });
 }
 
+async function resolveRefusedUser(ctx: GenericEndpointContext, { findRefusedUser }: AuthAuditPath): Promise<UserLike | null> {
+  const suspendedUser = ctx.request && suspendedUserByRequest.get(ctx.request);
+  return suspendedUser ?? await findRefusedUser?.(ctx) ?? null;
+}
+
 const recordAuthAudit = createAuthMiddleware(async (ctx) => {
   const auditPath = matchAuditPath(ctx.path);
   if (!auditPath) {
     return;
   }
-  const succeeded = auditPath.succeeded(ctx.context);
-  const refused = !succeeded && !wasAccepted(ctx.context);
-  if (!succeeded && !(refused && auditPath.recordRefusal)) {
+  const isSignedInAlready = !!ctx.context.session;
+  const isTwoFactorSetup = auditPath.sharedWithTwoFactorSetup && isSignedInAlready;
+  if (isTwoFactorSetup) {
     return;
   }
-  const { actorId, actorLabel, resourceId } = resolveAuthUser(ctx as any);
+  const succeeded = auditPath.succeeded(ctx.context);
+  const refused = !succeeded && !wasAccepted(ctx.context);
+  const isRecorded = succeeded || (refused && auditPath.recordRefusal);
+  if (!isRecorded) {
+    return;
+  }
+  const refusedUser = refused ? await resolveRefusedUser(ctx, auditPath) : null;
+  const { actorId, actorLabel, resourceId } = resolveAuthUser(ctx as any, refusedUser);
   const isUserKnown = !!actorId || !!actorLabel;
-  const isRefusedSsoSignIn = refused && auditPath === ssoSignIn;
-  if (!isUserKnown && !isRefusedSsoSignIn) {
+  if (succeeded && !isUserKnown) {
     return;
   }
   emitAccountEvent(ctx, {
@@ -358,9 +399,15 @@ const recordAuthAudit = createAuthMiddleware(async (ctx) => {
     actorLabel,
     resourceId,
     result: succeeded ? "success" : "failure",
+    signInMethod: auditPath.signInMethod,
     error: refusalReason(ctx.context),
   });
 });
+
+const authAuditPlugin = {
+  id: "auth-audit",
+  hooks: { after: [{ matcher: () => true, handler: recordAuthAudit }] },
+} satisfies BetterAuthPlugin;
 
 function recordSsoSignUp(user: { id: string; email: string }, ctx: AuthRequest & { path: string }): void {
   if (matchAuditPath(ctx.path) !== ssoSignIn) {
@@ -411,7 +458,7 @@ export const auth = betterAuth({
           const bannedUser = await findBannedUser(session.userId);
           if (bannedUser) {
             if (ctx?.request) {
-              refusedUserByRequest.set(ctx.request, bannedUser);
+              suspendedUserByRequest.set(ctx.request, bannedUser);
             }
             throw accountSuspendedError();
           }
@@ -587,7 +634,6 @@ export const auth = betterAuth({
       if (ctx.path === "/change-password" && changedUser && !(ctx.context.returned instanceof APIError)) {
         await clearTemporaryPassword(changedUser.id);
       }
-      await recordAuthAudit(ctx);
     }),
   },
   trustedOrigins: config.nodeEnv === "development" ? ["*"] : [
@@ -690,6 +736,8 @@ export const auth = betterAuth({
         }).catch(() => log.warn({ invitationId: data.invitation.id, email: data.email }, "Send invitation email failed"));
       },
     }),
+    // Must stay after twoFactor, which revokes the session a correct password opened until the code is entered.
+    authAuditPlugin,
     sveltekitCookies(getRequestEvent),
   ],
 });
