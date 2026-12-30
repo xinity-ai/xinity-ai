@@ -31,6 +31,7 @@ function makeHarness(
       return Promise.resolve(() => Promise.resolve());
     },
     log: {
+      trace: () => {},
       debug: () => {},
       info: () => {},
       warn: (obj) => warnings.push(obj),
