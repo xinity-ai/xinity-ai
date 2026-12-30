@@ -105,6 +105,7 @@ Who can sign in, and who is allowed to create an organization.
 | `INTERNAL_SIGNIN_ENABLED` | `true` | Allow sign-in with an account held by this instance (email and password, or passkey). When off, users sign in through SSO only. Can be set to `@dynamic` to take its value from the dashboard. |
 | `MULTI_TENANT_MODE` | `false` | Allow any authenticated user to create organizations. |
 | `INSTANCE_ADMIN_EMAILS` | (empty) | Emails of users who get instance-wide admin privileges (can manage all orgs). |
+| `SIGN_IN_RATE_LIMIT` | `3` | Sign-in requests one client address may make to the same endpoint within 10 seconds (password, two-factor code, passkey, SSO). |
 
 ### Outbound mail
 

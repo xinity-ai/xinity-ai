@@ -60,6 +60,7 @@ type Auth = {
   internalSigninEnabled: () => boolean;
   multiTenantMode: boolean;
   instanceAdmins: string[];
+  signInRateLimit: number;
 };
 
 const auth = defineGroup<Auth>({
@@ -89,6 +90,9 @@ const auth = defineGroup<Auth>({
       .describe("Allow any authenticated user to create organizations")),
     instanceAdmins: env("INSTANCE_ADMIN_EMAILS", configList(z.email().toLowerCase()).default([])
       .describe("Emails of users who get instance-wide admin privileges (can manage all orgs)")),
+    signInRateLimit: env("SIGN_IN_RATE_LIMIT", configInt(z.int().positive()).default(3)
+      .describe("Sign-in requests one client address may make to the same endpoint within 10 seconds (password, two-factor code, passkey, SSO)")
+      .meta(expert())),
   },
 });
 

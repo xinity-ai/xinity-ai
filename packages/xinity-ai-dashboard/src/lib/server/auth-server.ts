@@ -422,12 +422,21 @@ function recordSsoSignUp(user: { id: string; email: string }, ctx: AuthRequest &
   });
 }
 
+const signInRateLimit = { window: 10, max: config.auth.signInRateLimit };
+const signInRateLimitRules = {
+  "/sign-in/**": signInRateLimit,
+  "/two-factor/**": signInRateLimit,
+  "/passkey/verify-authentication": signInRateLimit,
+  "/sso/**": signInRateLimit,
+};
+
 export const auth = betterAuth({
   appName: config.appName,
   baseURL: config.origin,
   secret: config.auth.secret,
   rateLimit: {
     enabled: config.nodeEnv === "production",
+    customRules: signInRateLimitRules,
   },
   advanced: {
     // Session rows and rate-limit buckets read the address the adapter already
