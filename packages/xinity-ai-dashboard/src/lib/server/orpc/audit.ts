@@ -51,6 +51,7 @@ export function emitAuthAuditEvent(params: {
   userAgent: string | null;
   resourceId?: string | null;
   result?: "success" | "failure";
+  context?: Record<string, unknown> | null;
 }): void {
   void writeAuditEvent({
     organizationId: null,
@@ -63,7 +64,7 @@ export function emitAuthAuditEvent(params: {
     result: params.result ?? "success",
     ipAddress: params.ipAddress,
     userAgent: params.userAgent,
-    context: null,
+    context: params.context ?? null,
   }).catch((err) => log.warn({ err, action: params.action }, "Failed to emit auth audit event"));
 }
 
