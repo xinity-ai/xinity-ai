@@ -1,6 +1,7 @@
 import "zod/compile";
 
 import { redirect } from "@sveltejs/kit";
+import { ORPCError } from "@orpc/server";
 import { sequence, type Handle, type HandleServerError } from "@sveltejs/kit/hooks";
 import { rootLogger } from "$lib/server/logging";
 import { httpMetrics } from "$lib/server/metrics";
@@ -132,6 +133,10 @@ export const handleError: HandleServerError = ({ kind, error, event }) => {
     return;
   }
   const traceId = event.locals.traceId;
+  const isPermissionDenied = error instanceof ORPCError && error.code === "FORBIDDEN";
+  if (isPermissionDenied) {
+    return { status: 403, message: error.message, traceId };
+  }
   const status = kind === "framework" ? error.status : 500;
   log.error({ err: error, path: event?.url?.pathname, status, traceId }, "Unhandled server error");
   return { message: kind === "framework" ? error.message : "Internal error", traceId };

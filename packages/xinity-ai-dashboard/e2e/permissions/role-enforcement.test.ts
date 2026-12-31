@@ -16,15 +16,12 @@ describe("Permission enforcement", () => {
     }
   });
 
-  test("viewer cannot see API key create/delete controls", async () => {
+  test("viewer is refused the API key page", async () => {
     const { page, context } = await viewerPage();
     try {
-      await page.goto("/ai-api-keys/");
-      await page.waitForLoadState("networkidle");
-
-      expect(
-        await page.getByRole("button", { name: /Generate New Key/ }).isVisible(),
-      ).toBe(false);
+      const response = await page.goto("/ai-api-keys/");
+      expect(response?.status()).toBe(403);
+      await expectVisible(page.getByText("You do not have permission to perform this action"));
     } finally {
       await context.close();
     }
