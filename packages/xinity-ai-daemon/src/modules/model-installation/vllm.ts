@@ -1,7 +1,9 @@
 import {
   catchError,
   defer,
+  EMPTY,
   endWith,
+  exhaustMap,
   filter,
   from,
   finalize,
@@ -11,6 +13,7 @@ import {
   type Subscription,
   switchMap,
   take,
+  takeWhile,
   tap,
   timer,
 } from "rxjs";
@@ -142,7 +145,18 @@ const VLLM_TYPE_LAUNCH: Record<ModelType, { args: string[]; chatWarmup: boolean 
 // The catalog defaults an absent type to chat.
 const typeLaunch = (modelType: string | undefined) => VLLM_TYPE_LAUNCH[isKnownModelType(modelType) ? modelType : "chat"];
 
-async function markInstallationReady(installation: SyncInstallation, providerModel: string, modelType?: string): Promise<void> {
+const lifetimeRestartsWhenLastHealthy = new Map<string, number>();
+
+async function rememberHealthy(installationId: string, ops: VllmOps): Promise<void> {
+  lifetimeRestartsWhenLastHealthy.set(installationId, await ops.getRestartCount(installationId));
+}
+
+async function restartsSinceHealthy(installationId: string, ops: VllmOps): Promise<number> {
+  return await ops.getRestartCount(installationId) - (lifetimeRestartsWhenLastHealthy.get(installationId) ?? 0);
+}
+
+async function markInstallationReady(installation: SyncInstallation, ops: VllmOps, providerModel: string, modelType?: string): Promise<void> {
+  await rememberHealthy(installation.id, ops);
   if (servesHttp(installation) && typeLaunch(modelType).chatWarmup) {
     await warmupChatModel(installation.port, providerModel);
   }
@@ -207,7 +221,7 @@ function pollUntilHealthy$(
     }),
     filter((healthy): healthy is true => healthy),
     take(1),
-    switchMap(() => from(markInstallationReady(installation, providerModel, modelType))),
+    switchMap(() => from(markInstallationReady(installation, ops, providerModel, modelType))),
     ignoreElements(),
     endWith(void 0 as void),
   );
@@ -218,16 +232,33 @@ function pollUntilHealthy$(
 const healthWatches = new Map<string, Subscription>();
 
 function watchUntilHealthy(installation: SyncInstallation, ops: VllmOps, providerModel: string, modelType?: string): void {
-  stopWatching(installation.id);
-  const watch: Subscription = pollUntilHealthy$(installation, ops, providerModel, modelType).pipe(
+  startWatching(installation.id, pollUntilHealthy$(installation, ops, providerModel, modelType).pipe(
     catchError((err) => failInstallation(err, installation, ops, true)),
+  ));
+}
+
+function watchUntilRecovered(installation: SyncInstallation, ops: VllmOps): void {
+  const isRecovering = () => getLocalInstallationState(installation.id)?.lifecycleState === "installing";
+  startWatching(installation.id, timer(config.vllm.healthPollIntervalMs(), config.vllm.healthPollIntervalMs()).pipe(
+    exhaustMap(() => reconcileOne(installation, getLocalInstallationState(installation.id), ops)),
+    takeWhile(isRecovering),
+    catchError((err) => {
+      log.warn({ err, model: installation.specifier, installationId: installation.id }, "Could not follow a restarting vLLM instance, the next sync checks it again");
+      return EMPTY;
+    }),
+  ));
+}
+
+function startWatching(installationId: string, progress$: Observable<void>): void {
+  stopWatching(installationId);
+  const watch: Subscription = progress$.pipe(
     finalize(() => {
-      if (healthWatches.get(installation.id) === watch) {
-        healthWatches.delete(installation.id);
+      if (healthWatches.get(installationId) === watch) {
+        healthWatches.delete(installationId);
       }
     }),
   ).subscribe();
-  healthWatches.set(installation.id, watch);
+  healthWatches.set(installationId, watch);
 }
 
 function stopWatching(installationId: string): void {
@@ -329,6 +360,7 @@ async function downloadAndStart(installation: SyncInstallation, running: SyncIns
     return { started: false, waiting: WAITS_FOR_GROUP, ...groupReport(installation, "admitted") };
   }
   downloaded.delete(installation.id);
+  lifetimeRestartsWhenLastHealthy.delete(installation.id);
 
   await updateInstallationState(installation.id, "installing", { statusMessage: "Starting vLLM service" });
   await ops.start(installation.id, launchConfig({
@@ -437,10 +469,11 @@ function abandonStart(installationId: string): void {
 }
 
 function forgetUndesired(desiredIds: ReadonlySet<string>): void {
-  for (const id of new Set([...healthWatches.keys(), ...admittedGb.keys(), ...downloaded.keys()])) {
+  for (const id of new Set([...healthWatches.keys(), ...admittedGb.keys(), ...downloaded.keys(), ...lifetimeRestartsWhenLastHealthy.keys()])) {
     if (!desiredIds.has(id)) {
       stopWatching(id);
       abandonStart(id);
+      lifetimeRestartsWhenLastHealthy.delete(id);
     }
   }
 }
@@ -589,11 +622,28 @@ async function reportHostUse(installation: SyncInstallation, statusMessage: stri
   }
 }
 
+const readyAmong = (installations: SyncInstallation[], activeSet: Set<string>) =>
+  installations.filter(({ id }) => activeSet.has(id) && getLocalInstallationState(id)?.lifecycleState === "ready");
+
 async function reportHostUses(installations: SyncInstallation[], activeSet: Set<string>, ops: VllmOps): Promise<void> {
-  const running = installations.filter((installation) => activeSet.has(installation.id));
-  const states = getLocalInstallationStates(running.map((installation) => installation.id));
-  const ready = running.filter((installation) => states.get(installation.id)?.lifecycleState === "ready");
-  await eachAtMost(ready, 4, (installation) => reportHostUse(installation, states.get(installation.id)?.statusMessage ?? null, ops));
+  await eachAtMost(readyAmong(installations, activeSet), 4, (installation) =>
+    reportHostUse(installation, getLocalInstallationState(installation.id)?.statusMessage ?? null, ops));
+}
+
+async function withdrawCrashedInstallations(installations: SyncInstallation[], activeSet: Set<string>, ops: VllmOps): Promise<void> {
+  await eachAtMost(readyAmong(installations, activeSet), 4, async (installation) => {
+    const hasCrashed = await restartsSinceHealthy(installation.id, ops) > 0;
+    if (!hasCrashed) {
+      return;
+    }
+    if (await isUp(installation, ops)) {
+      await rememberHealthy(installation.id, ops);
+      return;
+    }
+    await updateInstallationState(installation.id, "installing", { statusMessage: "Restarting after a crash" });
+    log.warn({ model: installation.specifier, installationId: installation.id }, "vLLM crashed while ready, withdrawn until it is healthy again");
+    watchUntilRecovered(installation, ops);
+  });
 }
 
 async function reconcileOne(
@@ -603,6 +653,7 @@ async function reconcileOne(
 ): Promise<void> {
   const healthy = await isUp(installation, ops);
   if (healthy) {
+    await rememberHealthy(installation.id, ops);
     await updateInstallationState(installation.id, "ready", { statusMessage: "vLLM server healthy (reconciled)", ...groupReport(installation, "running") });
     log.info({ model: installation.specifier, installationId: installation.id }, "vLLM reconciled to ready");
     return;
@@ -611,7 +662,7 @@ async function reconcileOne(
   const alive = await ops.isAlive(installation.id);
 
   if (alive) {
-    const restartCount = await ops.getRestartCount(installation.id);
+    const restartCount = await restartsSinceHealthy(installation.id, ops);
     if (restartCount >= config.vllm.maxRestartCount()) {
       const { logs, fatalMatch } = await captureLogsAndMatch(installation.id, ops);
       const cause = await ops.wasOomKilled(installation.id) ? OVER_HOST_BUDGET : fatalMatch;
@@ -706,6 +757,7 @@ async function syncVllmInstallations(installations: SyncInstallation[], ops: Vll
     log.info({ instances: candidates.map((i) => `${i.specifier} (${i.id})`) }, "vLLM adding instances");
   }
 
+  await withdrawCrashedInstallations(installations, activeSet, ops);
   await reconcileStaleStates(installations, activeSet, ops);
   await reportHostUses(installations, activeSet, ops);
   for (const id of [...stale, ...leaving]) {

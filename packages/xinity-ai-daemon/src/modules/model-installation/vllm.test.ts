@@ -30,6 +30,7 @@ const mockLocalStates = new Map<string, { lifecycleState: string; statusMessage?
 
 const mockUpdateState = mock((id: string, state: string, opts?: Record<string, unknown>) => {
   stateWrites.push([id, state, opts]);
+  mockLocalStates.set(id, { ...mockLocalStates.get(id), ...opts, lifecycleState: state });
   return Promise.resolve();
 });
 
@@ -639,6 +640,53 @@ describe("syncVllmInstallations$", () => {
     expect((failedWrite![2]?.errorMessage as string)).toContain("crash-looping");
     expect(failedWrite![2]?.failureLogs).toBe(sampleLogs);
     expect(ops.stop).toHaveBeenCalled();
+  });
+
+  describe("an installation that crashes after it was ready", () => {
+    const readyInstallation = async (restartCount: number) => {
+      const inst = makeInstallation("crashes-later");
+      const health = { up: true, restartCount };
+      const ops = createMockOps({
+        checkHealth: mock(() => Promise.resolve(health.up)),
+        getRestartCount: mock(() => Promise.resolve(health.restartCount)),
+        listRunning: mock(() => Promise.resolve([inst.id])),
+      });
+      mockLocalStates.set(inst.id, { lifecycleState: "installing" });
+      await syncSettled([inst], ops);
+      stateWrites.length = 0;
+      return { inst, health, ops };
+    };
+    const statesWritten = () => stateWrites.map(([, state]) => state);
+
+    test("takes no requests until it is healthy again, and is not failed for restarts before it was last healthy", async () => {
+      const { inst, health, ops } = await readyInstallation(7);
+      Object.assign(health, { up: false, restartCount: 8 });
+      await syncSettled([inst], ops);
+      await Bun.sleep(150);
+      expect(statesWritten()).toEqual(["installing"]);
+
+      health.up = true;
+      await Bun.sleep(150);
+      expect(statesWritten()).toEqual(["installing", "ready"]);
+      expect(ops.stop).not.toHaveBeenCalled();
+    });
+
+    test("fails once it keeps crashing", async () => {
+      const { inst, health, ops } = await readyInstallation(7);
+      Object.assign(health, { up: false, restartCount: 8 });
+      await syncSettled([inst], ops);
+      health.restartCount = 10;
+      await Bun.sleep(150);
+      expect(statesWritten()).toEqual(["installing", "failed"]);
+      expect(ops.stop).toHaveBeenCalledWith(inst.id);
+    });
+
+    test("stays ready when it is only too busy to answer a health check", async () => {
+      const { inst, health, ops } = await readyInstallation(7);
+      health.up = false;
+      await syncSettled([inst], ops);
+      expect(statesWritten()).toEqual([]);
+    });
   });
 
   test("sizes weights, cache and overhead in GiB against the card", async () => {
