@@ -49,7 +49,7 @@ async function rollupUsageEvents(db: DB, orgId: string) {
       ("date", "organization_id", "application_id", "api_key_id", "model", "model_type",
        "total_calls", "logged_calls", "input_tokens", "output_tokens", "total_duration")
     SELECT
-      DATE("created_at"), "organization_id", COALESCE("application_id", ${NIL_APP_UUID}::uuid), "api_key_id", "model", MAX("model_type"),
+      DATE("created_at"), "organization_id", COALESCE("application_id", ${NIL_APP_UUID}::uuid), COALESCE("api_key_id", ${NIL_APP_UUID}::uuid), "model", MAX("model_type"),
       COUNT(*) FILTER (WHERE "success")::int,
       COUNT(*) FILTER (WHERE "success" AND "logged")::int,
       COALESCE(SUM("input_tokens"), 0),
