@@ -59,7 +59,7 @@ bun run src/scripts/run-model.ts --model <specifier> --plan    # dry run
 bun run src/scripts/run-model.ts --model <specifier> --stop
 ```
 
-Key flags: `--models <file>`, `--image <ref>` (Docker), `--vllm-path <path>`, `--port <n>` (default: 8000), `--kv-cache <gb>`, `--force` (bypass compatibility gate), `--json`.
+Key flags: `--models <file>`, `--image <ref>` (Docker), `--vllm-path <path>`, `--port <n>` (default: 8000), `--gpus <i,j,...>` (cards to run on, several split the model across them), `--kv-cache <gb>`, `--force` (bypass compatibility gate), `--json`.
 
 ## Node Preparation
 

@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
 import { z } from "zod";
-import { chargedAgainstCards, freeMemberAddress, maxNumSeqs, quoteShellArgv, sharesHostMemory } from "common-env";
+import { chargedAgainstCards, freeMemberAddress, gpuId, maxNumSeqs, quoteShellArgv, sharesHostMemory } from "common-env";
 import {
   ModelFileSchema,
   estimateThroughput,
@@ -26,7 +26,7 @@ import {
   type VllmDriverState,
 } from "./lib/vllm-run";
 import type { NodeGroup, VllmInstanceConfig } from "../modules/model-installation/vllm-ops";
-import type { HardwareProfile } from "../modules/hardware-detect";
+import type { DetectedGpu, HardwareProfile } from "../modules/hardware-detect";
 import type { CardShare, NodeCharge } from "../modules/model-installation/vllm";
 
 const DEFAULT_PORT = 8000;
@@ -68,6 +68,8 @@ const HELP = [
   "  --port <n>          Serve port (default 8000).",
   "  --kv-cache <gb>     KV-cache GB; raises the model's minimum if larger.",
   "  --gpu-util <f>      Override the computed --gpu-memory-utilization (0..1).",
+  "  --gpus <i,j,...>    Cards to run on, by nvidia-smi index. Several split the model across them",
+  "                      (default: one card, picked by the engine).",
   "  --cache-dir <path>  HF cache directory (default: $VLLM_HF_CACHE_DIR).",
   "  --hf-token <tok>    HuggingFace token for gated/private models (default: $VLLM_HF_TOKEN).",
   "  --id <id>           Instance id for container name / pidfile (default `dev`).",
@@ -93,6 +95,7 @@ const { values } = parseArgs({
     port: { type: "string" },
     "kv-cache": { type: "string" },
     "gpu-util": { type: "string" },
+    gpus: { type: "string" },
     "cache-dir": { type: "string" },
     "hf-token": { type: "string" },
     id: { type: "string" },
@@ -134,6 +137,11 @@ if (gpuUtilOverride !== undefined && (!(gpuUtilOverride > 0) || gpuUtilOverride 
   die(`--gpu-util must be in (0, 1], got "${values["gpu-util"]}"`);
 }
 
+const cardIndices = values.gpus?.split(",").map((index) => index.trim()) ?? [];
+if (cardIndices.some((index) => !/^\d+$/.test(index)) || new Set(cardIndices).size !== cardIndices.length) {
+  die(`--gpus must be distinct card indices separated by commas, got "${values.gpus}"`);
+}
+
 const nodeCount = values.nnodes ? Number(values.nnodes) : 1;
 if (!Number.isInteger(nodeCount) || nodeCount < 1) {
   die(`--nnodes must be a positive integer, got "${values.nnodes}"`);
@@ -166,9 +174,9 @@ if (values["hf-token"]) process.env.VLLM_HF_TOKEN = values["hf-token"];
 const [
   { buildDockerRunArgs, buildSystemdServeArgv, couplingNetworkCreateArgs, ensureCouplingNetworks, ensureVllmNetwork, groupTensorParallelSize, pathCidr, SINGLE_NODE, VLLM_NETWORK },
   { launchConfig, loadingAllowanceGb, perCardSizing },
-  { detectHardwareProfile },
+  { buildHardwareProfile, detectHardwareProfile },
   { detectVllmFeatures },
-  { readHostDevices, unpinnedDevicesFor },
+  { devicesFor, readHostDevices },
   { addressInUse, coupledPaths },
 ] = await Promise.all([
   import("../modules/model-installation/vllm-ops"),
@@ -209,6 +217,16 @@ async function detectVllmVersion(deviceArgs: string[]): Promise<string | undefin
   } catch {
     return undefined;
   }
+}
+
+function selectedCards(gpus: DetectedGpu[]): DetectedGpu[] {
+  return cardIndices.map((index) => {
+    const card = gpus.find((gpu) => gpu.index === Number(index));
+    if (!card) {
+      die(`no GPU with index ${index} on this machine; found: ${gpus.map((gpu) => gpu.index).join(", ") || "none"}`);
+    }
+    return card;
+  });
 }
 
 function memberAddress(subnet: string, rank: number): string {
@@ -503,8 +521,10 @@ async function main(): Promise<void> {
     return;
   }
 
-  const profile = await detectHardwareProfile();
-  const devices = unpinnedDevicesFor(profile.gpus, await readHostDevices());
+  const node = await detectHardwareProfile();
+  const cards = selectedCards(node.gpus);
+  const profile = cards.length > 0 ? buildHardwareProfile(cards, node.systemRamMb) : node;
+  const devices = devicesFor(cards, node.gpus, await readHostDevices());
   const source: "docker" | "binary" = backend === "docker" ? "docker" : "binary";
   const [version, features] = await Promise.all([
     detectVllmVersion(devices.dockerArgs),
@@ -534,6 +554,7 @@ async function main(): Promise<void> {
     devices,
     group,
     gpuMemoryUtilization: gpuUtilOverride,
+    gpuIds: cards.map(gpuId).filter((id) => id !== undefined),
   });
   // Every node in a group downloads the whole model but only holds its own cards' share of it.
   const gpuOnThisNode = (charge?.gpuGbPerCard ?? share.weightGb + share.kvCacheGb) * devices.tensorParallelSize;
