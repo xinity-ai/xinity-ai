@@ -6,6 +6,7 @@ import { z } from "zod";
 import { maxNumSeqs, quoteShellArgv } from "common-env";
 import { ModelFileSchema } from "common-env/model-catalog";
 import { chargeOnNode, resolveVllmModel, RunModelError, type ResolvedVllmModel } from "./lib/vllm-run";
+import { repositoriesOf } from "../modules/model-installation/model-repositories";
 import type { VllmInstanceConfig } from "../modules/model-installation/vllm-ops";
 import type { DetectedGpu } from "../modules/hardware-detect";
 
@@ -133,7 +134,7 @@ try {
   if (err instanceof RunModelError) die(err.message);
   throw err;
 }
-const config = buildVllmInstanceConfig(resolved, state, await loadingAllowanceGb(resolved.vllmProviderName, undefined, resolved.revision));
+const config = buildVllmInstanceConfig(resolved, state, await loadingAllowanceGb(repositoriesOf(resolved.model)));
 
 if (state.backend === "docker") {
   const argv = buildDockerRunArgs(state.id, config, "preview");

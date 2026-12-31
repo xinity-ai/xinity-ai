@@ -1,4 +1,4 @@
-import { createCatalogClient, createInfoserverClient, resolveArgsForDriver, resolveTagsForDriver, type ModelSizingFields } from "common-env/model-catalog";
+import { createCatalogClient, createInfoserverClient, resolveArgsForDriver, resolveTagsForDriver, type ExtraRepositoryFields, type ModelSizingFields } from "common-env/model-catalog";
 import { config } from "../../config";
 import { rootLogger } from "../../logger";
 
@@ -34,6 +34,7 @@ export type InstallationEntry = {
   tags: string[];
   args: string[];
   downloadFilter: string[];
+  extraRepositories: ExtraRepositoryFields[];
   /** Absent for installations resolved through the legacy format, which states no sizing. */
   sizing?: ModelSizingFields;
 };
@@ -66,6 +67,7 @@ export async function resolveInstallationEntry(
       args: model.engineArgs ?? [],
       sizing: model.sizing,
       downloadFilter: model.downloadFilter ?? [],
+      extraRepositories: model.extraRepositories,
     };
   }
 
@@ -88,5 +90,6 @@ async function legacyEntry(specifier: string, engine: "vllm" | "ollama"): Promis
     tags: resolveTagsForDriver(model, engine),
     args: resolveArgsForDriver(model, engine),
     downloadFilter: model.downloadFilter ?? [],
+    extraRepositories: [],
   };
 }

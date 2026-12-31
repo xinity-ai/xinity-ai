@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { config } from "../../config";
 import { rootLogger } from "../../logger";
 import { resolveInstallationEntry } from "./catalog";
+import { repositoriesOf } from "./model-repositories";
 
 const log = rootLogger.child({ name: "cache-eviction" });
 
@@ -108,7 +109,7 @@ export function planEviction(input: {
   entries: readonly CacheEntry[];
   installations: readonly InstallationCacheRecord[];
   requiredBytes: number;
-  reservedModel: string;
+  reservedModels: readonly string[];
   freeBytes: number;
   safetyMarginBytes?: number;
 }): EvictionPlan {
@@ -125,7 +126,7 @@ export function planEviction(input: {
   const candidates: Candidate[] = [];
 
   for (const entry of input.entries) {
-    if (entry.model === input.reservedModel) {
+    if (input.reservedModels.includes(entry.model)) {
       continue;
     }
 
@@ -156,7 +157,7 @@ export function planEviction(input: {
 /**
  * The margin keeps a download from filling the disk as it writes. A model already in the
  * cache writes nothing, so demanding headroom for it refuses a start that would have
- * touched no bytes, and eviction cannot help: the reserved model is what fills the disk.
+ * touched no bytes, and eviction cannot help: the reserved models are what fills the disk.
  */
 export function needsCacheSpace(
   requiredBytes: number,
@@ -168,7 +169,7 @@ export function needsCacheSpace(
 
 export async function ensureCacheSpace(input: {
   requiredBytes: number;
-  reservedModel: string;
+  reservedModels: readonly string[];
 }): Promise<{ evicted: { model: string; sizeBytes: number }[]; freeBefore: number; freeAfter: number }> {
   const cacheDir = config.vllm.hfCacheDir;
   const hubDir = path.join(cacheDir, "hub");
@@ -188,20 +189,20 @@ export async function ensureCacheSpace(input: {
     if (!entry) {
       continue;
     }
-    cacheRecords.push({ providerModel: entry.engineSpecifier, deletedAt: null });
+    cacheRecords.push(...repositoriesOf(entry).map(({ repository }) => ({ providerModel: repository, deletedAt: null })));
   }
 
   const plan = planEviction({
     entries,
     installations: cacheRecords,
     requiredBytes: input.requiredBytes,
-    reservedModel: input.reservedModel,
+    reservedModels: input.reservedModels,
     freeBytes: freeBefore,
   });
 
   if (!plan.sufficient) {
     throw new Error(
-      `Cannot free enough cache space for ${input.reservedModel}: ` +
+      `Cannot free enough cache space for ${input.reservedModels.join(", ")}: ` +
       `need ${input.requiredBytes} bytes, ${freeBefore} free, ` +
       `only ${plan.freedBytes} additional bytes evictable across ${plan.evict.length} stale model(s)`,
     );

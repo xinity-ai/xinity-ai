@@ -63,7 +63,7 @@ mock.module("../../logger", () => ({
 type MockEntry = InstallationEntry;
 
 function catalogEntry(engineSpecifier: string, overrides: Partial<MockEntry> = {}): MockEntry {
-  return { engineSpecifier, type: "chat", tags: [], args: [], downloadFilter: [], ...overrides };
+  return { engineSpecifier, type: "chat", tags: [], args: [], downloadFilter: [], extraRepositories: [], ...overrides };
 }
 
 const mockResolveEntry = mock<(specifier: string, engine: string) => Promise<MockEntry | undefined>>(
@@ -97,6 +97,7 @@ mock.module("../statekeeper", () => ({
 
 const vllmDownload = await import("./vllm-download");
 const downloadModelSpy = spyOn(vllmDownload, "downloadModel").mockResolvedValue(undefined);
+const downloadSizeSpy = spyOn(vllmDownload, "downloadSizeBytes").mockResolvedValue(1);
 const largestWeightFileSpy = spyOn(vllmDownload, "largestWeightFileBytes").mockResolvedValue(0);
 
 mock.module("./page-cache", () => ({
@@ -125,6 +126,7 @@ async function syncSettled(installations: Parameters<typeof syncVllmInstallation
 }
 afterAll(() => {
   downloadModelSpy.mockRestore();
+  downloadSizeSpy.mockRestore();
   largestWeightFileSpy.mockRestore();
 });
 
@@ -1085,6 +1087,31 @@ describe("enforcing the charge", () => {
     expect(downloadModelSpy.mock.calls.map(call => call[3]?.revision)).toEqual(["a".repeat(40), revision]);
     expect(largestWeightFileSpy).toHaveBeenCalledWith(installation.specifier, revision);
     expect(startConfig(ops).revision).toBe(revision);
+  });
+
+  test("downloads the extra repositories after the model with one progress figure, and again when only their pin changes", async () => {
+    const draft = (revision: string) => ({ repository: "org/draft", revision, downloadFilter: ["*.txt"] });
+    const pinned = (revision: string, largestFileGb: number) => (specifier: string) =>
+      Promise.resolve(catalogEntry(specifier, { sizing: { ...sizing, largestFileGb }, extraRepositories: [draft(revision)] }));
+    mockResolveEntry.mockImplementation(pinned("b".repeat(40), 0));
+    mockResolveEntry.mockImplementationOnce(pinned("a".repeat(40), 1000));
+    downloadSizeSpy.mockImplementation((model) => Promise.resolve(model === "org/draft" ? 1 : 3));
+    downloadModelSpy.mockClear();
+    downloadModelSpy.mockImplementation(async (_model, onProgress) => onProgress(1));
+    stateWrites.length = 0;
+    const installation = { ...makeInstallation("org/model"), hostCapacity: 2 };
+    await syncSettled([installation], starting());
+    await syncSettled([installation], starting());
+    expect(downloadModelSpy.mock.calls.map(([model, , filter, options]) => [model, filter, options?.revision, options?.keep])).toEqual([
+      ["org/model", [], undefined, ["org/model", "org/draft"]],
+      ["org/draft", ["*.txt"], "a".repeat(40), ["org/model", "org/draft"]],
+      ["org/model", [], undefined, ["org/model", "org/draft"]],
+      ["org/draft", ["*.txt"], "b".repeat(40), ["org/model", "org/draft"]],
+    ]);
+    // The throttle lets only the first figure of each sync through: the model's 3 of 4 bytes.
+    expect(stateWrites.flatMap(([, , update]) => (update?.progress ? [update.progress] : []))).toEqual([0.75, 0.75]);
+    downloadSizeSpy.mockResolvedValue(1);
+    downloadModelSpy.mockResolvedValue(undefined);
   });
 
   test("fails a start that cannot fit next to the installations already running on the node", async () => {

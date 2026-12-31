@@ -27,6 +27,7 @@ import {
 } from "./lib/vllm-run";
 import type { NodeGroup, VllmInstanceConfig } from "../modules/model-installation/vllm-ops";
 import type { DetectedGpu, HardwareProfile } from "../modules/hardware-detect";
+import { repositoriesOf } from "../modules/model-installation/model-repositories";
 import type { CardShare, NodeCharge } from "../modules/model-installation/vllm";
 
 const DEFAULT_PORT = 8000;
@@ -174,7 +175,7 @@ if (values["hf-token"]) process.env.VLLM_HF_TOKEN = values["hf-token"];
 
 const [
   { buildDockerRunArgs, buildSystemdServeArgv, couplingNetworkCreateArgs, ensureCouplingNetworks, ensureVllmNetwork, groupTensorParallelSize, pathCidr, SINGLE_NODE, VLLM_NETWORK },
-  { launchConfig, loadingAllowanceGb, perCardSizing },
+  { launchConfig, downloadRepositories, loadingAllowanceGb, perCardSizing },
   { buildHardwareProfile, detectHardwareProfile },
   { detectVllmFeatures },
   { devicesFor, readHostDevices },
@@ -277,15 +278,14 @@ const stopCommand = `docker stop vllm-${id} && docker rm vllm-${id}`;
 const pidFile = join(tmpdir(), `xinity-run-model-${id}.pid`);
 
 async function ensureDownloaded(resolved: ResolvedVllmModel): Promise<void> {
-  const { downloadModel } = await import("../modules/model-installation/vllm-download");
   let lastPct = -1;
-  await downloadModel(resolved.vllmProviderName, async (progress) => {
+  await downloadRepositories(repositoriesOf(resolved.model), async (progress) => {
     const pct = Math.floor(progress * 100);
     if (pct !== lastPct) {
       lastPct = pct;
       process.stderr.write(`\rDownloading ${resolved.vllmProviderName}: ${pct}%   `);
     }
-  }, resolved.model.downloadFilter ?? [], { revision: resolved.revision });
+  });
   process.stderr.write("\n");
   emit({ ok: true, event: "downloaded", model: resolved.vllmProviderName });
 }
@@ -467,7 +467,7 @@ function printPlan(resolved: ResolvedVllmModel, profile: HardwareProfile, driver
           }
         : null,
       gate: { ok: reason === null, reason: reason ?? null, message: reason ? describeIncompatibility(reason, resolved, profile, driver) : null },
-      download: { filters: resolved.model.downloadFilter ?? [] },
+      download: { filters: resolved.model.downloadFilter ?? [], extraRepositories: resolved.model.extraRepositories },
       network: backend === "docker" ? { name: VLLM_NETWORK } : undefined,
       port,
       startCommand: serveArgv(config),
@@ -492,7 +492,9 @@ function printPlan(resolved: ResolvedVllmModel, profile: HardwareProfile, driver
   console.log(`Gate:     ${reason ? `FAIL - ${describeIncompatibility(reason, resolved, profile, driver)}` : "ok"}`);
   console.log();
   console.log(`# Download (run: --download)`);
-  console.log(`#   files filtered by: ${resolved.model.downloadFilter?.length ? resolved.model.downloadFilter.join(" ") : "(daemon defaults only)"}`);
+  for (const { repository, revision, downloadFilter } of repositoriesOf(resolved.model)) {
+    console.log(`#   ${repository}@${revision ?? "main"}, files filtered by: ${downloadFilter.length ? downloadFilter.join(" ") : "(daemon defaults only)"}`);
+  }
   console.log();
   console.log(`# Start command`);
   if (backend === "docker") {
@@ -543,7 +545,7 @@ async function main(): Promise<void> {
     groupTensorParallelSize({ devices, group }),
   );
   const charge = chargeOnNode(resolved, profile.gpus, { cardsPerNode: devices.tensorParallelSize, nodes: nodeCount, node: nodeRank }, driver.version);
-  const loadingGb = await loadingAllowanceGb(resolved.vllmProviderName, driver.version, resolved.revision);
+  const loadingGb = await loadingAllowanceGb(repositoriesOf(resolved.model), driver.version);
   const config = launchConfig({
     model: resolved,
     port,

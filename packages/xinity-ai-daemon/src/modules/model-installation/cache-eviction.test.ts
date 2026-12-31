@@ -1,13 +1,23 @@
 import { describe, test, expect, mock } from "bun:test";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { mockDaemonConfig } from "../../mock-config";
 import type { CacheEntry, InstallationCacheRecord } from "./cache-eviction";
 
-mock.module("../../config", () => ({ config: mockDaemonConfig({ VLLM_HF_CACHE_DIR: "/tmp/test", INFOSERVER_URL: "http://localhost:8090", INFOSERVER_CACHE_TTL_MS: "0" }) }));
+const testCacheDir = join(tmpdir(), `cache-eviction-test-${Date.now()}`);
+
+mock.module("../../config", () => ({ config: mockDaemonConfig({ VLLM_HF_CACHE_DIR: testCacheDir, INFOSERVER_URL: "http://localhost:8090", INFOSERVER_CACHE_TTL_MS: "0" }) }));
 mock.module("../../logger", () => ({
   rootLogger: { child: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }) },
 }));
 
-const { planEviction, needsCacheSpace, slugForModel, modelForSlug } = await import("./cache-eviction");
+mock.module("./catalog", () => ({
+  resolveInstallationEntry: () => Promise.resolve({ engineSpecifier: "org/model", extraRepositories: [{ repository: "org/draft", revision: "a".repeat(40), downloadFilter: [] }] }),
+}));
+mock.module("../db-sync", () => ({ getDesiredInstallations: () => [{ specifier: "model" }] }));
+
+const { ensureCacheSpace, planEviction, needsCacheSpace, slugForModel, modelForSlug } = await import("./cache-eviction");
 
 const GB = 1024 ** 3;
 
@@ -41,7 +51,7 @@ describe("planEviction - no-op cases", () => {
       entries: [entry("foo/bar", 50)],
       installations: [],
       requiredBytes: 10 * GB,
-      reservedModel: "new/model",
+      reservedModels: ["new/model"],
       freeBytes: 100 * GB,
       safetyMarginBytes: GB,
     });
@@ -58,7 +68,7 @@ describe("planEviction - active installations are protected", () => {
       entries,
       installations,
       requiredBytes: 50 * GB,
-      reservedModel: "new/model",
+      reservedModels: ["new/model"],
       freeBytes: 5 * GB,
     });
     expect(plan.evict.map((e) => e.model)).toEqual(["orphan/model"]);
@@ -66,7 +76,7 @@ describe("planEviction - active installations are protected", () => {
   });
 });
 
-describe("planEviction - reservedModel is skipped", () => {
+describe("planEviction - reservedModels are skipped", () => {
   test("never evicts the cache dir of the model we're about to download", () => {
     const entries = [entry("being/downloaded", 50)];
     const installations = [inst("being/downloaded", { deletedAt: new Date(2020, 0) })];
@@ -74,11 +84,26 @@ describe("planEviction - reservedModel is skipped", () => {
       entries,
       installations,
       requiredBytes: 30 * GB,
-      reservedModel: "being/downloaded",
+      reservedModels: ["being/downloaded"],
       freeBytes: 1 * GB,
     });
     expect(plan.evict).toEqual([]);
     expect(plan.sufficient).toBe(false);
+  });
+});
+
+describe("ensureCacheSpace", () => {
+  test("keeps the extra repositories of a desired installation", async () => {
+    for (const model of ["org/model", "org/draft", "org/stale"]) {
+      const blobs = join(testCacheDir, "hub", slugForModel(model), "blobs");
+      mkdirSync(blobs, { recursive: true });
+      writeFileSync(join(blobs, "weights"), "x".repeat(8192));
+    }
+    try {
+      await expect(ensureCacheSpace({ requiredBytes: Number.MAX_SAFE_INTEGER, reservedModels: ["org/new"] })).rejects.toThrow("across 1 stale model(s)");
+    } finally {
+      rmSync(testCacheDir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -98,7 +123,7 @@ describe("planEviction - ordering", () => {
       entries,
       installations,
       requiredBytes: 35 * GB,
-      reservedModel: "new/model",
+      reservedModels: ["new/model"],
       freeBytes: 0,
       safetyMarginBytes: 0,
     });
@@ -114,7 +139,7 @@ describe("planEviction - ordering", () => {
       entries,
       installations: [],
       requiredBytes: 15 * GB,
-      reservedModel: "new/model",
+      reservedModels: ["new/model"],
       freeBytes: 0,
       safetyMarginBytes: 0,
     });
@@ -131,7 +156,7 @@ describe("planEviction - ordering", () => {
       entries: [entry("baz/qux", 20, new Date(2025, 0)), ...entries],
       installations,
       requiredBytes: 15 * GB,
-      reservedModel: "new/model",
+      reservedModels: ["new/model"],
       freeBytes: 0,
       safetyMarginBytes: 0,
     });
@@ -155,7 +180,7 @@ describe("planEviction - stop conditions", () => {
       entries,
       installations,
       requiredBytes: 60 * GB,
-      reservedModel: "new/model",
+      reservedModels: ["new/model"],
       freeBytes: 0,
       safetyMarginBytes: 0,
     });
@@ -170,7 +195,7 @@ describe("planEviction - stop conditions", () => {
       entries,
       installations,
       requiredBytes: 100 * GB,
-      reservedModel: "new/model",
+      reservedModels: ["new/model"],
       freeBytes: 0,
       safetyMarginBytes: 0,
     });
@@ -187,7 +212,7 @@ describe("planEviction - safety margin", () => {
       entries,
       installations,
       requiredBytes: 10 * GB,
-      reservedModel: "new/model",
+      reservedModels: ["new/model"],
       freeBytes: 11 * GB,
       safetyMarginBytes: 2 * GB,
     });

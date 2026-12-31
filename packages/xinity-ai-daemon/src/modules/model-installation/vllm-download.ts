@@ -68,7 +68,7 @@ export async function downloadModel(
   model: string,
   onProgress: (progress: number) => Promise<void>,
   userPatterns: readonly string[] = [],
-  { stallMs = DEFAULT_STALL_MS, partBytes = PART_BYTES, source, revision }: { stallMs?: number; partBytes?: number; source?: FileSource; revision?: string } = {},
+  { stallMs = DEFAULT_STALL_MS, partBytes = PART_BYTES, source, revision, keep = [model] }: { stallMs?: number; partBytes?: number; source?: FileSource; revision?: string; keep?: readonly string[] } = {},
 ): Promise<void> {
   const repoDir = cachedRepoDir(model);
   const blobsDir = path.join(repoDir, "blobs");
@@ -98,7 +98,7 @@ export async function downloadModel(
   const transfer: Transfer = { connect: connectionSlots(CONNECTIONS), abort: new AbortController(), stallMs, partBytes };
   const blobs = await distinctBlobs(files, (file) => transfer.connect(() => fetchEtag(resolveUrl(file.path), stallMs)));
   const blobBytes = sumBytes(blobs.map(({ size }) => size));
-  await makeRoomFor(model, blobsDir, blobs);
+  await makeRoomFor(model, blobsDir, blobs, keep);
   let heldBytes = 0;
 
   const progressOf = (blob: Blob): OnBytes => {
@@ -141,10 +141,10 @@ export async function downloadModel(
   log.info({ model }, "Model download complete");
 }
 
-async function makeRoomFor(model: string, blobsDir: string, blobs: readonly Blob[]): Promise<void> {
+async function makeRoomFor(model: string, blobsDir: string, blobs: readonly Blob[], keep: readonly string[]): Promise<void> {
   const missingBytes = await Promise.all(blobs.map(async (blob) =>
     await isCached(blobsDir, blob) ? 0 : Math.max(0, blob.size - (await partialBlobBytes(path.join(blobsDir, blob.etag)) ?? 0))));
-  const eviction = await ensureCacheSpace({ requiredBytes: sumBytes(missingBytes), reservedModel: model });
+  const eviction = await ensureCacheSpace({ requiredBytes: sumBytes(missingBytes), reservedModels: keep });
   if (eviction.evicted.length > 0) {
     log.info(
       { model, evicted: eviction.evicted, freeBefore: eviction.freeBefore, freeAfter: eviction.freeAfter },
@@ -184,6 +184,11 @@ async function settleAll<T>(abort: AbortController, tasks: Promise<T>[]): Promis
 
 export function cachedRepoDir(model: string): string {
   return path.join(config.vllm.hfCacheDir, "hub", `models--${model.replace("/", "--")}`);
+}
+
+export async function downloadSizeBytes(model: string, userPatterns: readonly string[], revision?: string): Promise<number> {
+  const { files } = await listRepoFiles(model, DEFAULT_STALL_MS, revision);
+  return sumFileSizes(selectFiles(files, buildRules(files, userPatterns).rules));
 }
 
 const WEIGHT_FILE = /\.(safetensors|bin|pth?)$/;

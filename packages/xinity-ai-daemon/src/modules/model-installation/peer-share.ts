@@ -7,6 +7,7 @@ import { rootLogger } from "../../logger";
 import { lastInterconnectCheck } from "../statekeeper";
 import type { SyncInstallation } from "../db-sync";
 import { resolveInstallationEntry } from "./catalog";
+import { repositoriesOf } from "./model-repositories";
 import { cachedRepoDir, getFileSize, partialBlobBytes, streamResumed, type FileRequest, type FileSource } from "./vllm-download";
 
 const log = rootLogger.child({ name: "peer-share" });
@@ -107,7 +108,7 @@ export async function sharePeerFilesFor(installations: SyncInstallation[]): Prom
   // Rank 0 downloads a group's model first, so it shares it with the other members, on its own coupled addresses.
   const leading = installations.filter((installation) => installation.group?.rank === 0);
   const entries = await Promise.all(leading.map((installation) => resolveInstallationEntry(installation.specifier, "vllm")));
-  sharedModels = new Set(entries.flatMap((entry) => (entry ? [entry.engineSpecifier] : [])));
+  sharedModels = new Set(entries.flatMap((entry) => (entry ? repositoriesOf(entry).map(({ repository }) => repository) : [])));
   const subnets = new Set(leading.flatMap((installation) => installation.group!.addresses.map(({ subnet }) => subnet)));
   const addresses = lastInterconnectCheck().flatMap(rdmaPathsOf).filter(({ subnet }) => subnets.has(subnet)).map(({ address }) => address);
   peerShare.share(sharedModels.size > 0 ? [...new Set(addresses)] : []);

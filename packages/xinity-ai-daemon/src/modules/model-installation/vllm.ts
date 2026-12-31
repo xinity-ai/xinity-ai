@@ -32,11 +32,12 @@ import { rootLogger } from "../../logger";
 import { getHardwareProfile, lastInterconnectCheck } from "../statekeeper";
 import { cardCapacityGib, type HardwareProfile } from "../hardware-detect";
 import { DOES_NOT_FIT_ON_NODE, chargedAgainstHostMemory, engineProfile, engineArgValue, sharesHostMemory, gpuId, maxNumSeqs, tensorParallelLayout, type DeploymentSettings, type DesiredGroup, type GpuInfo, type GroupStage, type GroupMemberHealth } from "common-env";
-import { downloadModel, largestWeightFileBytes } from "./vllm-download";
+import { downloadModel, downloadSizeBytes, largestWeightFileBytes, type FileSource } from "./vllm-download";
 import { devicesFor, readHostDevices, resolvePinnedCards, type GpuDevices } from "./gpu-devices";
 import { isKnownModelType, type ModelSizingFields, type ModelType } from "common-env/model-catalog";
 import { dropPageCache } from "./page-cache";
 import { addressInUse, coupledPaths, linkedSubnets, memberGroupFrom } from "./coupling-network";
+import { repositoriesOf, type ModelRepository } from "./model-repositories";
 import { peerSourceFor, sharePeerFilesFor } from "./peer-share";
 import { resolveInstallationEntry, type InstallationEntry } from "./catalog";
 import { updateInstallationState, getLocalInstallationState, getLocalInstallationStates } from "./state";
@@ -292,11 +293,29 @@ type StartOutcome =
   | { started: true; modelType: string | undefined; providerModel: string }
   | { started: false; waiting: string; groupStage?: GroupStage; groupGeneration?: number };
 
-const downloaded = new Map<string, Pick<InstallationEntry, "engineSpecifier" | "revision">>();
+export async function downloadRepositories(
+  repositories: readonly ModelRepository[],
+  onProgress: (progress: number) => Promise<void>,
+  source?: FileSource,
+): Promise<void> {
+  const sizes = await Promise.all(repositories.map(({ repository, revision, downloadFilter }) => downloadSizeBytes(repository, downloadFilter, revision)));
+  const totalBytes = sizes.reduce((total, size) => total + size, 0);
+  const keep = repositories.map(({ repository }) => repository);
+  let finishedBytes = 0;
+  for (const [index, { repository, revision, downloadFilter }] of repositories.entries()) {
+    const size = sizes[index]!;
+    const onRepositoryProgress = (progress: number) => onProgress(totalBytes === 0 ? 1 : (finishedBytes + progress * size) / totalBytes);
+    await downloadModel(repository, onRepositoryProgress, downloadFilter, { source, revision, keep });
+    finishedBytes += size;
+  }
+}
+
+const downloaded = new Map<string, string>();
 
 async function ensureDownloaded(installation: SyncInstallation, entry: InstallationEntry): Promise<void> {
-  const previous = downloaded.get(installation.id);
-  if (previous?.engineSpecifier === entry.engineSpecifier && previous.revision === entry.revision) {
+  const repositories = repositoriesOf(entry);
+  const pins = repositories.map(({ repository, revision }) => `${repository}@${revision ?? "main"}`).join(" ");
+  if (downloaded.get(installation.id) === pins) {
     return;
   }
   const source = peerSourceFor(installation.group);
@@ -305,9 +324,8 @@ async function ensureDownloaded(installation: SyncInstallation, entry: Installat
     progress: 0,
     ...groupReport(installation, "preparing"),
   });
-  const { engineSpecifier, revision } = entry;
-  await downloadModel(engineSpecifier, throttledDownloadProgress(installation.id, 5000), entry.downloadFilter, { source, revision });
-  downloaded.set(installation.id, { engineSpecifier, revision });
+  await downloadRepositories(repositories, throttledDownloadProgress(installation.id, 5000), source);
+  downloaded.set(installation.id, pins);
 }
 
 async function admitOnNode(
@@ -378,7 +396,7 @@ async function downloadAndStart(installation: SyncInstallation, running: SyncIns
     maxNumSeqs: installation.hostCapacity === null
       ? entry.sizing && maxNumSeqs({ sizing: entry.sizing, engineArgs: entry.args }, profile.gpus, installation.kvCacheCapacity)
       : installation.maxNumSeqs ?? undefined,
-    loadingGb: await loadingAllowanceGb(providerModel, undefined, entry.revision),
+    loadingGb: await loadingAllowanceGb(repositoriesOf(entry)),
     profile,
     devices,
     group: installation.group ? memberGroupFrom(installation.group, await coupledPaths()) : SINGLE_NODE,
@@ -406,8 +424,9 @@ function footprintCharge(
 const HOST_LIMIT_MARGIN = 1.1;
 const HOST_LIMIT_MIN_BYTES = 2 ** 30;
 
-export async function loadingAllowanceGb(providerModel: string, engineVersion?: string, revision?: string): Promise<number> {
-  return engineProfile(engineVersion).hostLoadingPerLargestFile * (await largestWeightFileBytes(providerModel, revision)) / 1e9;
+export async function loadingAllowanceGb(repositories: readonly ModelRepository[], engineVersion?: string): Promise<number> {
+  const largest = await Promise.all(repositories.map(({ repository, revision }) => largestWeightFileBytes(repository, revision)));
+  return engineProfile(engineVersion).hostLoadingPerLargestFile * Math.max(...largest) / 1e9;
 }
 
 // A running container keeps the limit it started with, so the loading allowance stays in it after loading.
