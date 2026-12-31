@@ -123,7 +123,7 @@ export function groupTensorParallelSize(config: Pick<VllmInstanceConfig, "device
 }
 
 export type VllmOps = {
-  /** Returns instance IDs of running vLLM instances */
+  /** Returns instance IDs of running vLLM instances, those between a crash and their restart included */
   listRunning(): Promise<string[]>;
   /** Deploy and start a vLLM instance with the given config */
   start(id: string, config: VllmInstanceConfig): Promise<void>;
@@ -131,7 +131,7 @@ export type VllmOps = {
   stop(id: string): Promise<void>;
   /** Check if the vLLM health endpoint responds on the given port */
   checkHealth(port: number): Promise<boolean>;
-  /** Check if the instance is still alive (running, not exited/dead) */
+  /** Check if the instance is running or being restarted by its runtime, rather than exited for good */
   isAlive(id: string): Promise<boolean>;
   /** Retrieve recent logs (stdout/stderr) for an instance. Returns empty string on failure. */
   getLogs(id: string, tailLines?: number): Promise<string>;
@@ -251,6 +251,8 @@ export function buildSystemdDropIn(config: VllmInstanceConfig): string {
 }
 
 const SYSTEMD_UNIT_INSTANCE_RE = /^vllm-driver@(.+)\.service$/;
+// A crashed unit is "deactivating" while its leftover processes are killed, then "activating" until its restart.
+const RUNNING_OR_RESTARTING_UNIT_STATES = ["active", "activating", "deactivating"];
 const systemdUnitFor = (id: string) => `vllm-driver@${id}.service`;
 const systemdDropInDirFor = (id: string) =>
   `${dirname(daemonConfig.vllm.templateUnitPath)}/${systemdUnitFor(id)}.d`;
@@ -259,7 +261,7 @@ export function createSystemdVllmOps(): VllmOps {
   return {
     async listRunning() {
       const result =
-        await $`systemctl list-units 'vllm-driver@*' --type=service --state=active --no-legend --plain`
+        await $`systemctl list-units 'vllm-driver@*' --type=service --state=${RUNNING_OR_RESTARTING_UNIT_STATES.join(",")} --no-legend --plain`
           .nothrow()
           .text();
 
@@ -302,7 +304,7 @@ export function createSystemdVllmOps(): VllmOps {
       const result = await $`systemctl is-active ${systemdUnitFor(id)}`
         .nothrow()
         .text();
-      return result.trim() === "active";
+      return RUNNING_OR_RESTARTING_UNIT_STATES.includes(result.trim());
     },
 
     async getLogs(id, tailLines = 200) {
@@ -367,6 +369,7 @@ export function createSystemdVllmOps(): VllmOps {
 // ---------------------------------------------------------------------------
 
 const DOCKER_CONTAINER_PREFIX = "vllm-";
+const RUNNING_OR_RESTARTING_CONTAINER_STATES = ["running", "restarting"];
 const dockerContainerNameFor = (id: string) => `${DOCKER_CONTAINER_PREFIX}${id}`;
 
 // Egress-blocked (masquerade off). Bump the -vN suffix to roll out changed network settings.
@@ -497,7 +500,7 @@ export function createDockerVllmOps(): VllmOps {
       const result = await $`docker inspect --format={{.State.Status}} ${dockerContainerNameFor(id)}`
         .nothrow()
         .text();
-      return result.trim() === "running";
+      return RUNNING_OR_RESTARTING_CONTAINER_STATES.includes(result.trim());
     },
 
     async getLogs(id, tailLines = 200) {

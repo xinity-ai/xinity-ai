@@ -172,14 +172,15 @@ function pollUntilHealthy$(
   return timer(config.vllm.healthPollIntervalMs(), config.vllm.healthPollIntervalMs()).pipe(
     mergeMap(async () => {
       const alive = await ops.isAlive(installation.id);
+      const restartCount = await ops.getRestartCount(installation.id);
+      const hasCrashed = !alive || restartCount > 0;
+
+      if (hasCrashed && await ops.wasOomKilled(installation.id)) {
+        throw new Error(`Stopped while loading, ${OVER_HOST_BUDGET}`);
+      }
       if (!alive) {
-        if (await ops.wasOomKilled(installation.id)) {
-          throw new Error(`Stopped while loading, ${OVER_HOST_BUDGET}`);
-        }
         throw new Error(`Container for ${installation.specifier} (${installation.id}) died before becoming healthy`);
       }
-
-      const restartCount = await ops.getRestartCount(installation.id);
 
       if (restartCount > 0) {
         const { logs, fatalMatch } = await captureLogsAndMatch(installation.id, ops);

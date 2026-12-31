@@ -283,6 +283,19 @@ describe("syncVllmInstallations$", () => {
     expect(stateWrites.find(([, state]) => state === "failed")?.[2]?.errorMessage).toBe("Stopped while loading, over its host memory budget");
   });
 
+  test("fails an installation killed over its host memory budget on its first restart, rather than loading it again", async () => {
+    const inst = makeInstallation("oom-then-restarted");
+    const ops = createMockOps({
+      checkHealth: mock(() => Promise.resolve(false)),
+      getRestartCount: mock(() => Promise.resolve(1)),
+      wasOomKilled: mock(() => Promise.resolve(true)),
+    });
+
+    await syncSettled([inst], ops);
+
+    expect(stateWrites.find(([, state]) => state === "failed")?.[2]?.errorMessage).toBe("Stopped while loading, over its host memory budget");
+  });
+
   test("reconciles running container with stale failed state to installing", async () => {
     const id = crypto.randomUUID();
     const inst = makeInstallation("stale-model", id, 9094);
