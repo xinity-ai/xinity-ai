@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeAll, afterAll, afterEach } from "bun:test";
+import { describe, test, expect, beforeAll, afterAll, afterEach, spyOn } from "bun:test";
 import { makeChatSseResponse, makeChatJsonResponse, makeChatSseResponseWithInterleavedReasoning, makeChatJsonResponseWithToolCalls, makeChatSseResponseWithToolCalls, makeChatJsonResponseWithReasoning, makeChatSseResponseWithReasoning, MOCK_REASONING_TOKENS, mockBackendFetch, setupResponseTestMocks, waitForResponseStatus, requestWithParams, modelFound } from "./test-helpers";
 
 const mocks = setupResponseTestMocks();
@@ -7,6 +7,8 @@ const { checkAuth, getModelInfo, responseStore, saveResponse, logChatSync } = mo
 mockBackendFetch();
 
 const { handleCreateResponseRequest, handleGetOrDeleteResponseRequest } = await import("./handle-responses");
+const { setSearchProvider } = await import("../tools/response-tools");
+const { getSearchProvider } = await import("../tools/search-providers");
 const { withMetrics } = await import("../../metrics");
 const { config } = await import("../../config");
 
@@ -310,6 +312,8 @@ describe("handleResponses", () => {
 
   test("refuses web search while the egress policy is off", async () => {
     const originalMode = config.egress.mode;
+    const fetchSpy = spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected network request"));
+    setSearchProvider(getSearchProvider({ provider: "parallel", credential: "https://mcp.parallel.ai/mcp?tools=web_search" }));
     config.egress.mode = () => "off";
     try {
       const res = await handleCreateResponseRequest(new Request("http://localhost:4000/v1/responses", {
@@ -321,8 +325,11 @@ describe("handleResponses", () => {
       expect(res.status).toBe(403);
       const body = (await res.json()) as any;
       expect(body.error.message).toContain("egress policy");
+      expect(fetchSpy).not.toHaveBeenCalled();
       expect(lastUpstreamBody).toBeUndefined();
     } finally {
+      fetchSpy.mockRestore();
+      setSearchProvider(null);
       config.egress.mode = originalMode;
     }
   });

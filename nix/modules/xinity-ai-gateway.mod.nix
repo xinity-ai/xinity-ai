@@ -118,7 +118,7 @@
         };
 
         webSearchProvider = lib.mkOption {
-          type = lib.types.enum [ "searxng" "google" "bing" "brave" "serper" "tavily" "keenable" ];
+          type = lib.types.enum [ "searxng" "google" "bing" "brave" "serper" "tavily" "keenable" "parallel" ];
           default = "searxng";
           description = "Web search backend the gateway queries. Only takes effect once a credential is set.";
         };
@@ -128,8 +128,10 @@
           default = null;
           description = ''
             Credential for webSearchProvider, which enables web-search-augmented generation when set.
-            searxng takes the instance URL, google takes apikey:cx, the others take an API key.
-            WARNING: DO NOT USE IN PRODUCTION for anything but a SearXNG URL. Use webSearchCredentialFile
+            searxng takes the instance URL. For parallel, set exactly https://mcp.parallel.ai/mcp?tools=web_search
+            to send queries to Parallel's free, rate-limited hosted service without a key.
+            google takes apikey:cx and the remaining providers take an API key.
+            WARNING: DO NOT USE IN PRODUCTION for anything but a public Parallel URL or a SearXNG URL. Use webSearchCredentialFile
             for API keys, which this option would expose in the Nix store.
           '';
         };

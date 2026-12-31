@@ -26,7 +26,7 @@ import {
   type TlsConfig,
 } from "common-env";
 import { loggingGroup, type LoggingConfig } from "common-log";
-import { WEB_SEARCH_PROVIDER_NAMES, webSearchPairSchema } from "./llm-forward/tools/search-providers";
+import { WEB_SEARCH_PROVIDER_NAMES, gatewayWebSearchPairSchema } from "./llm-forward/tools/search-providers";
 
 type Cache = {
   url?: string;
@@ -78,14 +78,14 @@ const webSearch = defineGroup<WebSearch>({
     if (!provider) {
       return [];
     }
-    const pair = webSearchPairSchema.safeParse({ provider, credential });
+    const pair = gatewayWebSearchPairSchema.safeParse({ provider, credential });
     return pair.success ? [] : [{ field: "credential", message: pair.error.issues[0]!.message }];
   },
   fields: {
     provider: dynamic("WEB_SEARCH_PROVIDER", z.enum(WEB_SEARCH_PROVIDER_NAMES).optional()
       .describe("Web search backend. When unset, web search is disabled.")),
     credential: dynamic("WEB_SEARCH_CREDENTIAL", z.string().optional()
-      .describe("Provider credential: searxng=instance URL, google=apikey:cx, bing/brave/serper/tavily/keenable=API key")
+      .describe("Provider credential: searxng=instance URL, google=apikey:cx, bing/brave/serper/tavily/keenable=API key, parallel=https://mcp.parallel.ai/mcp?tools=web_search (gateway only, public URL, no key)")
       .meta(secret())),
     engineUrl: env("WEB_SEARCH_ENGINE_URL", z.url({ protocol: /^https?$/ }).optional()
       .describe("@deprecated Use WEB_SEARCH_PROVIDER + WEB_SEARCH_CREDENTIAL instead. SearXNG search engine URL.")),

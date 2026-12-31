@@ -25,17 +25,17 @@ export const webSearch = tool({
     query: z.string().describe("Query to search for"),
     max_results: z.number().int().min(1).max(10).optional().describe("Maximum results to return"),
   }),
-  execute: async ({ query, max_results }: { query: string; max_results?: number }) => {
+  execute: async ({ query, max_results }, options) => {
     if (!activeSearchProvider) {
       return { query, results: [], error: "Web search is not configured on this gateway" };
     }
     try {
-      const results = await activeSearchProvider.search(query, max_results ?? 5);
-      log.debug({ query, resultCount: results.length }, "Web search");
+      const results = await activeSearchProvider.search(query, max_results ?? 5, options?.abortSignal);
+      log.debug({ resultCount: results.length }, "Web search");
       return { query, results };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      log.error({ query, err: message }, "Web search failed");
+      log.error({ err: message }, "Web search failed");
       return { query, results: [], error: message };
     }
   },

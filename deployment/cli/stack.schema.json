@@ -184,7 +184,7 @@
             },
             "WEB_SEARCH_PROVIDER": {
               "type": "string",
-              "description": "Web search backend. When unset, web search is disabled. One of `searxng`, `google`, `bing`, `brave`, `serper`, `tavily`, `keenable`. Can be set to `@dynamic` to take its value from the dashboard.",
+              "description": "Web search backend. When unset, web search is disabled. One of `searxng`, `google`, `bing`, `brave`, `serper`, `tavily`, `keenable`, `parallel`. Can be set to `@dynamic` to take its value from the dashboard.",
               "enum": [
                 "searxng",
                 "google",
@@ -192,12 +192,13 @@
                 "brave",
                 "serper",
                 "tavily",
-                "keenable"
+                "keenable",
+                "parallel"
               ]
             },
             "WEB_SEARCH_CREDENTIAL": {
               "type": "string",
-              "description": "Provider credential: searxng=instance URL, google=apikey:cx, bing/brave/serper/tavily/keenable=API key. Secret. Can be set to `@dynamic` to take its value from the dashboard."
+              "description": "Provider credential: searxng=instance URL, google=apikey:cx, bing/brave/serper/tavily/keenable=API key, parallel=https://mcp.parallel.ai/mcp?tools=web_search (gateway only, public URL, no key). Secret. Can be set to `@dynamic` to take its value from the dashboard."
             },
             "WEB_SEARCH_ENGINE_URL": {
               "type": "string",
@@ -930,7 +931,7 @@
               },
               "WEB_SEARCH_PROVIDER": {
                 "type": "string",
-                "description": "Web search backend. When unset, web search is disabled. One of `searxng`, `google`, `bing`, `brave`, `serper`, `tavily`, `keenable`. Can be set to `@dynamic` to take its value from the dashboard.",
+                "description": "Web search backend. When unset, web search is disabled. One of `searxng`, `google`, `bing`, `brave`, `serper`, `tavily`, `keenable`, `parallel`. Can be set to `@dynamic` to take its value from the dashboard.",
                 "enum": [
                   "searxng",
                   "google",
@@ -938,12 +939,13 @@
                   "brave",
                   "serper",
                   "tavily",
-                  "keenable"
+                  "keenable",
+                  "parallel"
                 ]
               },
               "WEB_SEARCH_CREDENTIAL": {
                 "type": "string",
-                "description": "Provider credential: searxng=instance URL, google=apikey:cx, bing/brave/serper/tavily/keenable=API key. Secret. Can be set to `@dynamic` to take its value from the dashboard."
+                "description": "Provider credential: searxng=instance URL, google=apikey:cx, bing/brave/serper/tavily/keenable=API key, parallel=https://mcp.parallel.ai/mcp?tools=web_search (gateway only, public URL, no key). Secret. Can be set to `@dynamic` to take its value from the dashboard."
               },
               "WEB_SEARCH_ENGINE_URL": {
                 "type": "string",
