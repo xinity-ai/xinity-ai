@@ -7,7 +7,7 @@ import { rootLogger } from "../../logger";
 import { lastInterconnectCheck } from "../statekeeper";
 import type { SyncInstallation } from "../db-sync";
 import { resolveInstallationEntry } from "./catalog";
-import { cachedRepoDir, getFileSize, streamResumed, type FileRequest, type FileSource } from "./vllm-download";
+import { cachedRepoDir, getFileSize, partialBlobBytes, streamResumed, type FileRequest, type FileSource } from "./vllm-download";
 
 const log = rootLogger.child({ name: "peer-share" });
 
@@ -61,7 +61,7 @@ export function peerShareHandler(sharedModels: () => ReadonlySet<string>, secret
     const blob = path.join(cachedRepoDir(model), "blobs", hash);
     const size = await fileSize(blob);
     if (size === undefined) {
-      const bytes = await fileSize(`${blob}.incomplete`);
+      const bytes = await partialBlobBytes(blob);
       const state: PeerFileState = bytes === undefined ? { state: "absent" } : { state: "downloading", bytes };
       return Response.json(state, { status: 404 });
     }

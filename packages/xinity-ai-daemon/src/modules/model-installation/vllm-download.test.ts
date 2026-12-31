@@ -485,3 +485,144 @@ describe("largestWeightFileBytes", () => {
     }
   });
 });
+
+describe("downloadModel in parts", () => {
+  const model = "test/parts";
+  const sha = "a".repeat(40);
+  const blobsDir = path.join(testCacheDir, "hub", "models--test--parts", "blobs");
+  const snapshot = (file: string) => path.join(testCacheDir, "hub", "models--test--parts", "snapshots", sha, file);
+  const contents = new TextEncoder().encode("0123456789");
+  const partBytes = 4;
+
+  beforeEach(() => {
+    fs.mkdirSync(blobsDir, { recursive: true });
+  });
+
+  afterEach(() => {
+    fs.rmSync(testCacheDir, { recursive: true, force: true });
+  });
+
+  type Served = { etag: string; xetHash?: string };
+
+  async function download(
+    files: Record<string, Served>,
+    respond: (range: string | undefined, file: string) => Response | Promise<Response> | undefined = () => undefined,
+  ) {
+    const requests: string[] = [];
+    const progress: number[] = [];
+    const hub = spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
+      const url = String(input);
+      if (url.includes("/tree/")) {
+        return Response.json(Object.entries(files).map(([file, { etag, xetHash }]) => ({
+          type: "file", path: file, size: contents.byteLength, oid: "pointer", lfs: { oid: etag, size: contents.byteLength }, xetHash,
+        })));
+      }
+      const file = url.split(`/resolve/${sha}/`)[1]!;
+      const range = new Headers(init?.headers).get("range") ?? undefined;
+      requests.push(`${init?.method ?? "GET"} ${file} ${range}`);
+      const answer = respond(range, file);
+      if (answer) {
+        return answer;
+      }
+      const [, from, to] = /^bytes=(\d+)-(\d*)$/.exec(range ?? "") ?? [];
+      return from === undefined
+        ? new Response(contents)
+        : new Response(contents.slice(Number(from), to ? Number(to) + 1 : undefined), { status: 206 });
+    }) as typeof fetch);
+    const outcome = await downloadModel(model, async (value) => {
+      progress.push(value);
+    }, [], { stallMs: 200, partBytes, revision: sha }).then(() => undefined, (err: Error) => err);
+    hub.mockRestore();
+    return { requests, progress, outcome };
+  }
+
+  const read = (file: string) => fs.readFileSync(file, "utf8");
+
+  test("assembles a file from its parts and leaves only the blob behind", async () => {
+    const { requests, progress, outcome } = await download({ "model.safetensors": { etag: "sha" } });
+
+    expect(outcome).toBeUndefined();
+    expect(requests.toSorted()).toEqual([
+      "GET model.safetensors bytes=0-3", "GET model.safetensors bytes=4-7", "GET model.safetensors bytes=8-9",
+    ]);
+    expect(read(snapshot("model.safetensors"))).toBe("0123456789");
+    expect(fs.readdirSync(blobsDir)).toEqual(["sha"]);
+    expect(progress).toEqual(progress.toSorted((a, b) => a - b));
+    expect(progress.at(-1)).toBe(1);
+  });
+
+  test("resumes every part from the bytes it already holds", async () => {
+    fs.writeFileSync(path.join(blobsDir, "sha.parts"), "012345");
+    fs.writeFileSync(path.join(blobsDir, "sha.parts.json"), JSON.stringify({ partBytes, held: [4, 2, 0] }));
+    const { requests } = await download({ "model.safetensors": { etag: "sha" } });
+
+    expect(requests.toSorted()).toEqual(["GET model.safetensors bytes=6-7", "GET model.safetensors bytes=8-9"]);
+    expect(read(snapshot("model.safetensors"))).toBe("0123456789");
+  });
+
+  test("continues a file that was begun from its start", async () => {
+    fs.writeFileSync(path.join(blobsDir, "sha.incomplete"), "01234");
+    const { requests } = await download({ "model.safetensors": { etag: "sha" } });
+
+    expect(requests.toSorted()).toEqual(["GET model.safetensors bytes=5-7", "GET model.safetensors bytes=8-9"]);
+    expect(read(snapshot("model.safetensors"))).toBe("0123456789");
+    expect(fs.readdirSync(blobsDir)).toEqual(["sha"]);
+  });
+
+  test("downloads the file whole from a server that ignores ranges", async () => {
+    const { outcome } = await download({ "model.safetensors": { etag: "sha" } }, () => new Response(contents));
+
+    expect(outcome).toBeUndefined();
+    expect(read(snapshot("model.safetensors"))).toBe("0123456789");
+    expect(fs.readdirSync(blobsDir)).toEqual(["sha"]);
+  });
+
+  test("retries a part after a server error", async () => {
+    let failed = false;
+    const { outcome } = await download({ "model.safetensors": { etag: "sha" } }, (range) => {
+      if (range !== "bytes=4-7" || failed) {
+        return undefined;
+      }
+      failed = true;
+      return new Response("busy", { status: 503 });
+    });
+
+    expect(outcome).toBeUndefined();
+    expect(read(snapshot("model.safetensors"))).toBe("0123456789");
+  });
+
+  test("has stopped writing by the time a refused download rejects", async () => {
+    const slow = () => new Response(new ReadableStream({
+      async pull(controller) {
+        await Bun.sleep(10);
+        controller.enqueue(new Uint8Array(1));
+      },
+    }), { status: 206 });
+    const { outcome } = await download({ "a.safetensors": { etag: "sha-a" }, "b.safetensors": { etag: "sha-b" } }, (range, file) =>
+      file === "a.safetensors" ? new Response("gated", { status: 403 }) : slow());
+    const sizes = () => fs.readdirSync(blobsDir).map((name) => fs.readFileSync(path.join(blobsDir, name), "hex"));
+    const atRejection = sizes();
+    await Bun.sleep(50);
+
+    expect(outcome?.message).toContain("gated");
+    expect(sizes()).toEqual(atRejection);
+  });
+
+  test("downloads content that two files share once", async () => {
+    const { requests } = await download({ "a.safetensors": { etag: "sha" }, "b.safetensors": { etag: "sha" } });
+
+    expect(requests).toHaveLength(3);
+    expect(read(snapshot("a.safetensors"))).toBe("0123456789");
+    expect(read(snapshot("b.safetensors"))).toBe("0123456789");
+  });
+
+  test("keeps using a file saved under its Xet hash", async () => {
+    fs.writeFileSync(path.join(blobsDir, "xet"), contents);
+    const { requests, progress } = await download({ "model.safetensors": { etag: "sha", xetHash: "xet" } });
+
+    expect(requests).toEqual([]);
+    expect(read(snapshot("model.safetensors"))).toBe("0123456789");
+    expect(read(path.join(blobsDir, "xet"))).toBe("0123456789");
+    expect(progress.at(-1)).toBe(1);
+  });
+});

@@ -46,8 +46,13 @@ async function readDirEntriesOrEmpty(dir: string): Promise<Dirent[]> {
   try { return await readdir(dir, { withFileTypes: true }); } catch { return []; }
 }
 
-async function safeFileSize(filePath: string): Promise<number> {
-  try { return (await stat(filePath)).size; } catch { return 0; }
+async function sizeOnDisk(filePath: string): Promise<number> {
+  try {
+    const { size, blocks } = await stat(filePath);
+    return Math.min(size, blocks * 512);
+  } catch {
+    return 0;
+  }
 }
 
 export async function getDirSize(dir: string): Promise<number> {
@@ -61,7 +66,7 @@ export async function getDirSize(dir: string): Promise<number> {
       if (entry.isDirectory()) {
         await walk(p);
       } else {
-        total += await safeFileSize(p);
+        total += await sizeOnDisk(p);
       }
     }
   }
