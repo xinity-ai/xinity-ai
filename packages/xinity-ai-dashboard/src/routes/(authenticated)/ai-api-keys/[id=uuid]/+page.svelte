@@ -81,7 +81,7 @@
       return;
     }
     toastState.add(`Deleted API key "${name}"`, "success");
-    await goto("/ai-api-keys/", { invalidate: ["resource:apikeys"] });
+    await goto("/ai-api-keys/", { refreshAll: true });
   }
 </script>
 
