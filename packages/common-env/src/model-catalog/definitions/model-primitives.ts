@@ -10,6 +10,8 @@ export type Engine = z.infer<typeof EngineEnum>;
 
 export const HuggingFaceRevision = z.string().regex(/^[a-f0-9]{40}$/, "Expected a full 40-character lowercase Hugging Face commit SHA");
 
+export const HuggingFaceRepository = z.string().regex(/^[\w.-]+\/[\w.-]+$/, "Expected a Hugging Face repository as owner/name");
+
 export const TagEnum = z.enum(["tools", "custom_code", "vision", "diarization", "realtime", "image_gen", "image_edit", "inpaint"]);
 export type Tag = z.infer<typeof TagEnum>;
 

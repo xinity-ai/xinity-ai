@@ -498,6 +498,36 @@
               "$ref": "#/$defs/__schema0"
             }
           },
+          "extraRepositories": {
+            "description": "Further Hugging Face repositories the engine reads besides engineSpecifier, such as a separate draft model. They are downloaded before the engine starts, and engineArgs says what the engine does with them",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "repository": {
+                  "type": "string",
+                  "pattern": "^[\\w.-]+\\/[\\w.-]+$",
+                  "description": "Hugging Face repository, as owner/name"
+                },
+                "revision": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{40}$",
+                  "description": "Full 40-character lowercase Hugging Face commit SHA to download"
+                },
+                "downloadFilter": {
+                  "description": "Gitignore-style glob patterns appended to the daemon's default HuggingFace download filter. Patterns starting with `!` re-include, and the last matching rule wins. Arrays are deeply flattened to support YAML anchors. Example: [\"*.gguf\", \"!consolidated.safetensors\"]",
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/__schema0"
+                  }
+                }
+              },
+              "required": [
+                "repository",
+                "revision"
+              ]
+            }
+          },
           "custom": {
             "description": "Provenance for fine tuned custom models",
             "type": "object",

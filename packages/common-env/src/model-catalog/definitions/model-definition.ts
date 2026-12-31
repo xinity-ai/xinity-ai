@@ -1,13 +1,14 @@
 import { z } from "zod";
 import { LicenseSchema } from "./licenses";
 import { kvCacheFloorGb } from "../kv-cache-floor";
-import { engineProfile } from "../../deployment-footprint";
+import { engineArgValue, engineProfile } from "../../deployment-footprint";
 import { isValidVersionRange } from "../semver";
 import {
   BLOCKED_REQUEST_PARAM_PREFIXES,
   EngineEnum,
   EngineVersionEffectEnum,
   GpuVendorEnum,
+  HuggingFaceRepository,
   HuggingFaceRevision,
   ModelDate,
   ModelTypeEnum,
@@ -170,6 +171,14 @@ export const RelayedPlacement = z.object({
   })),
 });
 
+export const ExtraRepository = z.object({
+  repository: HuggingFaceRepository.describe("Hugging Face repository, as owner/name"),
+  revision: HuggingFaceRevision.describe("Full 40-character lowercase Hugging Face commit SHA to download"),
+  downloadFilter: flatStringArray.default([]).describe(DOWNLOAD_FILTER_DESCRIPTION),
+});
+
+export type ExtraRepositoryFields = z.infer<typeof ExtraRepository>;
+
 export const ModelFields = z.looseObject({
   name: z.string().describe("Display name of the model. Intended to be easily human readable"),
   description: z.string().describe("Multi-paragraph description: purpose, strengths, limitations. Shown when choosing between models, so a one-line label is not enough"),
@@ -205,6 +214,7 @@ export const ModelFields = z.looseObject({
 
   minXinityVersion: z.string().optional().describe("Minimum xinity-ai version required to use this entry. Older clients skip entries they are too old for"),
   downloadFilter: flatStringArray.optional().describe(DOWNLOAD_FILTER_DESCRIPTION),
+  extraRepositories: z.array(ExtraRepository).default([]).describe("Further Hugging Face repositories the engine reads besides engineSpecifier, such as a separate draft model. They are downloaded before the engine starts, and engineArgs says what the engine does with them"),
   custom: z.looseObject({
     baseModel: z.string(),
     extraFacts: z.record(z.string(), z.unknown()),
@@ -228,11 +238,35 @@ const TAG_MODEL_TYPES: Partial<Record<Tag, ModelType>> = {
 
 const IMAGE_ENDPOINT_TAGS: Tag[] = ["image_gen", "image_edit"];
 
+function speculativeDraft(engineArgs: string[]): { model?: unknown; revision?: unknown } {
+  try {
+    return JSON.parse(engineArgValue(engineArgs, "--speculative-config") ?? "{}") ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function listsSpeculativeDraft(model: { engineSpecifier: string; engineArgs?: string[]; extraRepositories: ExtraRepositoryFields[] }): boolean {
+  const draft = speculativeDraft(model.engineArgs ?? []);
+  return draft.model === undefined
+    || draft.model === model.engineSpecifier
+    || model.extraRepositories.some(({ repository, revision }) => repository === draft.model && revision === draft.revision);
+}
+
 function withModelRules<T extends typeof ModelFields | typeof RelayedModelFields>(fields: T) {
   return fields
     .refine(
       model => model.revision === undefined || model.engine === "vllm",
       { message: "revision applies only to vLLM models", path: ["revision"] },
+    )
+    .refine(
+      model => model.extraRepositories.length === 0 || model.engine === "vllm",
+      { message: "extraRepositories applies only to vLLM models", path: ["extraRepositories"] },
+    )
+    .refine(
+      // Entries without the list predate it and may name a draft model the operator placed in the cache.
+      model => model.extraRepositories.length === 0 || listsSpeculativeDraft(model),
+      { message: "the model in --speculative-config must be listed here with the same revision", path: ["extraRepositories"] },
     )
     .refine(
       model => !model.requestParams || !hasBlockedRequestParam(Object.keys(model.requestParams)),

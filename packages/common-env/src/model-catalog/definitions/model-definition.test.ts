@@ -28,6 +28,36 @@ describe("Hugging Face revision", () => {
   });
 });
 
+describe("extra repositories", () => {
+  const revision = "0123456789abcdef0123456789abcdef01234567";
+  const draft = { repository: "org/draft", revision };
+  const model = {
+    name: "test", description: "test", url: "https://example.com", license: "apache-2.0",
+    createdAt: "2026-01-01", registeredAt: "2026-01-01", engine: "vllm", engineSpecifier: "org/model", sizing: base,
+  };
+  const withDraft = (speculative: object) => ({ ...model, extraRepositories: [draft], engineArgs: ["--speculative-config", JSON.stringify(speculative)] });
+  const accepts = (entry: object) => [ModelSchema, RelayedModelSchema].map((schema) => schema.safeParse(entry).success);
+
+  it("accepts a draft model listed with the revision the engine is given", () => {
+    expect(accepts(withDraft({ method: "dflash", model: "org/draft", revision }))).toEqual([true, true]);
+  });
+
+  it("refuses a draft model that would not be found in the cache", () => {
+    expect(accepts(withDraft({ method: "dflash", model: "org/draft" }))).toEqual([false, false]);
+    expect(accepts(withDraft({ method: "dflash", model: "org/draft", revision: "a".repeat(40) }))).toEqual([false, false]);
+    expect(accepts(withDraft({ method: "dflash", model: "org/other", revision }))).toEqual([false, false]);
+  });
+
+  it("keeps accepting entries that name a draft model without the list", () => {
+    expect(accepts({ ...withDraft({ method: "dflash", model: "/models/draft" }), extraRepositories: undefined })).toEqual([true, true]);
+  });
+
+  it("requires a full repository name and a pinned revision", () => {
+    expect(accepts({ ...model, extraRepositories: [{ repository: "draft", revision }] })).toEqual([false, false]);
+    expect(accepts({ ...model, extraRepositories: [{ repository: "org/draft" }] })).toEqual([false, false]);
+  });
+});
+
 function parse(overrides: Record<string, unknown> = {}) {
   return ModelSizing.parse({ ...base, ...overrides });
 }

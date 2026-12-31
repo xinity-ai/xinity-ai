@@ -76,6 +76,28 @@ Dates are written `YYYY-MM-DD`.
 | `requestParams` | Record\<string, `"boolean"` \| `"number"` \| `"string"`\> | - | Allowlist of request-level parameters the gateway may forward to the backend. Dot-notation paths (e.g. `top_p`, `repetition_penalty`). Params not listed are dropped |
 | `requestDefaults` | Record\<string, boolean \| number \| string\> | - | Values sent with every request to the model. Dot-notation paths (e.g. `mm_processor_kwargs.base_size`). A client can change one only when its path is also in `requestParams`, see "Request defaults" below |
 | `downloadFilter` | string[] | - | Gitignore-style glob patterns appended to the daemon's default HuggingFace download filter. Patterns starting with `!` re-include, and the last matching rule wins. Arrays are deeply flattened to support YAML anchors. Example: `["*.gguf", "!consolidated.safetensors"]` |
+| `extraRepositories` | object[] | `[]` | For vLLM only. Further Hugging Face repositories the engine reads, see "Extra repositories" below |
+
+## Extra repositories
+
+Everything in this list is on the node before the engine starts. The engine has no internet access, so a repository it is pointed at but that is not listed cannot be loaded. The list only provides the files, `engineArgs` says what they are for:
+
+```yaml
+extraRepositories:
+  - repository: meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant
+    revision: 29586efd3008f8df8f0c6fd573ec283e3cd85e43
+engineArgs:
+  - --speculative-config
+  - '{"method":"dflash","model":"meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant","revision":"29586efd3008f8df8f0c6fd573ec283e3cd85e43","num_speculative_tokens":15}'
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `repository` | string | required | Hugging Face repository, as `owner/name` |
+| `revision` | string | required | Full 40-character lowercase commit SHA. The engine argument has to name the same one |
+| `downloadFilter` | string[] | `[]` | As for the model itself |
+
+Count what the engine loads from these repositories in `sizing.weightGb`.
 
 ## Sizing
 
