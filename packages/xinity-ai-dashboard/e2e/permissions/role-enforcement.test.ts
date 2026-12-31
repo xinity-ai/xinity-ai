@@ -41,7 +41,7 @@ describe("Permission enforcement", () => {
       }
 
       await expectVisible(page.getByRole("button", { name: /Invite/ }));
-      await expectVisible(page.getByText("Pending Invitations"));
+      await expectVisible(page.getByText("Pending Invitations", { exact: true }));
       await expectVisible(page.getByText("Danger Zone"));
     } finally {
       await context.close();
@@ -55,7 +55,7 @@ describe("Permission enforcement", () => {
       await page.waitForLoadState("networkidle");
 
       await expectVisible(page.getByText("Members", { exact: true }));
-      expect(await page.getByText("Pending Invitations").isVisible()).toBe(false);
+      expect(await page.getByText("Pending Invitations", { exact: true }).isVisible()).toBe(false);
 
       expect(
         await page.getByRole("button", { name: /Invite/ }).isVisible(),
