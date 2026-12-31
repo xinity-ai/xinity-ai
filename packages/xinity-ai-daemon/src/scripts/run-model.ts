@@ -165,6 +165,7 @@ const bareVllmPath = backend === "bare" ? (values["vllm-path"] ?? Bun.which("vll
 // can be imported without a running tether.
 process.env.TETHER_URL ??= "http://placeholder:4020";
 process.env.TETHER_SECRET ??= "placeholder";
+process.env.XINITY_SECRET_KEY ??= Buffer.alloc(32).toString("base64");
 process.env.LOG_LEVEL ??= "fatal";
 if (values.image) process.env.VLLM_DOCKER_IMAGE = values.image;
 if (bareVllmPath) process.env.VLLM_PATH = bareVllmPath;
