@@ -44,17 +44,21 @@ describe("Permission enforcement", () => {
       }
 
       await expectVisible(page.getByRole("button", { name: /Invite/ }));
+      await expectVisible(page.getByText("Pending Invitations"));
       await expectVisible(page.getByText("Danger Zone"));
     } finally {
       await context.close();
     }
   });
 
-  test("viewer has limited controls on org detail page", async () => {
+  test("viewer sees the members on org detail page, without invitations or management controls", async () => {
     const { page, context } = await viewerPage();
     try {
       await page.goto(`/organizations/${TEST_ORG.slug}`);
       await page.waitForLoadState("networkidle");
+
+      await expectVisible(page.getByText("Members", { exact: true }));
+      expect(await page.getByText("Pending Invitations").isVisible()).toBe(false);
 
       expect(
         await page.getByRole("button", { name: /Invite/ }).isVisible(),

@@ -5,6 +5,7 @@ import { memberT, organizationT, sql } from "common-db";
 import { getDB } from "$lib/server/db";
 import type { RoleName } from "$lib/roles";
 import { config } from "$lib/server/config";
+import { hasOrgPermission } from "$lib/server/lib/auth/permissions";
 
 export const load: PageServerLoad = async ({ params, request, parent }) => {
   const { user, session } = await parent();
@@ -21,15 +22,19 @@ export const load: PageServerLoad = async ({ params, request, parent }) => {
     throw redirect(302, "/organizations/");
   }
 
+  const canViewInvitations = await hasOrgPermission(request.headers, organization.id, { invitation: ["create"] });
+
   const [fullOrg, invitations, [activeMember], [orgRow]] = await Promise.all([
     auth.api.getFullOrganization({
       headers: request.headers,
       query: { organizationId: organization.id },
     }),
-    auth.api.listInvitations({
-      headers: request.headers,
-      query: { organizationId: organization.id },
-    }),
+    canViewInvitations
+      ? auth.api.listInvitations({
+        headers: request.headers,
+        query: { organizationId: organization.id },
+      })
+      : null,
     getDB().select({ role: memberT.role }).from(memberT).where(sql`
       ${memberT.userId} = ${user.id}
       AND
@@ -44,7 +49,7 @@ export const load: PageServerLoad = async ({ params, request, parent }) => {
 
   return {
     organization: fullOrg,
-    invitations: invitations || [],
+    invitations,
     currentUserRole: activeMember?.role as RoleName || null,
     ssoSelfManage: orgRow?.ssoSelfManage ?? false,
     isActiveOrganization: session.activeOrganizationId === organization.id,

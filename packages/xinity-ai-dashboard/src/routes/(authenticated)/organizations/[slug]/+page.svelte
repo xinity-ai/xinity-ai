@@ -104,11 +104,13 @@
       mailConfigured={data.mailConfigured}
     />
 
-    <PendingInvitationsCard
-      invitations={data.invitations ?? []}
-      readOnly={!isActive}
-      mailConfigured={data.mailConfigured}
-    />
+    {#if data.invitations}
+      <PendingInvitationsCard
+        invitations={data.invitations}
+        readOnly={!isActive}
+        mailConfigured={data.mailConfigured}
+      />
+    {/if}
 
     {#if data.ssoSelfManage && isActive && isOwnerOrAdmin}
       <SsoProvidersSection organizationId={data.organization?.id ?? ""} />
