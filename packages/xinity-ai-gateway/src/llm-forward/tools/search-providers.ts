@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PARALLEL_ENDPOINT, parallelSearch } from "./parallel-search";
 import type { SearchProvider } from "./search-types";
 
 const SEARCH_TIMEOUT_MS = 10_000;
@@ -207,6 +208,16 @@ function createKeenableProvider(credential: string): SearchProvider {
   };
 }
 
+function createParallelProvider(credential: string): SearchProvider {
+  validateSearchCredential("parallel", credential);
+  return {
+    search(query, maxResults, signal) {
+      const timeout = AbortSignal.timeout(SEARCH_TIMEOUT_MS);
+      return parallelSearch(query, maxResults, signal ? AbortSignal.any([signal, timeout]) : timeout);
+    },
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Provider registry
 // ---------------------------------------------------------------------------
@@ -223,6 +234,7 @@ const SEARCH_PROVIDERS = {
   serper: { create: createSerperProvider },
   tavily: { create: createTavilyProvider },
   keenable: { create: createKeenableProvider },
+  parallel: { create: createParallelProvider },
 } satisfies Record<string, ProviderEntry>;
 
 export type WebSearchProviderName = keyof typeof SEARCH_PROVIDERS;
@@ -282,8 +294,17 @@ export const webSearchPairSchema = z.discriminatedUnion("provider", [
   apiKeyProvider("keenable"),
 ]);
 
+// The dashboard supports the pairs above. Parallel is configured on the gateway only.
+export const gatewayWebSearchPairSchema = z.discriminatedUnion("provider", [
+  ...webSearchPairSchema.options,
+  z.object({
+    provider: z.literal("parallel"),
+    credential: z.literal(PARALLEL_ENDPOINT, { error: `WEB_SEARCH_CREDENTIAL for parallel must be ${PARALLEL_ENDPOINT}` }),
+  }),
+]);
+
 export function validateSearchCredential(provider: WebSearchProviderName, credential: string): void {
-  const result = webSearchPairSchema.safeParse({ provider, credential });
+  const result = gatewayWebSearchPairSchema.safeParse({ provider, credential });
   if (!result.success) {
     throw new Error(result.error.issues[0]!.message);
   }

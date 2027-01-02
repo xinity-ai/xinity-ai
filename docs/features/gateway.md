@@ -124,6 +124,17 @@ Deep research always runs in background mode (returns 202 regardless of the `bac
 
 Web search must be configured (`WEB_SEARCH_PROVIDER` + `WEB_SEARCH_CREDENTIAL`) and the [egress policy](instance-administration.md#egress-policy) must not be Off. The model must support tool calling.
 
+To use [Parallel](https://docs.parallel.ai/integrations/mcp/quickstart) without an API key or a self-hosted search engine, set both variables on the gateway and restart it.
+
+```dotenv
+WEB_SEARCH_PROVIDER=parallel
+WEB_SEARCH_CREDENTIAL=https://mcp.parallel.ai/mcp?tools=web_search
+```
+
+The credential field accepts only this public URL for Parallel. Configure it on the gateway, outside the dashboard. The gateway sends each search query, which may contain details from the original request, to Parallel's hosted MCP server. It identifies itself as `xinity-ai-gateway/<version>` for aggregate usage measurement. It sends no API key, user identifier or chat history.
+
+Anonymous searches are free and rate-limited. Deep research can issue several searches per report. The gateway limits the returned sources locally and reports rate limits without switching to a paid service. To switch back, restore your previous settings and restart. To disable search, unset both variables and any legacy `WEB_SEARCH_ENGINE_URL`, then restart.
+
 ### Polling and cancellation
 
 Poll for results with `GET /v1/responses/{id}`. The response object is updated incrementally as the research progresses: each completed tool call appears in the `output` array before the final text is ready.

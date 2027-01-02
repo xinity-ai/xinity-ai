@@ -5,5 +5,5 @@ export type SearchResult = {
 };
 
 export type SearchProvider = {
-  search(query: string, maxResults: number): Promise<SearchResult[]>;
+  search(query: string, maxResults: number, signal?: AbortSignal): Promise<SearchResult[]>;
 };
